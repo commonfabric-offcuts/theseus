@@ -2899,7 +2899,7 @@ function reloader(load) {
 const text$4 = (node, value) => { if (node.textContent !== value) node.textContent = value; };
 const get$2 = id => document.getElementById(id);
 const initials$1 = name => name.trim().split(/\s+/).slice(0, 2).map(word => Array.from(word)[0]).join('').toUpperCase();
-const waiting = row => row.wait_counts ? row.wait_counts.questions + row.wait_counts.to_accept :
+const waiting$1 = row => row.wait_counts ? row.wait_counts.questions + row.wait_counts.to_accept :
   row.rail_badges?.asks ?? 0;
 
 // The directory belongs to the signed-in session. Only the topic column
@@ -2934,7 +2934,7 @@ function mountOutcomes({ api, bootstrap, live }, signal, choose, moved, expired)
         button.append(document.createElement('span'), document.createElement('small'));
         buttons.set(row.id, button);
       }
-      const number = waiting(row);
+      const number = waiting$1(row);
       text$4(button.firstChild, initials$1(row.title));
       text$4(button.lastChild, number > 0 ? String(number) : '');
       button.title = row.title;
@@ -6117,6 +6117,68 @@ async function connect({ token, signal, refresh, reading, expired, cover, reconn
   follow(live);
   live?.start();
   return { api, bootstrap, live, confirm, confirmedBuild: () => confirmed };
+}
+
+// The panel can report a global count only in Everywhere. An answer in
+// either scope needs a fresh global snapshot, even if Live got there first.
+function waitingCount(signal, read, paint) {
+  let revision = 0, pending;
+
+  function show(count) {
+    if (signal.aborted || !Number.isSafeInteger(count) || count < 0) return;
+    paint(count);
+  }
+
+  async function refresh(readClass = 'background') {
+    const foreground = readClass === 'foreground';
+    if (signal.aborted) return;
+    if (!foreground && pending?.foreground) {
+      pending.again = true;
+      return;
+    }
+    if (foreground) revision++;
+    pending?.controller.abort();
+    const controller = new AbortController();
+    const current = pending = { controller, foreground };
+    const request = AbortSignal.any([signal, controller.signal]);
+    try {
+      // A busy foreground count must eventually yield to healthy Live reads.
+      const count = await read({ signal: request, readClass,
+        ...(!foreground && { whileBusy: () => !request.aborted }) });
+      if (!request.aborted) show(count);
+    } catch {
+      // Keep the last confirmed count. Give a refused answer one passive retry.
+      if (foreground && !request.aborted) current.again = true;
+    } finally {
+      if (pending === current) {
+        pending = null;
+        if (current.again) void refresh();
+      }
+    }
+  }
+
+  function panelRead() {
+    const started = revision;
+    return count => {
+      if (started !== revision) return;
+      if (pending?.foreground) {
+        pending.again = true;
+        return;
+      }
+      pending?.controller.abort();
+      show(count);
+    };
+  }
+  return { refresh, panelRead };
+}
+
+// A Live echo can arrive just after a receipt has repainted the topic.
+// Give the existing busy backoff time to recover on painted surfaces.
+// Keep initial reads and genuine failures on their normal error paths.
+function passiveRead(signal) {
+  const until = performance.now() + 30000;
+  return { signal, readClass: 'background', quietBusy: true,
+    whileBusy: () => !signal.aborted && performance.now() < until };
 }
 
 // The red New line in a topic ("New above"): just below the oldest message
@@ -10543,10 +10605,11 @@ function workingSet(views, count) {
 // through the reader's private scope without moving the topic version.
 // Advance the pair only after both windows finish. On a relevant change,
 // the next confirmed opening itself supplies both new checkpoints.
-function followOpening(api, bootstrap, live, topicId, signal, pinsChanged, pinnedSource) {
+function followOpening(api, bootstrap, live, topicId, options, pinsChanged, pinnedSource) {
+  const { signal } = options;
   const windowFor = cursor => ({ scope: cursor.scope, cursor,
     ...(pinsChanged && cursor.scope.kind === 'actor' && { pin_topic: topicId }) });
-  const read = args => api.view('changes', args, { readClass: 'background', signal });
+  const read = args => api.view('changes', args, options);
   const batch = live && changeWindows(live, bootstrap, read);
   return async ({ cursors, version, ids }) => {
     const next = [], hits = new Set();
@@ -10586,16 +10649,18 @@ function followOpening(api, bootstrap, live, topicId, signal, pinsChanged, pinne
   };
 }
 
-// One owner per visit. A commit while a read is outstanding schedules one
-// more pass. Neither an old response nor its error can paint a later visit.
-function reader({ api, bootstrap, live, topicId, messageId, selection, signal, changed, prepare, preview, pinsChanged, pinnedSource, read = readTopicOpening }) {
-  const follow = followOpening(api, bootstrap, live, topicId, signal, pinsChanged, pinnedSource);
+// Each save or Retry starts a new set of reads for this visit. Keep the
+// last confirmed snapshot, but retire the old reads and their queued pass.
+function reader({ api, bootstrap, live, topicId, messageId, selection, signal: visit,
+  changed, prepare, preview, pinsChanged, pinnedSource, confirmed, read = readTopicOpening }) {
   let state;
-  async function update() {
+  async function update({ signal }, direct) {
     if (signal.aborted) return;
     const initial = !state;
     const account = api?.peopleCheckVersion;
-    if (state) {
+    const options = initial || direct ? { signal, readClass: 'foreground' } : passiveRead(signal);
+    if (state && !direct) {
+      const follow = followOpening(api, bootstrap, live, topicId, options, pinsChanged, pinnedSource);
       const cursors = await follow(state);
       if (signal.aborted) return;
       if (cursors) {
@@ -10603,10 +10668,9 @@ function reader({ api, bootstrap, live, topicId, messageId, selection, signal, c
         return;
       }
     }
-    const opening = await read(api, bootstrap, topicId, {
-      signal, retryBusy: 'opening', whileBusy: () => !signal.aborted,
-      readClass: initial ? 'foreground' : 'background',
-    }, undefined, messageId);
+    const opening = await read(api, bootstrap, topicId, initial || direct ? {
+      ...options, retryBusy: 'opening', whileBusy: () => !signal.aborted,
+    } : options, undefined, messageId);
     if (signal.aborted) return;
     if (!Number.isSafeInteger(opening?.commit) || opening.commit < 0) throw Error('The topic could not be confirmed.');
     // A reload can skip the entire private window, or advance past its
@@ -10624,7 +10688,7 @@ function reader({ api, bootstrap, live, topicId, messageId, selection, signal, c
     const pinned = messageId || (!initial || views.threadCounts?.open !== 0) && selection?.id;
     if (pinned && !views.messages.has(pinned)) {
       const page = checkedView(await api.view('topic_messages', { topic_id: topicId, message_ids: [pinned] },
-        { signal }), bootstrap.instance_id);
+        options), bootstrap.instance_id);
       if (signal.aborted) return;
       if (!messageId && page.items?.length === 0) {
         selection.remember(null);
@@ -10632,21 +10696,49 @@ function reader({ api, bootstrap, live, topicId, messageId, selection, signal, c
           !views.messagesPage(page, { anchored: true, sparse: true, cursor: Number.MAX_SAFE_INTEGER, draw: false }) ||
           !views.messages.has(pinned)) throw Error('This message is unavailable.');
     }
-    if (prepare) await prepare(views, initial);
-    if (signal.aborted) return;
+    if (prepare) await prepare(views, initial, options);
+    if (signal.aborted || state && opening.commit <= state.commit) return;
     changed({ views, opening, initial });
     state = { commit: opening.commit, version: views.topic.version, ids: views.messages,
       cursors: [opening.checkpoint, opening.actorCheckpoint] };
   }
-  return reloader(async () => {
-    try { await update(); }
-    catch (error) {
-      // Opening and background reads return a refused session to their
-      // owner. Only retry once, after the same reader has been confirmed.
-      if (!error.renewal || !await error.renewal || signal.aborted) throw error;
-      await update();
+
+  async function load(owner, direct) {
+    const { signal } = owner;
+    try {
+      try { await update(owner, direct); }
+      catch (error) {
+        // Only retry once, after the same reader has been confirmed.
+        if (signal.aborted || !error.renewal || !await error.renewal) throw error;
+        await update(owner, direct);
+      }
+      if (!signal.aborted) confirmed?.();
+    } catch (error) {
+      if (!signal.aborted) throw error;
     }
-  });
+  }
+
+  function start() {
+    const controller = new AbortController();
+    const signal = AbortSignal.any([visit, controller.signal]);
+    const owner = { controller, signal };
+    owner.passive = reloader(async () => {
+      // A later arrival follows the new opening's checkpoints. The person
+      // waiting for their receipt never waits for that background pass.
+      if (owner.direct) await owner.direct.catch(() => {});
+      if (!signal.aborted) await load(owner, false);
+    });
+    return owner;
+  }
+  let current = start();
+  const refresh = () => current.passive();
+  refresh.foreground = () => {
+    current.controller.abort();
+    current = start();
+    current.direct = load(current, true);
+    return current.direct;
+  };
+  return refresh;
 }
 
 // The shared code-copy formatter listens for document events and drops
@@ -11106,7 +11198,9 @@ function showAsk(entry, ask, session, handlers) {
     },
     settled(result) {
       entry.answered = { revision: ask.revision, until: result.until_ms };
-      handlers.refresh();
+      // Written answers already refresh through the writer's receipt.
+      if (result.until_ms !== undefined) handlers.refresh();
+      else if (!result.answered_ask) handlers.refreshSaved();
     },
   });
   return () => {
@@ -16432,10 +16526,11 @@ function threadHistory({ fold, api, bootstrap, signal, topicId, messageId, topic
   let current, source, root, loading, holes = [], epoch = 0, fill;
   let arrival, retry = false, lastCursor, membership;
   const win = doc.defaultView;
-  const read = async (args, readClass = 'foreground') => {
+  const read = async (args, options) => {
+    options.signal.throwIfAborted();
     const page = checkedView(await api.view('topic_messages', { topic_id: topicId, ...args },
-      { signal, readClass }), bootstrap.instance_id);
-    signal.throwIfAborted();
+      options), bootstrap.instance_id);
+    options.signal.throwIfAborted();
     return page;
   };
   const pins = () => {
@@ -16445,14 +16540,14 @@ function threadHistory({ fold, api, bootstrap, signal, topicId, messageId, topic
     return { maxRuns: TOPIC_RECORD_BUDGET, anchor, pins: [anchor, selected, focused,
       reply.dataset.replyTarget, root, messageId, loading?.left, loading?.right].filter(Boolean) };
   };
-  async function addNamed(views, ids, readClass) {
+  async function addNamed(views, ids, options) {
     const missing = [...new Set(ids.filter(id => id && !views.messages.has(id)))];
     let limit = 50;
     while (missing.length) {
       const batch = missing.splice(0, limit);
       let page;
       try {
-        page = await read({ message_ids: batch }, readClass);
+        page = await read({ message_ids: batch }, options);
       } catch (error) {
         // Named reads can refuse a byte-heavy batch as a whole.
         if (batch.length < 2 || readFailure(error).code !== 'VIEW_TOO_LARGE') throw error;
@@ -16469,14 +16564,14 @@ function threadHistory({ fold, api, bootstrap, signal, topicId, messageId, topic
       if (page.items.length < batch.length) missing.unshift(...batch.filter(id => !page.items.some(item => item.id === id)));
     }
   }
-  async function prepare(views, initial) {
+  async function prepare(views, initial, options = { signal, readClass: initial ? 'foreground' : 'background' }) {
     views.windowOptions = pins;
     // No thread is being read. Don't fetch the archived tail or carry a
     // prior reply back into the sparse set on this or a later refresh.
     if (topicOnly || !initial && !root || initial && !messageId && views.threadCounts?.open === 0) return;
     if (initial && !messageId && !place.resume && views.newest &&
         ![...views.messages.values()].some(item => item.seq === views.newest)) {
-      const page = await read({ direction: 'before', limit: 1 });
+      const page = await read({ direction: 'before', limit: 1 }, options);
       if (page.items.length !== 1 || page.items[0].seq !== views.newest ||
           !views.messagesPage(page, { anchored: true, sparse: true, cursor: Number.MAX_SAFE_INTEGER, draw: false })) {
         throw Error('The newest message changed.');
@@ -16493,10 +16588,10 @@ function threadHistory({ fold, api, bootstrap, signal, topicId, messageId, topic
     if (prior) for (const item of prior.messages.values()) {
       if (item.stack_position?.root_id === root) ids.push(item.id);
     }
-    await addNamed(views, ids, initial ? 'foreground' : 'background');
+    await addNamed(views, ids, options);
     const requested = views.messages.get(target || messageId);
     const opener = requested?.stack_position?.root_id;
-    if (opener && !views.messages.has(opener)) await addNamed(views, [opener], 'foreground');
+    if (opener && !views.messages.has(opener)) await addNamed(views, [opener], options);
   }
   function touchesNew({ left, right }) {
     return [left, right].some(id => {
@@ -16610,7 +16705,7 @@ function threadHistory({ fold, api, bootstrap, signal, topicId, messageId, topic
     }, initial, target);
   }
   const pageAt = (cursor, readClass) => read({ dossier_id: root, cursor,
-    limit: Math.min(40, bootstrap.limits.page_max) }, readClass);
+    limit: Math.min(40, bootstrap.limits.page_max) }, { signal, readClass });
   function admit(page, cursor) {
     const next = admitHistory(current, page, root, cursor);
     gaps.loaded(cursor, page.items, next != null);
@@ -18863,6 +18958,7 @@ async function mountReply(host, options) {
       done.hidden = false;
       done.onclick = () => options.confirmed(item.receipt.result);
       done.focus();
+      void refresh(item.receipt.result);
       return;
     }
     options.confirmed?.(item.receipt.result);
@@ -18870,7 +18966,7 @@ async function mountReply(host, options) {
     if (!copied) host.dispatchEvent(new Event('clew-sent'));
     // A pointer send can move focus off the textarea. Follow this receipt
     // once, after its row is painted, without focusing or reopening a draft.
-    void Promise.resolve(refresh()).then(() => {
+    void Promise.resolve(refresh(item.receipt.result)).then(() => {
       if (!follow || signal.aborted || document.hidden ||
           !host.hasAttribute('data-writing') || host.closest('dialog, [inert], [hidden]') ||
           field.value || (document.activeElement !== document.body && !host.contains(document.activeElement))) return;
@@ -19779,7 +19875,7 @@ let cold = new URLSearchParams(location.search).get('topic') ? new ClewOpening('
 let pins, knowledge, team, teamCards, visit, session, settings, outline, reload, keepReply, dismissMenus, visitURL, navigation = 0;
 
 let forYouWriterRetired = Promise.resolve();
-let forYou, forYouWorkspace, forYouMessages, topicWriter, countsStarted = false, countsSequence = -1, addressed, countRead;
+let forYou, forYouWorkspace, forYouMessages, topicWriter, countsStarted = false, countsSequence = -1, addressed;
 const forYouButton = get('for-you'), retry = get('retry');
 
 function forYouArrivals(counts, sequence) {
@@ -19791,22 +19887,21 @@ function forYouArrivals(counts, sequence) {
   return arrivalsChanged;
 }
 
-function showWaitingCount(count) {
-  if (!Number.isSafeInteger(count) || count < 0) return;
-  countRead?.abort();
+const waiting = waitingCount(life.signal, async options => {
+  const value = await session.api.view('for_you', {}, options);
+  return checkedView(value, session.bootstrap.instance_id).count;
+}, count => {
   forYouButton.toggleAttribute('data-waiting', count > 0);
   get('for-you-waiting').textContent = count > 0 ? ' ' + count : '';
+});
+
+function readWaitingCount(readClass = 'background') {
+  if (countsStarted && !session.api.peopleChecking) void waiting.refresh(readClass);
 }
 
-function readWaitingCount() {
-  if (!countsStarted || session.api.peopleChecking) return;
-  countRead?.abort();
-  const request = countRead = new AbortController();
-  const signal = AbortSignal.any([life.signal, request.signal]);
-  void session.api.view('for_you', {}, { signal, readClass: 'background', whileBusy: () => !signal.aborted })
-    .then(value => {
-      if (!signal.aborted) showWaitingCount(checkedView(value, session.bootstrap.instance_id).count);
-    }).catch(() => {});
+function answeredForYou() {
+  readWaitingCount('foreground');
+  return refreshSaved();
 }
 
 function offerForYou(workspace, signal) {
@@ -19834,7 +19929,7 @@ async function openForYou() {
       parent: page, opener: forYouButton, session, workspace: forYouWorkspace, visit: signal,
       navigate: href => navigate(new URL(href, location.href).href), replyTo: writeForYouReply,
       usable: () => !session.api.peopleChecking && !page.hidden,
-      updateWaitCount: showWaitingCount, loaded: id => forYouMessages?.get(id),
+      panelRead: waiting.panelRead, answered: answeredForYou, loaded: id => forYouMessages?.get(id),
     });
   } catch {
     if (!signal.aborted) status.textContent = 'Couldn’t open For you. Try again.';
@@ -19877,7 +19972,8 @@ async function writeForYouReply(host, item, signal, published, close, beforeSubm
     }
     signal.throwIfAborted();
     const keep = await mountReply(host, { ...session, topicId: item.topic_id, signal, selection,
-      messages: () => new Map([[target.id, target]]), journal: lease.journal, refresh,
+      messages: () => new Map([[target.id, target]]), journal: lease.journal,
+      refresh: result => result?.answered_ask?.id === target.id ? answeredForYou() : refreshSaved(),
       confirmed: published, close, beforeSubmit, commit: item.commit_seq });
     signal.throwIfAborted();
     signal.addEventListener('abort', release, { once: true });
@@ -20118,9 +20214,9 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed) {
   });
   const paint = mountCards(messages, signal, { ...session, refresh, place, topicOnly, closed, threadRows,
     away: (topic, root) => session.windows?.away(topic, root) }, outline.refresh, {
-    signal, refresh, place, openReply: (id, done) => writer.answer(id, done),
+    signal, refresh, refreshSaved, place, openReply: (id, done) => writer.answer(id, done),
   });
-  const room = { ...session, topicId, refresh, signal, place, more: menus.more,
+  const room = { ...session, topicId, refresh, refreshSaved, signal, place, more: menus.more,
     messages: () => currentMessages, handoff: () => writer?.handoff(), get primary() { return writer?.primary(); } };
   const fold = mountFolds(messages, signal, room, topicId, place, menus, searchTarget);
   const paging = threadHistory({ fold, api, bootstrap, signal, topicId, messageId, topicOnly, place, host: messages, paint,
@@ -20130,7 +20226,7 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed) {
   const read = reader({ prepare: paging.prepare, api, bootstrap, live: session.live, topicId, messageId,
     pinnedSource: item => pins?.watches(item),
     pinsChanged: session.windowView ? null : hits => pins?.refresh(hits),
-    selection, signal, changed, preview(views, opening) {
+    selection, signal, changed, confirmed, preview(views, opening) {
       if (!page.hidden && !page.hasAttribute('data-new-thread')) paging.preview(views, opening);
     } });
   function changed(update) {
@@ -20221,7 +20317,7 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed) {
     }
     if (!messageId && thread) place.rememberReply(selection.id);
     const priorThread = thread?.id;
-    topicWriter = writer = mountWriting(reply, { ...session, topicId, threadId: priorThread, transfer, signal, refresh,
+    topicWriter = writer = mountWriting(reply, { ...session, topicId, threadId: priorThread, transfer, signal, refresh: refreshSaved,
       editor: opening.editor, replyEditor: opening.replyEditor,
       // A reopened reply uses the current window. Never retain the first
       // history page in the writer after it has been replaced.
@@ -20245,21 +20341,25 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed) {
       timing?.report(session, signal, opening);
     }, error => timing?.report(session, signal, null, error));
   }
-  const confirmed = () => {
+  function confirmed() {
     // A retry can confirm the same commit without another paint.
     if (signal.aborted || !notice.topicFailed) return;
     notice.clear();
     status.textContent = write && !messages.childElementCount ? 'Nothing here yet' : '';
-  };
-  reload = () => read().then(confirmed, failed);
+  }
+  reload = direct => (direct ? read.foreground() : read()).catch(failed);
   await reload();
 }
 
-function refresh() {
+function refreshSaved() {
+  return refresh(true);
+}
+
+function refresh(direct = false) {
   if (life.signal.aborted) return;
   void outline?.refresh();
   void teamCards?.update();
-  return reload?.();
+  return reload?.(direct === true);
 }
 async function navigate(href, { write = false, previous, replyTo, searchTarget, transfer, departed, closed } = {}) {
   const hasTopic = new URL(href ?? location.href).searchParams.get('topic');
@@ -20455,7 +20555,7 @@ connect({ timing: cold, token: document.querySelector('meta[name="aim-next-sessi
       list.dispatchEvent(new Event('restore'));
     } else void navigate();
   }, { signal });
-  retry.addEventListener('click', refresh, { signal });
+  retry.addEventListener('click', refreshSaved, { signal });
   // One opener in reading order, beside the brand or between the phone controls.
   const narrow = matchMedia('(max-width: 1199px)');
   const positionSearch = () => {
@@ -20507,4 +20607,4 @@ connect({ timing: cold, token: document.querySelector('meta[name="aim-next-sessi
   navigate(undefined, { transfer: session.windowView?.ticket });
 }).catch(expired);
 
-export { initials as $, label as A, reactionsOf as B, thumbed as C, orderOf as D, arrangeItems as E, moved as F, toSave as G, same$1 as H, rememberReturn as I, openWindow as J, pendingReturn as K, threadId as L, rails as M, menuRouteHash as N, dossierMenuRoute as O, dayStart as P, nextDayStart as Q, spokenTime as R, imageTypes as S, fileAttachmentType as T, fileDigest as U, shownTime as V, writtenLink as W, actorName as X, mountMentions as Y, messagePreview as Z, watchDays as _, mountAsk as a, faceTone as a0, actorChoice as a1, sourcePosition as a2, rangeOf as a3, drawWords as a4, mountReply as a5, fenceOpen as a6, fenceEnd as a7, opaquePersonId as a8, paintActorChoice as a9, SharedReadTiming as aA, unconfirmed as aB, timingCall as aC, pngPicture as aD, shownSize as aE, fileSize as aF, fileGlyph as aG, afterPaint as aH, RuntimeAuthority as aI, actorId as aJ, nameForId as aK, appendOutside as aa, markSeatEnded as ab, sourceSpan as ac, atomicLinkSpan as ad, inlineSpanAt as ae, listIndentColumns as af, hasBlockMarker as ag, parseBlocks as ah, caretRangeOf as ai, cells as aj, paintEdges as ak, inheritSourceSpan as al, markSourceDecoration as am, drawnText as an, caretPosition as ao, rejectedPaste as ap, WRITING_FIELDS as aq, RecoveryJournal as ar, imageBarrier as as, editorKey as at, restoreEditor as au, Editor as av, EditorSession as aw, Uploads as ax, WaitingWrites as ay, isBusy as az, listLineParts as b, checkedView as c, routeHref as d, editMark as e, formatWords as f, linkNode as g, literalTextAt as h, inlineWords as i, mayAskForUpdate as j, editCaption as k, laterMenu as l, messageDetails as m, formatNodes as n, literalHTMLNodes as o, pinKey as p, quoteLinePrefix as q, reloader as r, syncPins as s, timeNode as t, pinHeading as u, pinUpdateButton as v, glyph as w, attemptOf as x, mayReact as y, reactionChips as z };
+export { watchDays as $, reactionChips as A, label as B, reactionsOf as C, thumbed as D, orderOf as E, arrangeItems as F, moved as G, toSave as H, same$1 as I, rememberReturn as J, openWindow as K, pendingReturn as L, threadId as M, rails as N, menuRouteHash as O, dossierMenuRoute as P, dayStart as Q, nextDayStart as R, spokenTime as S, imageTypes as T, fileAttachmentType as U, fileDigest as V, shownTime as W, writtenLink as X, actorName as Y, mountMentions as Z, messagePreview as _, mountAsk as a, initials as a0, faceTone as a1, actorChoice as a2, sourcePosition as a3, rangeOf as a4, drawWords as a5, mountReply as a6, fenceOpen as a7, fenceEnd as a8, opaquePersonId as a9, isBusy as aA, SharedReadTiming as aB, unconfirmed as aC, timingCall as aD, pngPicture as aE, shownSize as aF, fileSize as aG, fileGlyph as aH, afterPaint as aI, RuntimeAuthority as aJ, actorId as aK, nameForId as aL, paintActorChoice as aa, appendOutside as ab, markSeatEnded as ac, sourceSpan as ad, atomicLinkSpan as ae, inlineSpanAt as af, listIndentColumns as ag, hasBlockMarker as ah, parseBlocks as ai, caretRangeOf as aj, cells as ak, paintEdges as al, inheritSourceSpan as am, markSourceDecoration as an, drawnText as ao, caretPosition as ap, rejectedPaste as aq, WRITING_FIELDS as ar, RecoveryJournal as as, imageBarrier as at, editorKey as au, restoreEditor as av, Editor as aw, EditorSession as ax, Uploads as ay, WaitingWrites as az, listLineParts as b, checkedView as c, routeHref as d, editMark as e, formatWords as f, linkNode as g, literalTextAt as h, inlineWords as i, mayAskForUpdate as j, editCaption as k, laterMenu as l, messageDetails as m, formatNodes as n, literalHTMLNodes as o, passiveRead as p, quoteLinePrefix as q, reloader as r, pinKey as s, timeNode as t, syncPins as u, pinHeading as v, pinUpdateButton as w, glyph as x, attemptOf as y, mayReact as z };

@@ -1,4 +1,5 @@
 import { visibleDetails } from './for-you-details.mjs';
+import { passiveRead } from './passive-read.mjs';
 import { laterMenu, mountAsk } from './ask.mjs';
 import { inlineWords, listLineParts, quoteLinePrefix } from '../../web/message-format.mjs';
 
@@ -86,15 +87,16 @@ function excerptWords(words = '') {
   }).filter(Boolean).slice(0, 3).join(' ');
 }
 
-export async function openForYou({ parent, opener, session, workspace, visit, navigate, replyTo, usable, updateWaitCount, loaded }) {
+export async function openForYou({ parent, opener, session, workspace, visit, navigate, replyTo, usable, panelRead, answered, loaded }) {
   await Promise.all([style('./for-you.css'), style('./ask.css')]);
   visit.throwIfAborted();
   if (!usable()) return;
   const { api, bootstrap } = session;
   const life = new AbortController();
   const signal = AbortSignal.any([visit, life.signal]);
-  const read = async (name, args, requestSignal = signal) => {
-    const page = await api.view(name, args, { signal: requestSignal, readClass: 'foreground' });
+  const read = async (name, args, requestSignal = signal, readClass = 'foreground') => {
+    const options = readClass === 'background' ? passiveRead(requestSignal) : { signal: requestSignal, readClass };
+    const page = await api.view(name, args, options);
     requestSignal.throwIfAborted();
     if (page?.error) throw Object.assign(Error('Couldn’t confirm this view.'), { details: page });
     if (page?.instance_id !== bootstrap.instance_id) throw Error('Couldn’t confirm this view.');
@@ -131,7 +133,10 @@ export async function openForYou({ parent, opener, session, workspace, visit, na
   const details = visibleDetails({ overlay, signal, loaded, session, read, usable });
   const rows = new Map(), removed = new Map();
   let displayedScope = false, scope = false, reading, cursors, pages = 1, busy = 0, writing = false, closing = false;
-  let reply, concealedFocus;
+  let reply, concealedFocus, refreshPending = false;
+  // A panel already on its way when the row leaves can carry an older
+  // version with a different title. Only a later request can restore it.
+  const removedDuringRead = new Set();
   all.setAttribute('aria-pressed', 'true');
   here.setAttribute('aria-pressed', 'false');
   const key = row => row.kind + ':' + (row.delivery ?? row.id);
@@ -168,6 +173,7 @@ export async function openForYou({ parent, opener, session, workspace, visit, na
     const focused = entry.node.contains(doc.activeElement);
     const next = entry.node.nextElementSibling || entry.node.previousElementSibling;
     removed.set(key(row), stamp(row));
+    if (reading) removedDuringRead.add(key(row));
     rows.delete(key(row));
     entry.life.abort();
     entry.node.remove();
@@ -312,7 +318,7 @@ export async function openForYou({ parent, opener, session, workspace, visit, na
       expected: { ...expected, authority: { authority_id, authority_epoch } } };
   }
 
-  function mount(row) {
+  function mount(row, lane) {
     const list = groups.get(row.kind).list;
     const node = element(list, 'article', 'for-you-' + (row.kind === 'new' ? 'new-row' : row.kind));
     node.dataset.message = row.id;
@@ -331,7 +337,12 @@ export async function openForYou({ parent, opener, session, workspace, visit, na
         canChoose: goAhead && !wait.go_ahead_changed || options.length > 0, canWrite: !goAhead, canSnooze: Boolean(wait.ask_id), snoozeWithoutChoices: true };
       mountAsk(body, { ask, api, instanceId: bootstrap.instance_id, authority: () => bootstrap.authority,
         signal: entry.signal, openReply: (_, done) => write(row, entry, done),
-        settled: () => remove(row, entry),
+        settled(result) {
+          remove(row, entry);
+          // The writer owns the refresh for written answers, including
+          // the case where a saved copy stays open until Done.
+          if (!result.answered_ask && result.until_ms === undefined) answered();
+        },
         refreshAsk: () => void load(true) });
     } else if (row.kind === 'ready') {
       element(node, 'h4', '', row.headline);
@@ -368,7 +379,7 @@ export async function openForYou({ parent, opener, session, workspace, visit, na
     entry.retry = action(node, 'Check and retry', () => void entry.check?.());
     entry.retry.hidden = true;
     rows.set(key(row), entry);
-    details.observe(row, entry);
+    details.observe(row, entry, lane);
     return entry;
   }
 
@@ -381,24 +392,24 @@ export async function openForYou({ parent, opener, session, workspace, visit, na
     } finally { markAll.disabled = false; }
   });
 
-  function reconcile(items, replace) {
+  function reconcile(items, replace, lane) {
     let firstNew;
     const keep = new Set();
     for (const row of items) {
       const id = key(row);
       keep.add(id);
-      if (removed.get(id) === stamp(row)) continue;
+      if (removedDuringRead.has(id) || removed.get(id) === stamp(row)) continue;
       const entry = rows.get(id);
       if (entry && entry.stamp !== stamp(row)) entry.retireDetails?.();
       if (!entry) {
-        const fresh = mount(row);
+        const fresh = mount(row, lane);
         firstNew ??= fresh.node;
       } else if (entry.stamp === stamp(row)) {
-        if (replace || !entry.retireDetails) details.observe(row, entry);
+        if (replace || !entry.retireDetails) details.observe(row, entry, lane);
       } else if (reply?.entry === entry) {
         entry.status.textContent = 'This message changed. Your draft is kept.';
       } else if (!working(entry)) {
-        const fresh = mount(row);
+        const fresh = mount(row, lane);
         const controls = [...entry.node.querySelectorAll('a, button:not([hidden])')];
         const focus = controls.indexOf(doc.activeElement);
         entry.node.before(fresh.node);
@@ -427,20 +438,29 @@ export async function openForYou({ parent, opener, session, workspace, visit, na
     }
   }
 
-  async function load(replace) {
+  async function load(replace, quiet = false) {
+    if (quiet && reading) {
+      refreshPending = true;
+      return;
+    }
     // Paging must not abort the refresh that rechecks existing rows.
     if (!replace && more.hasAttribute('aria-disabled')) return;
     more.setAttribute('aria-disabled', 'true');
     if (replace) details.pause();
+    refreshPending = false;
+    removedDuringRead.clear();
+    const updateWaitCount = panelRead();
     reading?.abort();
     const request = reading = new AbortController();
     const requestSignal = AbortSignal.any([signal, request.signal]);
-    const page = (name, args) => read(name, args, requestSignal);
+    const page = (name, args) => read(name, args, requestSignal, quiet ? 'background' : 'foreground');
     const wait = replace ? null : cursors.wait;
     const delivery = replace ? null : cursors.delivery;
     panel.setAttribute('aria-busy', 'true');
-    retry.hidden = true;
-    notice.textContent = 'Loading…';
+    if (!quiet) {
+      retry.hidden = true;
+      notice.textContent = 'Loading…';
+    }
     try {
       async function walk(name, args, cursor) {
         const items = [];
@@ -487,10 +507,11 @@ export async function openForYou({ parent, opener, session, workspace, visit, na
         title: item.topic_title, topic: item.topic_id, words: item.what, when: item.next_ms,
       }));
       if (!replace) pages++;
+      retry.hidden = true;
       displayedScope = scope;
       all.setAttribute('aria-pressed', String(!scope));
       here.setAttribute('aria-pressed', String(scope));
-      details.hold(() => reconcile([...immediate, ...fresh, ...later], replace));
+      details.hold(() => reconcile([...immediate, ...fresh, ...later], replace, quiet ? 'background' : 'foreground'));
       notice.textContent = rows.size || !more.hidden ? '' : 'You’re caught up.';
     } catch {
       if (!requestSignal.aborted) {
@@ -499,9 +520,14 @@ export async function openForYou({ parent, opener, session, workspace, visit, na
         retry.hidden = false;
       }
     } finally {
-      if (!requestSignal.aborted) {
+      if (reading === request) {
+        const replay = refreshPending && !requestSignal.aborted;
+        reading = null;
+        // A failed page can leave its siblings in busy backoff.
+        request.abort();
         more.removeAttribute('aria-disabled');
         panel.removeAttribute('aria-busy');
+        if (replay) void load(true, true);
       }
     }
   }
@@ -549,7 +575,7 @@ export async function openForYou({ parent, opener, session, workspace, visit, na
     keep: () => !signal.aborted && reply ? reply.keep() : Promise.resolve(true),
     refresh: () => {
       if (!overlay.open || signal.aborted) return false;
-      void load(true);
+      void load(true, true);
       return !scope;
     },
     conceal: () => {

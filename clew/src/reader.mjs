@@ -1,3 +1,4 @@
+import { passiveRead } from './passive-read.mjs';
 import { arrangeItems, orderOf } from '../../web/outline-order.mjs';
 import { changeWindows, checkedView, readFailure, scopedChangesPage } from '../../web/freshness.mjs';
 import { readTopicOpening } from '../../web/topic-opening.mjs';
@@ -41,10 +42,11 @@ export function workingSet(views, count) {
 // through the reader's private scope without moving the topic version.
 // Advance the pair only after both windows finish. On a relevant change,
 // the next confirmed opening itself supplies both new checkpoints.
-function followOpening(api, bootstrap, live, topicId, signal, pinsChanged, pinnedSource) {
+function followOpening(api, bootstrap, live, topicId, options, pinsChanged, pinnedSource) {
+  const { signal } = options;
   const windowFor = cursor => ({ scope: cursor.scope, cursor,
     ...(pinsChanged && cursor.scope.kind === 'actor' && { pin_topic: topicId }) });
-  const read = args => api.view('changes', args, { readClass: 'background', signal });
+  const read = args => api.view('changes', args, options);
   const batch = live && changeWindows(live, bootstrap, read);
   return async ({ cursors, version, ids }) => {
     const next = [], hits = new Set();
@@ -84,16 +86,18 @@ function followOpening(api, bootstrap, live, topicId, signal, pinsChanged, pinne
   };
 }
 
-// One owner per visit. A commit while a read is outstanding schedules one
-// more pass. Neither an old response nor its error can paint a later visit.
-export function reader({ api, bootstrap, live, topicId, messageId, selection, signal, changed, prepare, preview, pinsChanged, pinnedSource, read = readTopicOpening }) {
-  const follow = followOpening(api, bootstrap, live, topicId, signal, pinsChanged, pinnedSource);
+// Each save or Retry starts a new set of reads for this visit. Keep the
+// last confirmed snapshot, but retire the old reads and their queued pass.
+export function reader({ api, bootstrap, live, topicId, messageId, selection, signal: visit,
+  changed, prepare, preview, pinsChanged, pinnedSource, confirmed, read = readTopicOpening }) {
   let state;
-  async function update() {
+  async function update({ signal }, direct) {
     if (signal.aborted) return;
     const initial = !state;
     const account = api?.peopleCheckVersion;
-    if (state) {
+    const options = initial || direct ? { signal, readClass: 'foreground' } : passiveRead(signal);
+    if (state && !direct) {
+      const follow = followOpening(api, bootstrap, live, topicId, options, pinsChanged, pinnedSource);
       const cursors = await follow(state);
       if (signal.aborted) return;
       if (cursors) {
@@ -101,10 +105,9 @@ export function reader({ api, bootstrap, live, topicId, messageId, selection, si
         return;
       }
     }
-    const opening = await read(api, bootstrap, topicId, {
-      signal, retryBusy: 'opening', whileBusy: () => !signal.aborted,
-      readClass: initial ? 'foreground' : 'background',
-    }, undefined, messageId);
+    const opening = await read(api, bootstrap, topicId, initial || direct ? {
+      ...options, retryBusy: 'opening', whileBusy: () => !signal.aborted,
+    } : options, undefined, messageId);
     if (signal.aborted) return;
     if (!Number.isSafeInteger(opening?.commit) || opening.commit < 0) throw Error('The topic could not be confirmed.');
     // A reload can skip the entire private window, or advance past its
@@ -122,7 +125,7 @@ export function reader({ api, bootstrap, live, topicId, messageId, selection, si
     const pinned = messageId || (!initial || views.threadCounts?.open !== 0) && selection?.id;
     if (pinned && !views.messages.has(pinned)) {
       const page = checkedView(await api.view('topic_messages', { topic_id: topicId, message_ids: [pinned] },
-        { signal }), bootstrap.instance_id);
+        options), bootstrap.instance_id);
       if (signal.aborted) return;
       if (!messageId && page.items?.length === 0) {
         selection.remember(null);
@@ -130,19 +133,47 @@ export function reader({ api, bootstrap, live, topicId, messageId, selection, si
           !views.messagesPage(page, { anchored: true, sparse: true, cursor: Number.MAX_SAFE_INTEGER, draw: false }) ||
           !views.messages.has(pinned)) throw Error('This message is unavailable.');
     }
-    if (prepare) await prepare(views, initial);
-    if (signal.aborted) return;
+    if (prepare) await prepare(views, initial, options);
+    if (signal.aborted || state && opening.commit <= state.commit) return;
     changed({ views, opening, initial });
     state = { commit: opening.commit, version: views.topic.version, ids: views.messages,
       cursors: [opening.checkpoint, opening.actorCheckpoint] };
   }
-  return reloader(async () => {
-    try { await update(); }
-    catch (error) {
-      // Opening and background reads return a refused session to their
-      // owner. Only retry once, after the same reader has been confirmed.
-      if (!error.renewal || !await error.renewal || signal.aborted) throw error;
-      await update();
+
+  async function load(owner, direct) {
+    const { signal } = owner;
+    try {
+      try { await update(owner, direct); }
+      catch (error) {
+        // Only retry once, after the same reader has been confirmed.
+        if (signal.aborted || !error.renewal || !await error.renewal) throw error;
+        await update(owner, direct);
+      }
+      if (!signal.aborted) confirmed?.();
+    } catch (error) {
+      if (!signal.aborted) throw error;
     }
-  });
+  }
+
+  function start() {
+    const controller = new AbortController();
+    const signal = AbortSignal.any([visit, controller.signal]);
+    const owner = { controller, signal };
+    owner.passive = reloader(async () => {
+      // A later arrival follows the new opening's checkpoints. The person
+      // waiting for their receipt never waits for that background pass.
+      if (owner.direct) await owner.direct.catch(() => {});
+      if (!signal.aborted) await load(owner, false);
+    });
+    return owner;
+  }
+  let current = start();
+  const refresh = () => current.passive();
+  refresh.foreground = () => {
+    current.controller.abort();
+    current = start();
+    current.direct = load(current, true);
+    return current.direct;
+  };
+  return refresh;
 }

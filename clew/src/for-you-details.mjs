@@ -130,22 +130,23 @@ export function visibleDetails({ overlay, signal, loaded, session, read, usable,
     let items;
     try {
       const page = await read('topic_messages', { topic_id: topic,
-        message_ids: [...new Set(tasks.map(task => task.row.id))] }, request);
+        message_ids: [...new Set(tasks.map(task => task.row.id))] }, request, tasks.some(t => t.lane === 'foreground') ? 'foreground' : 'background');
       if (Array.isArray(page.items) && (page.topic_id == null || page.topic_id === topic)) items = page.items;
     } catch { /* A failed check revokes the old controls. */ }
     if (request.aborted) return;
     for (const task of tasks) finish(task, items?.find(item => item.id === task.row.id));
   }
 
-  function observe(row, entry) {
+  function observe(row, entry, lane = 'foreground') {
     if (row.kind === 'upcoming' || !Number.isSafeInteger(row.revision)) return;
     const current = entries.get(entry.node);
     if (current) {
+      current.lane = lane;
       current.started = false;
       observer.observe(entry.node);
       return;
     }
-    const task = { row, entry, signature: null };
+    const task = { row, entry, lane, signature: null };
     entries.set(entry.node, task);
     observer.observe(entry.node);
     entry.retireDetails = () => {
