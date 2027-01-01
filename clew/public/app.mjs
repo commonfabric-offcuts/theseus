@@ -5959,6 +5959,53 @@ function clearHands(rows) {
   return '';
 }
 
+// Keep the current slots until the reader leaves. Use only fresh data,
+// including new arrivals, which get their normal places on release.
+function heldGroups(groups, all) {
+  const remaining = new Map(all);
+  const result = [];
+  for (const { group, items } of groups) {
+    if (group === 'Additional threads') continue;
+    const rows = [];
+    for (const { id } of items) if (remaining.delete(id)) rows.push(all.get(id));
+    if (rows.length) result.push({ group, items: rows });
+  }
+  if (remaining.size) result.push({ group: 'Additional threads', items: [...remaining.values()] });
+  return result;
+}
+
+// One timer per visit. The serialized reader reports errors through its
+// existing handler. A stale or failed read may never call paint again.
+function watchHands(doc, signal, check) {
+  const win = doc.defaultView;
+  let timer, pending = false, running = false;
+  function cancel() {
+    win.clearTimeout(timer);
+    timer = undefined;
+  }
+  async function run() {
+    cancel();
+    if (signal.aborted || doc.hidden || running || !pending) return;
+    running = true;
+    try { await check(); }
+    finally {
+      running = false;
+      if (pending && timer === undefined && !signal.aborted && !doc.hidden)
+        timer = win.setTimeout(run, 60_000);
+    }
+  }
+  doc.addEventListener('visibilitychange', () => {
+    if (doc.hidden) cancel();
+    else if (timer === undefined) void run();
+  }, { signal });
+  signal.addEventListener('abort', cancel, { once: true });
+  return delay => {
+    cancel();
+    pending = Number.isFinite(delay);
+    if (pending && !doc.hidden) timer = win.setTimeout(run, delay);
+  };
+}
+
 // The red New line in a topic ("New above"): just below the oldest message
 // the reader has not read (docs/attention.md, "The New line"). Messages are
 // newest first, so the line sits under that message's card, with every
@@ -10422,17 +10469,19 @@ function followOpening(api, bootstrap, live, topicId, signal) {
 
 // One owner per visit. A commit while a read is outstanding schedules one
 // more pass. Neither an old response nor its error can paint a later visit.
-function reader({ api, bootstrap, live, topicId, messageId, selection, signal, changed, prepare, preview, read = readTopicOpening }) {
+function reader({ api, bootstrap, live, topicId, messageId, selection, signal, changed, prepare, preview, visible = () => true, read = readTopicOpening }) {
   const follow = followOpening(api, bootstrap, live, topicId, signal);
-  let state, checkHands = false;
+  let state, requested = 0, confirmed = 0;
   async function update() {
     if (signal.aborted) return;
     const initial = !state;
     const account = api?.peopleCheckVersion;
     // The quiet deadline can pass without any commit. Use the same
     // serialized reader and still reject a genuinely older snapshot.
-    const timed = checkHands;
-    checkHands = false;
+    // A failed read, renewal or older response leaves this request due.
+    // Do not consume a second deadline that arrived during this read.
+    const ticket = requested;
+    const timed = ticket !== confirmed && visible();
     if (state && !timed) {
       const cursors = await follow(state);
       if (signal.aborted) return;
@@ -10470,6 +10519,7 @@ function reader({ api, bootstrap, live, topicId, messageId, selection, signal, c
     if (prepare) await prepare(views, initial);
     if (signal.aborted) return;
     changed({ views, opening, initial });
+    confirmed = ticket;
     state = { commit: opening.commit, version: views.topic.version, ids: views.messages,
       cursors: [opening.checkpoint, opening.actorCheckpoint] };
   }
@@ -10483,7 +10533,7 @@ function reader({ api, bootstrap, live, topicId, messageId, selection, signal, c
     }
   });
   return (timed = false) => {
-    checkHands ||= timed;
+    if (timed) requested++;
     return reload();
   };
 }
@@ -11193,26 +11243,45 @@ function threadList(doc, signal, session, preview) {
   const opened = new Map(), pages = new Map(), nodes = new Map();
   const next = doc.getElementById('next-for-you');
   const clear = doc.querySelectorAll('.hands-clear');
-  let views, items, active, counts, more, nameOf, grouped, layout, pointer, timer;
-  const pinned = new Set();
+  let views, items, active, counts, more, nameOf, grouped, layout, pointer, keyboard, navigating;
+  const schedule = watchHands(doc, signal, session.checkHands);
+  let deferred = false;
   function rowAt(target) {
     return target?.closest?.('[data-thread-id], #current-thread');
   }
   // Keep both pointer and keyboard targets still across live refreshes.
   // On exit paint the newest model, never a queued intermediate update.
   function release() {
-    if (pinned.size) queueMicrotask(paint);
+    if (deferred) queueMicrotask(paint);
   }
+  // Tab moves focus after keydown. Pane shortcuts move it synchronously.
+  // A restored selection and the focus left by tapping a link are not holds.
+  doc.addEventListener('keydown', event => {
+    navigating = /^(Tab|ArrowUp|ArrowDown|ArrowRight|ArrowLeft|Home|End)$/.test(event.key);
+  }, { signal, capture: true });
+  doc.addEventListener('keyup', () => { navigating = false; }, { signal, capture: true });
+  doc.addEventListener('pointerdown', event => {
+    navigating = false;
+    keyboard = null;
+    if (event.pointerType !== 'mouse') pointer = null;
+    release();
+  }, { signal, capture: true });
   for (const host of [nav, days, openRows, next]) {
     host.addEventListener('pointerover', event => {
-      if (event.pointerType !== 'touch') pointer = rowAt(event.target);
+      if (event.pointerType === 'mouse') pointer = rowAt(event.target);
     }, { signal });
     host.addEventListener('pointerout', event => {
-      if (event.pointerType === 'touch' || rowAt(event.relatedTarget) === pointer) return;
+      if (event.pointerType !== 'mouse' || rowAt(event.relatedTarget) === pointer) return;
       pointer = null;
       release();
     }, { signal });
-    host.addEventListener('focusout', release, { signal });
+    host.addEventListener('focusin', event => {
+      if (navigating) keyboard = rowAt(event.target);
+    }, { signal });
+    host.addEventListener('focusout', () => {
+      keyboard = null;
+      release();
+    }, { signal });
   }
   function element(key, tag) {
     if (!nodes.has(key)) nodes.set(key, doc.createElement(tag));
@@ -11256,8 +11325,7 @@ function threadList(doc, signal, session, preview) {
     }
     const owned = hand && hand.hands !== 'none';
     detail.classList.toggle('ask', Boolean(!owned && row.waiting));
-    if (hand?.moving) text$2(detail, '');
-    else if (hand?.hands === 'theirs' && !agent) {
+    if (hand?.hands === 'theirs' && !agent) {
       if (!detail.lastElementChild) {
         const extra = doc.createElement('i');
         extra.className = 'sr-only';
@@ -11331,6 +11399,7 @@ function threadList(doc, signal, session, preview) {
       const target = prior && [...topic.querySelectorAll('a')].find(node => node.dataset.threadId === prior);
       if (!target && prior && [...pages.values()].some(page => page.loading)) return;
       focusPending = false;
+      navigating = false;
       if (!page.hasAttribute('data-new-thread') && full.hidden && !doc.querySelector('dialog[open]'))
         (target || openRows.querySelector('a, button') || newThread).focus({ preventScroll: true });
     }
@@ -11357,32 +11426,20 @@ function threadList(doc, signal, session, preview) {
       else all.set(row.id, { ...old, hand: row.hand, count: row.count, arrivals: '' });
     }
     const hands = byHands(all.values());
-    clearTimeout(timer);
-    const delay = nextHandCheck(all.values(), Date.now());
-    if (Number.isFinite(delay)) timer = setTimeout(session.checkHands, delay);
-    const focused = rowAt(doc.activeElement);
+    schedule(nextHandCheck(all.values(), Date.now()));
+    const focused = keyboard === doc.activeElement ? keyboard : null;
     const held = [pointer, focused].filter(node => node?.isConnected && session.threadRows.has(node) &&
-      !node.closest('[hidden]'));
-    for (const node of pinned) if (!held.includes(node)) pinned.delete(node);
-    for (const node of held) {
-      const id = session.threadRows.get(node).id;
-      const was = node.dataset.hands;
-      if (was !== (hands ? all.get(id)?.hand?.hands : undefined)) pinned.add(node);
-    }
-    // Keep the order until the last affected target is released. Read
-    // current titles and discard removed rows even while order is pinned.
-    if (layout && pinned.size) {
-      layout = layout.map(section => ({ ...section, items: section.items.filter(row => all.has(row.id)).map(row => {
-        const fresh = all.get(row.id);
-        const hand = grouped && row.hand?.hands !== fresh.hand?.hands ? { hands: row.hand.hands, moving: true } : fresh.hand;
-        return { ...fresh, date: row.date, hand };
-      }) })).filter(section => section.items.length);
+      !node.closest('[hidden]') && all.has(session.threadRows.get(node).id));
+    // An insertion or change in another group can move this target too.
+    deferred = Boolean(grouped && hands && held.length);
+    if (deferred) {
+      layout = heldGroups(layout, all);
     } else {
       grouped = !!hands;
       layout = hands || byDay(all.values(), Date.now());
     }
     const go = next.lastElementChild;
-    if ((focused === go || pointer === go) && all.has(go.dataset.threadId)) pinned.add(go);
+    if ((focused === go || pointer === go) && all.has(go.dataset.threadId)) deferred = true;
     else showNext(hands && nextForYou(all.values(), active));
     for (const { group, items: rows } of layout) {
       const show = opened.get(group) ?? (grouped || group === 'Today' || group === 'Yesterday' || rows.some(row => row.id === active));
@@ -11391,10 +11448,14 @@ function threadList(doc, signal, session, preview) {
     }
     const hasMore = expanded ? expanded.next != null || expanded.loading || expanded.error : more;
     if (hasMore) visible.push(pager('Open'));
-    const note = grouped && !hasMore && all.size && !pinned.size ? clearHands(all.values()) : undefined;
+    const note = grouped && !hasMore && all.size ? clearHands(all.values()) : undefined;
     for (const node of clear) {
-      node.hidden = note === undefined;
-      text$2(node.lastElementChild, note || '');
+      // Do not insert a banner above a held target. If the old banner
+      // becomes false, remove its words immediately but reserve its space.
+      const holding = held.some(row => node.parentNode.contains(row));
+      node.style.visibility = holding && note === undefined ? 'hidden' : '';
+      if (!holding) node.hidden = note === undefined;
+      if (!holding || note !== undefined) text$2(node.lastElementChild, note || '');
     }
     const totals = shelfTotals(counts);
     showTopic(all, layout, hasMore, totals);
@@ -11497,11 +11558,13 @@ function threadList(doc, signal, session, preview) {
   composing.observe(page, { attributes: true, attributeFilter: ['data-new-thread'] });
   const stop = watchDays({ doc, win: doc.defaultView, repaint: paint });
   signal.addEventListener('abort', () => {
-    clearTimeout(timer);
     composing.disconnect();
     stop();
     showNext(null);
-    for (const node of clear) node.hidden = true;
+    for (const node of clear) {
+      node.hidden = true;
+      node.style.visibility = '';
+    }
     topic.hidden = true;
     openRows.replaceChildren();
     pastRows.replaceChildren();
@@ -16663,7 +16726,7 @@ function reactionChips(doc, viewer, pending = new Map()) {
     if (!line) {
       line = doc.createElement('div');
       line.className = 'message-reactions';
-      card.append(line);
+      card.insertBefore(line, card.querySelector('.message-handoff'));
     }
     const old = new Map(Array.from(line.children, node => [node.dataset.emoji, node]));
     for (const [emoji, group] of rows) {
@@ -16761,7 +16824,7 @@ function mountMenus(page, signal, session, actions) {
         page.hasAttribute('data-new-thread') || doc.querySelector('dialog[open], [aria-modal=true]:not([hidden])') ||
         doc.documentElement.matches('.show-team, .show-knowledge, .show-threads') ||
         event.target.closest('input, textarea, select, [contenteditable], [role=textbox], #outline, #reply')) return;
-    const source = event.target.closest('a[data-thread-id]');
+    const source = event.target.closest('#threads a[data-thread-id], #topic-list a[data-thread-id]');
     const id = source?.dataset.threadId || selected();
     if (!id) return;
     event.preventDefault();
@@ -20146,7 +20209,7 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed) {
   room.paging = paging;
   let deferred, currentMessages;
   const read = reader({ prepare: paging.prepare, api, bootstrap, live: session.live, topicId, messageId,
-    selection, signal, changed, preview(views, opening) {
+    selection, signal, changed, visible: () => !document.hidden, preview(views, opening) {
       if (!page.hidden && !page.hasAttribute('data-new-thread')) paging.preview(views, opening);
     } });
   function changed(update) {

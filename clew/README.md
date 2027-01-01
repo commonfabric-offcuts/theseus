@@ -167,16 +167,19 @@ existing dossier pages. Active rows retain saved order within In your hands,
 In their hands, Answered and Other threads. The last group includes threads
 where the reader has never written. A missing or inconsistent ownership
 record restores the calendar list for the entire page. Empty groups have
-no heading. A live change waits to move a row until the pointer and focus
-leave it. The row can still be filed or removed.
+no heading. A mouse over a row or keyboard navigation holds the row
+in place. A tap and the selection restored on opening do not. The words
+and marks update in place. Arrivals appear under Additional threads until
+the reader moves away. Filing still removes a row immediately.
 
 A delivery shows Sent. A real pickup adds the first agent’s mark and
 name, and a line on the matching message by this reader. A timed read
-can confirm pickup or a quiet return without a topic change. Core
-decides whether an agent is still active. Next for you advances through
+can confirm pickup or a quiet return without a topic change. Hidden tabs
+defer these checks until the reader returns. If the read fails, Retry or
+the next check still confirms the opening. Core decides whether an agent
+is still active. Next for you advances through
 the loaded reader-owned threads in saved order, wrapping past the end
 and excluding the current thread. More extends the same list.
-
 
 The **Threads** button opens the full list over the reader.
 The phone also accepts a left swipe. Back or Escape restores the thread,
@@ -216,8 +219,8 @@ the row's observed sequence.
 
 With no active threads the page offers New thread and ten rows each of
 Done and Archived, with More for each list. All three lists follow the rail’s
-saved order. A reply you wrote can change the latest message without moving a
-thread, so loading the next page keeps the first ten in place.
+saved order within each group. An older page can add threads to any group
+without changing the order of the threads already shown.
 Only the calendar fallback shows activity times on active rows. Done and Archived
 give the title the full row unless the thread is open in another window.
 Run `check-topic-page.mjs`

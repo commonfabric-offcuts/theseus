@@ -326,3 +326,39 @@ test('a quiet boundary can change hands without a commit and still rejects an ol
   await refresh(true);
   assert.deepEqual(painted.map(update => update.views.threadHands.get('id-1').hands), ['theirs', 'yours']);
 });
+
+test('renewal and Retry still confirm a failed quiet check when neither cursor moved', async () => {
+  for (const renewal of [true, false]) {
+    let reads = 0;
+    const api = { view: (_name, { cursor }) => changes(cursor, []) };
+    const { refresh, painted } = setup(async () => {
+      if (++reads === 2) throw Object.assign(Error('missed'), { renewal: Promise.resolve(renewal) });
+      return opening();
+    }, { api });
+    await refresh();
+    if (renewal) await refresh(true);
+    else {
+      await assert.rejects(refresh(true), /missed/);
+      await refresh();
+    }
+    assert.equal(reads, 3);
+    assert.equal(painted.length, 2);
+    await refresh();
+    assert.equal(reads, 3);
+  }
+});
+
+test('a deadline queued as the tab hides stays due for the next visible pass', async () => {
+  let visible = true, reads = 0;
+  const api = { view: (_name, { cursor }) => changes(cursor, []) };
+  const { refresh, painted } = setup(async () => { reads++; return opening(); }, { api, visible: () => visible });
+  await refresh();
+  visible = false;
+  await refresh(true);
+  await refresh();
+  assert.equal(reads, 1);
+  visible = true;
+  await refresh();
+  assert.equal(reads, 2);
+  assert.equal(painted.length, 2);
+});

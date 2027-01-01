@@ -322,7 +322,16 @@ async function exercise(browser, origin, width, post) {
       const shown = await order(rows);
       await press(more);
       await find('#topic-active [data-more=Open]:disabled').waitFor({ state: 'hidden' });
-      assert.deepEqual((await order(rows)).slice(0, shown.length), shown);
+      // An older page can add rows to a group above the last visible
+      // group. Keep the old rows in order and append within each group.
+      const expanded = await order(rows);
+      assert.deepEqual(expanded.filter(id => shown.includes(id)), shown);
+      assert.equal(new Set(expanded).size, expanded.length);
+      for (const hands of ['yours', 'theirs', 'answered', 'none']) {
+        const ids = await order(find('#topic-active a[data-hands="' + hands + '"]'));
+        const prior = ids.filter(id => shown.includes(id));
+        assert.deepEqual(ids.slice(0, prior.length), prior);
+      }
     }
     await row(oldest).waitFor();
     const lookup = req => req.url() === origin + '/api/view' &&

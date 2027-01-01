@@ -90,3 +90,50 @@ export function clearHands(rows) {
   if (answered) return answered === 1 ? 'One thread has been answered.' : word + ' threads have been answered.';
   return '';
 }
+
+// Keep the current slots until the reader leaves. Use only fresh data,
+// including new arrivals, which get their normal places on release.
+export function heldGroups(groups, all) {
+  const remaining = new Map(all);
+  const result = [];
+  for (const { group, items } of groups) {
+    if (group === 'Additional threads') continue;
+    const rows = [];
+    for (const { id } of items) if (remaining.delete(id)) rows.push(all.get(id));
+    if (rows.length) result.push({ group, items: rows });
+  }
+  if (remaining.size) result.push({ group: 'Additional threads', items: [...remaining.values()] });
+  return result;
+}
+
+// One timer per visit. The serialized reader reports errors through its
+// existing handler. A stale or failed read may never call paint again.
+export function watchHands(doc, signal, check) {
+  const win = doc.defaultView;
+  let timer, pending = false, running = false;
+  function cancel() {
+    win.clearTimeout(timer);
+    timer = undefined;
+  }
+  async function run() {
+    cancel();
+    if (signal.aborted || doc.hidden || running || !pending) return;
+    running = true;
+    try { await check(); }
+    finally {
+      running = false;
+      if (pending && timer === undefined && !signal.aborted && !doc.hidden)
+        timer = win.setTimeout(run, 60_000);
+    }
+  }
+  doc.addEventListener('visibilitychange', () => {
+    if (doc.hidden) cancel();
+    else if (timer === undefined) void run();
+  }, { signal });
+  signal.addEventListener('abort', cancel, { once: true });
+  return delay => {
+    cancel();
+    pending = Number.isFinite(delay);
+    if (pending && !doc.hidden) timer = win.setTimeout(run, delay);
+  };
+}

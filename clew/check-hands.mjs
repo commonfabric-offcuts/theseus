@@ -45,6 +45,86 @@ async function exercise(browser, origin, width, post, mode) {
       [browser.browserType().name(), width, label].join('-') + '.png') });
   }
   try {
+    if (mode === 'untouched' || mode === 'steady') {
+      const steady = mode === 'steady';
+      const id = steady ? data.done : data.named;
+      await open(id);
+      await press(find('#close-thread'));
+      const target = find('#topic-active [data-thread-id="' + id + '"]');
+      await target.waitFor();
+      await page.waitForFunction(id => document.activeElement.dataset.threadId === id, id);
+      const group = node => {
+        while (node && node.tagName !== 'H2') node = node.previousElementSibling;
+        return node?.textContent;
+      };
+      if (steady) {
+        const older = find('#topic-active [data-thread-id="' + data.older + '"]');
+        assert.equal(await older.count(), 0);
+        await press(find('#topic-active [data-more=Open]'));
+        await older.waitFor();
+        assert.equal(await older.getAttribute('data-hands'), 'none');
+        if (phone) {
+          await target.press('ArrowDown');
+          await page.keyboard.press('ArrowUp');
+          assert(await target.evaluate(node => node === document.activeElement));
+        } else await target.hover();
+        const y = (await target.boundingBox()).y;
+        const held = async () => {
+          assert.equal(await target.evaluate(group), 'Answered');
+          assert.equal((await target.boundingBox()).y, y);
+        };
+        await post('move');
+        await find('#topic-active [data-thread-id="' + data.other + '"][data-hands=yours]').waitFor();
+        await held();
+        // The self-reply stays on the previously loaded second page.
+        const refill = page.waitForResponse(response => response.url() === origin + '/api/view' &&
+          response.request().postDataJSON().name === 'topic_dossiers');
+        await post('refill');
+        await refill;
+        await find('#topic-active [data-thread-id="' + data.older + '"][data-hands=yours]').waitFor();
+        await held();
+        if (phone) await page.keyboard.press('Shift+Tab');
+        else await page.mouse.move(0, 0);
+        await find('#topic-active h2').filter({ hasText: 'In your hands' }).waitFor();
+        assert((await target.boundingBox()).y > y);
+      } else {
+        assert.equal(await target.evaluate(group), 'In their hands');
+        assert(await target.evaluate(node => node === node.parentNode.querySelector('a')));
+        await post('answer');
+        const arrival = await post('arrival');
+        await find('#topic-active [data-thread-id="' + arrival + '"]').waitFor();
+        await target.filter({ hasText: 'worker answered' }).waitFor();
+        assert.equal(await target.evaluate(group), 'In your hands');
+        await picture('untouched');
+      }
+      assert.deepEqual(visits.failures(), []);
+      return { mode, width, passed: true };
+    }
+    if (mode === 'return') {
+      await open(data.sent);
+      const line = find('#messages .message-handoff');
+      assert.equal(await line.count(), 0);
+      // Simulate just the visibility signal. The private receipt, opening
+      // and paint are real. A delivery acknowledgement adds no reaction.
+      const hide = value => page.evaluate(hidden => {
+        Object.defineProperty(document, 'hidden', { configurable: true, value: hidden });
+        document.dispatchEvent(new Event('visibilitychange'));
+      }, value);
+      let openings = 0;
+      page.on('request', request => {
+        if (request.url() === origin + '/api/view' && request.postDataJSON().name === 'topic_opening') openings++;
+      });
+      await hide(true);
+      await post('ack');
+      assert.equal(openings, 0);
+      await hide(false);
+      await line.waitFor();
+      assert.equal(await line.innerText(), 'worker has it');
+      assert.equal(await find('#messages .message-reactions').count(), 0);
+      assert.equal(openings, 1);
+      assert.deepEqual(visits.failures(), []);
+      return { mode, width, passed: true };
+    }
     if (mode === 'fallback') {
       // Change one row of a real opening in an isolated visit. No racing
       // request interception while leaving the previous thread.
@@ -87,6 +167,7 @@ async function exercise(browser, origin, width, post, mode) {
     await picture('reader');
     assert.equal(await find('.message-handoff').count(), 1);
     assert.equal(await find('#messages [data-id="' + data.named + '"] .message-handoff').innerText(), 'worker has it');
+    assert.equal(await find('#messages .message-reactions + .message-handoff').count(), 1);
     const next = find('#next-for-you a');
     assert.equal(await next.getAttribute('data-thread-id'), data.fresh);
     await overview();
@@ -114,18 +195,28 @@ async function exercise(browser, origin, width, post, mode) {
     await overview();
     const named = row(data.named);
     if (!phone) await named.hover();
-    await named.focus();
+    await row(data.quiet).focus();
+    await page.keyboard.press('ArrowDown');
+    assert(await named.evaluate(node => node === document.activeElement));
     const prior = await named.boundingBox();
     await post('answer');
     await find('#threads [data-thread-id="' + data.named + '"].fresh').waitFor({ state: 'attached' });
     assert(await named.evaluate(node => node === document.activeElement));
     assert.equal((await named.boundingBox()).y, prior.y);
-    await page.keyboard.press('Tab');
-    if (!phone) {
+    await named.filter({ hasText: 'worker answered' }).waitFor();
+    const newcomer = await post('arrival');
+    await row(newcomer).waitFor();
+    assert.equal((await named.boundingBox()).y, prior.y);
+    if (phone) await find('#back-to-thread').focus();
+    else {
+      await page.keyboard.press('Shift+Tab');
       assert.equal((await named.boundingBox()).y, prior.y);
       await page.mouse.move(0, 0);
     }
-    await find(board + ' [data-thread-id="' + data.named + '"][data-hands=yours]').waitFor();
+    await page.waitForFunction(({ board, id }) => {
+      const node = document.querySelector(board + ' [data-thread-id="' + id + '"]');
+      return node?.previousElementSibling?.firstChild?.data === 'In your hands';
+    }, { board, id: data.named });
     if (phone) await press(find('#back-to-thread'));
     await press(next);
     await find('#messages[data-thread-id="' + data.named + '"] .message-card').first().waitFor();
@@ -153,7 +244,7 @@ for (const engine of [chromium, webkit]) {
     assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/);
     assert.match(instance, /^synthetic-/);
     browser = await engine.launch(engine === chromium ? { executablePath: AIM_CHROME } : {});
-    for (const width of [1280, 390]) for (const mode of ['groups', 'empty', 'fallback']) {
+    for (const width of [1280, 390]) for (const mode of ['groups', 'untouched', 'steady', 'return', 'empty', 'fallback']) {
       const result = await exercise(browser, origin, width, async topic => {
         host.stdin.write(topic + '\n');
         return JSON.parse((await lines.next()).value);

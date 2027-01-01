@@ -81,7 +81,7 @@ export function mountMenus(page, signal, session, actions) {
         page.hasAttribute('data-new-thread') || doc.querySelector('dialog[open], [aria-modal=true]:not([hidden])') ||
         doc.documentElement.matches('.show-team, .show-knowledge, .show-threads') ||
         event.target.closest('input, textarea, select, [contenteditable], [role=textbox], #outline, #reply')) return;
-    const source = event.target.closest('a[data-thread-id]');
+    const source = event.target.closest('#threads a[data-thread-id], #topic-list a[data-thread-id]');
     const id = source?.dataset.threadId || selected();
     if (!id) return;
     event.preventDefault();

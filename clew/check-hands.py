@@ -21,14 +21,26 @@ def prepare(board, topic):
     def send(text):
         return board.post(topic, text, addressees=["worker"], actor="reader")
 
+    if topic.endswith("-steady"):
+        older = board.post(topic, "Check the irrigation timer")
+        for index in range(9):
+            board.post(topic, "Garden plot " + str(index))
     done = send("Paint for the gate")
     answer(board, topic, done, "The paint will arrive tomorrow.")
     board.command("topic.read_through", {"seq": board.ledger[-1]["seq"]}, {"topic_id": topic}, actor="reader")
+    if topic.endswith("-steady"):
+        return dict(topic=topic, done=done, other=board.post(topic, "Choose a paint color"), older=older)
+    if topic.endswith("-untouched"):
+        named = send("Seed swap flyer")
+        pickup(board, named)
+        return dict(topic=topic, named=named)
     if topic.endswith("-empty"):
         return dict(topic=topic, done=done)
     with patch("aim_next.conversation._now_ms", return_value=int(time.time() * 1000) - 21 * 60 * 1000):
         quiet = send("Frame the harbor print")
     sent = send("Porch light timer")
+    if topic.endswith("-return"):
+        return dict(topic=topic, sent=sent)
     named = send("Seed swap flyer")
     pickup(board, named)
     fresh = send("Kiln firing on Friday")
@@ -51,6 +63,21 @@ def main():
             if action.startswith("studio-"):
                 data = prepare(board, action)
                 result = data
+            elif action == "arrival":
+                result = board.post(data["topic"], "Book the garden room")
+            elif action == "refill":
+                # A self-reply changes the state but preserves the saved
+                # position outside the initial eight rows.
+                result = board.post(data["topic"], "Check it on Tuesday.", data["older"], actor="reader")
+            elif action == "move":
+                mid = data["other"]
+                board.post(data["topic"], "Which paints are available?", mid, actor="reader", addressees=["worker"])
+                result = answer(board, data["topic"], mid, "Green and blue.")
+            elif action == "ack":
+                pending = board.store.view("worker", "deliveries", {"limit": 100})["items"]
+                delivery = next(row for row in pending if row["message_id"] == data["sent"])
+                board.command("delivery.ack", {}, {"delivery_id": delivery["id"]}, actor="worker")
+                result = True
             elif action == "pickup":
                 pickup(board, data["sent"])
                 result = True

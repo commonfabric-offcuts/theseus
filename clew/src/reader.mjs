@@ -81,17 +81,19 @@ function followOpening(api, bootstrap, live, topicId, signal) {
 
 // One owner per visit. A commit while a read is outstanding schedules one
 // more pass. Neither an old response nor its error can paint a later visit.
-export function reader({ api, bootstrap, live, topicId, messageId, selection, signal, changed, prepare, preview, read = readTopicOpening }) {
+export function reader({ api, bootstrap, live, topicId, messageId, selection, signal, changed, prepare, preview, visible = () => true, read = readTopicOpening }) {
   const follow = followOpening(api, bootstrap, live, topicId, signal);
-  let state, checkHands = false;
+  let state, requested = 0, confirmed = 0;
   async function update() {
     if (signal.aborted) return;
     const initial = !state;
     const account = api?.peopleCheckVersion;
     // The quiet deadline can pass without any commit. Use the same
     // serialized reader and still reject a genuinely older snapshot.
-    const timed = checkHands;
-    checkHands = false;
+    // A failed read, renewal or older response leaves this request due.
+    // Do not consume a second deadline that arrived during this read.
+    const ticket = requested;
+    const timed = ticket !== confirmed && visible();
     if (state && !timed) {
       const cursors = await follow(state);
       if (signal.aborted) return;
@@ -129,6 +131,7 @@ export function reader({ api, bootstrap, live, topicId, messageId, selection, si
     if (prepare) await prepare(views, initial);
     if (signal.aborted) return;
     changed({ views, opening, initial });
+    confirmed = ticket;
     state = { commit: opening.commit, version: views.topic.version, ids: views.messages,
       cursors: [opening.checkpoint, opening.actorCheckpoint] };
   }
@@ -142,7 +145,7 @@ export function reader({ api, bootstrap, live, topicId, messageId, selection, si
     }
   });
   return (timed = false) => {
-    checkHands ||= timed;
+    if (timed) requested++;
     return reload();
   };
 }

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { byHands, clearHands, handOf, handoff, nextForYou, nextHandCheck, stateLine } from './src/thread-hands.mjs';
+import { byHands, clearHands, handOf, handoff, heldGroups, nextForYou, nextHandCheck, stateLine, watchHands } from './src/thread-hands.mjs';
 import { listPage } from './src/thread-overview.mjs';
 
 const sent = { hands: 'theirs', sign: 'received', message_id: 'request', agent_count: 0, who: null, reason: null, since: 100 };
@@ -69,4 +69,48 @@ test('empty copy never reports a clear list with a pending Ask, missing row or u
   assert.equal(clearHands([{ ...row('x', none), waiting: true }]), undefined);
   assert.equal(clearHands([row('x', {})]), undefined);
   assert.equal(clearHands([row('x', yours)]), undefined);
+});
+
+test('hold places only, keeping current evidence, unseen arrivals and removals', () => {
+  const prior = byHands([row('a', sent), row('b', answered), row('c', none)]);
+  const rows = [row('d', yours), row('a', yours), row('b', answered)];
+  const current = new Map(rows.map(item => [item.id, item]));
+  const groups = heldGroups(prior, current);
+  assert.deepEqual(groups.map(group => group.items), [[rows[1]], [rows[2]], [rows[0]]]);
+  assert.equal(stateLine(groups[0].items[0].hand, name), 'harbor answered');
+  assert.deepEqual(heldGroups(groups, current), groups);
+  assert.deepEqual(byHands(current.values()).map(group => group.items), [rows.slice(0, 2), [rows[2]]]);
+});
+
+test('a hidden visit cancels checks, refreshes once on return and bounds a missed check', async () => {
+  const doc = new EventTarget(), controller = new AbortController();
+  const timers = new Map();
+  doc.defaultView = {
+    setTimeout(run, ms) { timers.set(run, ms); return run; },
+    clearTimeout(id) { timers.delete(id); },
+  };
+  const visible = show => { doc.hidden = !show; doc.dispatchEvent(new Event('visibilitychange')); };
+  let reads = 0;
+  const schedule = watchHands(doc, controller.signal, async () => {
+    if (++reads === 2) schedule(120_000);
+  });
+  schedule(5);
+  const [stale] = timers.keys();
+  visible(false);
+  await stale();
+  assert.equal(reads, 0);
+  assert.equal(timers.size, 0);
+  visible(true);
+  visible(true);
+  await Promise.resolve();
+  assert.equal(reads, 1);
+  assert.deepEqual([...timers.values()], [60_000]);
+  await [...timers.keys()][0]();
+  assert.equal(reads, 2);
+  assert.deepEqual([...timers.values()], [120_000]);
+  controller.abort();
+  visible(false);
+  visible(true);
+  assert.equal(reads, 2);
+  assert.equal(timers.size, 0);
 });
