@@ -69,7 +69,7 @@ function instrument({ ask }) {
         delay = null;
         await pause();
       }
-      data.commands.push({ kind, at: elapsed(), status: receipt.status });
+      data.commands.push({ kind, at: elapsed(), status: receipt.status, readsBefore: data.reads.length });
     }
     if (delay === name && name || delay === 'scope' && name === 'for_you' && args.workspace_id && lane === 'foreground') {
       delay = null;
@@ -125,7 +125,9 @@ function checkOpening(log, command) {
   assert.deepEqual(openings.filter(row => row.lane === 'foreground').map(row => row.lane), ['foreground']);
   if (command) {
     assert.deepEqual(log.commands.map(row => [row.kind, row.status]), [[command, 'committed']]);
-    assert.equal(openings.filter(r => r.at >= log.commands[0].at).length, 1);
+    // A passive fetch and the receipt can share a rounded millisecond.
+    const after = log.reads.slice(log.commands[0].readsBefore);
+    assert.deepEqual(after.filter(r => r.name === 'topic_opening').map(r => r.lane), ['foreground']);
   }
 }
 
@@ -185,7 +187,9 @@ async function answer(page, { origin, ask, elsewhere }, scenario) {
   if (choice) await row.locator('.clew-ask-choice').first().click();
   else await field.press('Meta+Enter');
   if (scenario === 'live-first') {
-    await page.waitForFunction(() => trial.held && trial.count != null);
+    // Order both Live effects before releasing the response to the writer.
+    await page.waitForFunction(() => trial.held && trial.count != null &&
+      trial.reads.some(r => r.name === 'topic_opening' && r.lane === 'background'));
     assert.deepEqual((await snapshot(page)).commands, []);
     await page.evaluate(() => resume());
   }
