@@ -116,7 +116,9 @@ async function check(browser, origin, width) {
     await focused(cards.nth(2), 'ArrowDown');
     await cards.nth(1).evaluate(el => { el.hidden = false; });
     await focused(cards.nth(2), 'Shift+ArrowDown');
-    await focused(cards.nth(2), 'Meta+Shift+ArrowRight');
+    // Shift-Command-Right now marks a thread done (check-topic-page).
+    // An unassigned combination must still leave focus and selection alone.
+    await focused(cards.nth(2), 'Alt+Meta+Shift+ArrowRight');
     // A composition, a claimed key and an open menu keep their own keys.
     assert(await page.evaluate(() => {
       const at = document.activeElement;

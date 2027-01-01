@@ -113,7 +113,7 @@ export async function checkWords(browser, origin) {
       }
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), 0);
       const size = await body.locator('img').evaluate(img => img.getBoundingClientRect().width);
-      assert(size > 250 && size <= 360);
+      assert.equal(size, 1, 'the one-pixel PNG must not stretch to fill the bubble');
       if (process.env.CLEW_PICTURES) await page.screenshot({
         path: join(process.env.CLEW_PICTURES, browser.browserType().name() + '-words-' + width + '.png') });
     }

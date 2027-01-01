@@ -194,6 +194,7 @@ export function mountFolds(host, signal, room, topicId, place, menus, searchTarg
       state.button.remove();
       state.thread = state.cards = state.shown = null;
     }
+    if (!groups.size) single.update(views.messages, null, []);
     // Measure all newly drawn threads in the same layout pass.
     const pending = [];
     const { rows, commit } = opening;
