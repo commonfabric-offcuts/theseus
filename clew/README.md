@@ -175,7 +175,11 @@ own saved rows without a heading. A switch to or from calendar headings waits fo
 the same release. Counts update immediately, but new preview lines wait.
 A cleared preview leaves its space until then. During a refill, matching
 rows take the new opening’s ownership immediately, even if the later page
-fails. Filing still removes a row immediately.
+fails. While an Open page remains unread, a missing row can have moved
+to the next page. A hover or keyboard hold keeps its place and link,
+clearing its old holder, Ask, unread count and preview. A successful
+last page removes filed rows even during a hold. Leaving the row restores
+the most recent page order without an extra read.
 
 A delivery shows Sent. A real pickup adds the first agent’s mark and
 name, and a line on the matching message by this reader. A timed read

@@ -108,9 +108,11 @@ export function threadList(doc, signal, session, preview) {
     if (!deferred) {
       if (node.style.minHeight) node.style.minHeight = '';
     } else if (key === 'Open' && !node.style.minHeight &&
-        (slot && !hand && node.dataset.hands || node.children[3] && !(row.count && row.preview))) {
-      const { height } = node.getBoundingClientRect();
-      if (height) node.style.minHeight = height + 'px';
+        (slot && !hand && node.dataset.hands || node.children[3] && !(row.count && row.preview) ||
+          !slot && detail.textContent && !row.waiting && !row.count && !row.arrivals)) {
+      // The plain topic and grouped rows use different box sizing.
+      const height = doc.defaultView.getComputedStyle(node).height;
+      if (parseFloat(height)) node.style.minHeight = height;
     }
     text(node.firstChild, row.title);
     // Use the vacant face or time slot for a new count when a second
@@ -234,20 +236,50 @@ export function threadList(doc, signal, session, preview) {
       link.removeAttribute('href');
     }
   }
+  // A slot beyond a fresh page boundary can still be open. Keep its
+  // link, never a previous holder, Ask, unread count or preview.
+  function slotOnly({ id, title, time, ms, newest }) {
+    return { id, title, time, ms, newest, count: 0 };
+  }
   function paint() {
     if (!views || signal.aborted) return;
     const visible = [], shelves = [], expanded = pages.get('Open');
-    const all = new Map((includeKept && expanded?.rows.length ? [] : expanded?.opening ?? items).map(item => [item.id, item]));
-    for (const row of expanded?.rows ?? []) {
+    const extra = expanded?.replace ? [] : expanded?.rows ?? [];
+    const all = new Map((includeKept && extra.length ? [] : items).map(item => [item.id, item]));
+    for (const row of extra) {
       const old = all.get(row.id);
       if (!old) all.set(row.id, row);
       else all.set(row.id, { ...old, hand: row.hand, count: row.count, arrivals: '' });
     }
+    // Only confirmed rows can supply a suggested destination or timer.
     const hands = byHands(all.values());
+    const suggestion = hands && nextForYou(all.values(), active);
     schedule(nextHandCheck(all.values(), Date.now()));
+    if (expanded?.replace) {
+      // A new opening supersedes both parts of the previous snapshot,
+      // including on Retry. Keep unmatched links available until refill.
+      const pending = [];
+      for (const rows of [expanded.opening, expanded.rows]) for (const row of rows ?? []) {
+        if (all.has(row.id)) continue;
+        const slot = slotOnly(row);
+        all.set(row.id, slot);
+        pending.push(slot);
+      }
+      if (hands && pending.length) hands.push({ group: 'Additional threads', items: pending });
+    }
+    const hasMore = expanded ? expanded.next != null || expanded.loading || expanded.error : more;
     const focused = keyboard === doc.activeElement ? keyboard : null;
-    const held = [pointer, focused].filter(node => node?.isConnected && session.threadRows.has(node) &&
-      !node.closest('[hidden]') && all.has(session.threadRows.get(node).id));
+    const targets = [pointer, focused].filter(node => node?.isConnected && session.threadRows.has(node) &&
+      !node.closest('[hidden]'));
+    // A cursor on the last loaded page leaves every displaced slot
+    // unresolved. The grouped order can put one above the held target.
+    // A completed refill without a cursor wins over the opening cursor.
+    if (hasMore && layout && targets.length) {
+      for (const group of layout) for (const row of group.items) {
+        if (!all.has(row.id)) all.set(row.id, slotOnly(row));
+      }
+    }
+    const held = targets.filter(node => all.has(session.threadRows.get(node).id));
     // An insertion or change in another group can move this target too.
     // Switching to or from calendar headings also moves the held row.
     const holdingRows = Boolean(layout && held.length);
@@ -260,13 +292,12 @@ export function threadList(doc, signal, session, preview) {
     }
     const go = next.lastElementChild;
     if ((focused === go || pointer === go) && all.has(go.dataset.threadId)) deferred = true;
-    else showNext(hands && nextForYou(all.values(), active));
+    else showNext(suggestion);
     for (const { group, items: rows } of layout) {
       const show = opened.get(group) ?? (grouped || group === 'Today' || group === 'Yesterday' || rows.some(row => row.id === active));
       visible.push(heading(group, rows.length, show));
       if (show) for (const row of rows) visible.push(link(row, 'Open'));
     }
-    const hasMore = expanded ? expanded.next != null || expanded.loading || expanded.error : more;
     if (hasMore) visible.push(pager('Open'));
     const note = grouped && !hasMore && all.size ? clearHands(all.values()) : undefined;
     for (const node of clear) {
@@ -333,15 +364,6 @@ export function threadList(doc, signal, session, preview) {
     const depth = last?.depth ?? 0;
     const page = { rows: last?.rows ?? [], next: last?.next, loading: true, depth,
       replace, opening: last?.opening ?? opening };
-    // The old slots stay until a complete refill, but the opening already
-    // supersedes every matching row, including one now across the page break.
-    // Apply it to both parts of the snapshot so Retry cannot revive a holder.
-    if (refresh && group === 'Open') {
-      const latest = new Map(items.map(row => [row.id, row]));
-      const update = row => latest.get(row.id) ?? row;
-      page.opening = page.opening?.map(update);
-      page.rows = page.rows.map(update);
-    }
     pages.set(group, page);
     if (!refresh) paint();
     try {

@@ -69,6 +69,10 @@ def main():
                 result = data
             elif action == "arrival":
                 result = board.post(data["topic"], "Book the garden room")
+            elif action == "file":
+                board.command("stack.aside", {"through": board.ledger[-1]["seq"], "done": True},
+                              {"message_id": data["older"]}, {"aside_revision": 0}, actor="reader")
+                result = True
             elif action == "refill":
                 # A self-reply changes the state but preserves the saved
                 # position outside the initial eight rows.

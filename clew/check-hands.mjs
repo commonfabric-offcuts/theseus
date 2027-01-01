@@ -170,6 +170,47 @@ async function exercise(browser, origin, width, post, mode) {
       assert.deepEqual(visits.failures(), []);
       return { mode, width, passed: true };
     }
+    if (mode.endsWith('-flat')) {
+      const plain = mode === 'edge-flat';
+      await open(data.done);
+      await press(find('#close-thread'));
+      const active = find('#topic-active');
+      const ids = () => active.locator('a').evaluateAll(rows => rows.map(row => row.dataset.threadId));
+      const thread = id => active.locator('[data-thread-id="' + id + '"]');
+      await thread(data.done).waitFor();
+      if (plain) {
+        await omitHolder();
+        await post('pickup');
+        await active.locator('h2').first().waitFor({ state: 'detached' });
+      }
+      for (let i = (await ids()).length; i < 8; i++) await thread(await post('arrival')).waitFor();
+      const order = await ids();
+      assert.equal(order.length, 8);
+      const id = order.at(-1), target = thread(id);
+      if (phone) {
+        await target.press('ArrowUp');
+        await page.keyboard.press('ArrowDown');
+      } else await target.hover();
+      const original = await target.elementHandle();
+      const position = () => original.evaluate((node, keys) => ({
+        held: node.isConnected && (keys ? document.activeElement === node : node.matches(':hover')),
+        y: node.getBoundingClientRect().y,
+      }), phone);
+      const before = await position();
+      assert(before.held);
+      await page.evaluate(() => { window.dropHand = false; });
+      const fresh = await post('arrival');
+      await thread(fresh).waitFor();
+      assert.deepEqual(await position(), before);
+      assert.deepEqual(await ids(), [...order, fresh]);
+      assert.equal(await target.locator('.message-face').count(), 0);
+      assert.equal(await target.evaluate(node => node.classList.contains('fresh')), false);
+      if (phone) await page.keyboard.press('Enter');
+      else await page.mouse.click((await target.boundingBox()).x + 10, before.y + 8);
+      await find('#messages[data-thread-id="' + id + '"] .message-card').first().waitFor();
+      assert.deepEqual(visits.failures(), []);
+      return { mode, width, passed: true };
+    }
     if (mode === 'flat') {
       await open(data.done);
       await press(find('#close-thread'));
@@ -251,6 +292,15 @@ async function exercise(browser, origin, width, post, mode) {
         else await page.mouse.move(0, 0);
         await find('#topic-active h2').filter({ hasText: 'In your hands' }).waitFor();
         assert((await target.boundingBox()).y > y);
+        // A successful final page can prove a filing even though the
+        // new opening still has a cursor. Do not resurrect that row.
+        if (phone) {
+          await target.press('ArrowUp');
+          await page.keyboard.press('ArrowDown');
+        } else await target.hover();
+        await post('file');
+        await older.waitFor({ state: 'detached' });
+        assert(await target.isVisible());
       } else {
         assert.equal(await target.evaluate(group), 'In their hands');
         assert(await target.evaluate(node => node === node.parentNode.querySelector('a')));
@@ -416,7 +466,7 @@ for (const engine of [chromium, webkit]) {
     assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/);
     assert.match(instance, /^synthetic-/);
     browser = await engine.launch(engine === chromium ? { executablePath: AIM_CHROME } : {});
-    for (const width of [1280, 390]) for (const mode of ['groups', 'untouched', 'steady', 'return', 'empty', 'fallback', 'refusal', 'switch', 'preview', 'recovery', 'flat']) {
+    for (const width of [1280, 390]) for (const mode of ['groups', 'untouched', 'steady', 'return', 'empty', 'fallback', 'refusal', 'switch', 'preview', 'recovery', 'flat', 'edge-flat', 'group-flat']) {
       const result = await exercise(browser, origin, width, async topic => {
         host.stdin.write(topic + '\n');
         return JSON.parse((await lines.next()).value);
