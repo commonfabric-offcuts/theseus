@@ -1,4 +1,5 @@
 // Cold assets on one disposable board. This is a validity check, never a speed score.
+import { expandPositions } from '../web/dossier-positions.mjs';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { watchPage } from './check-page-errors.mjs';
@@ -54,6 +55,7 @@ async function checkReadOnly(browser, origin, stamp) {
     await page.route(origin + '/api/view', async route => {
       if (route.request().postDataJSON().name !== 'topic_opening') return route.continue();
       const response = await route.fetch(), json = await response.json();
+      json.feed = expandPositions(json.feed);
       const pair = json.feed.items.slice(-2);
       assert.equal(pair.length, 2);
       for (const item of pair) {
