@@ -68,6 +68,12 @@ class ReadTicket:
         self.state = "new"
 
 
+BACKGROUND_MAX_WAITERS = 16
+# Version 1 clients (web/freshness.mjs) disable live refresh unless bootstrap
+# advertises exactly two background waiters. Extra queue space is server-only.
+V1_BACKGROUND_MAX_WAITERS = 2
+
+
 class ReadAdmission:
     """Two fixed lanes; a grant belongs to its ticket until callback AND close finish."""
     def __init__(self, clock=time.monotonic):
@@ -80,12 +86,14 @@ class ReadAdmission:
         self.foreground = request_trace.ForegroundSlot()
         self.lanes = {
             "foreground": {"max_waiters": 8, "queue_timeout_ms": 5000, "active": None, "queue": []},
-            "background": {"max_waiters": 2, "queue_timeout_ms": 500, "active": None, "queue": []},
+            "background": {"max_waiters": BACKGROUND_MAX_WAITERS, "queue_timeout_ms": 500,
+                           "active": None, "queue": []},
         }
 
     def capability(self):
         return dict({"version": 1, "header": "X-AIM-Read-Class"}, **{
-            name: {"slots": 1, "max_waiters": lane["max_waiters"],
+            name: {"slots": 1,
+                   "max_waiters": V1_BACKGROUND_MAX_WAITERS if name == "background" else lane["max_waiters"],
                    "queue_timeout_ms": lane["queue_timeout_ms"]}
             for name, lane in self.lanes.items()})
 

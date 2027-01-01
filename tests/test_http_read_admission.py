@@ -91,7 +91,7 @@ class HTTPReadAdmissionTests(unittest.TestCase):
                                                 Path(self.tmp.name), token="fixture-session")
         self.worker = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.worker.start()
-        self.pool = ThreadPoolExecutor(max_workers=12)
+        self.pool = ThreadPoolExecutor(max_workers=18)
         self.handler_errors = []
         self.server.handle_error = lambda *args: self.handler_errors.append(True)
         self.transitions = []
@@ -139,7 +139,7 @@ class HTTPReadAdmissionTests(unittest.TestCase):
     def queued(self, read_class, count):
         eventually(lambda: self.admission().snapshot()[read_class]["waiting"] == count)
 
-    def test_bootstrap_advertises_actual_fixed_partition(self):
+    def test_bootstrap_preserves_version_one_admission_contract(self):
         status, body = self.request(path="/api/bootstrap")
         self.assertEqual(status, 200)
         expected = {"version": 1, "header": "X-AIM-Read-Class",
@@ -213,8 +213,8 @@ class HTTPReadAdmissionTests(unittest.TestCase):
         entered, release = self.probe.hold("held")
         first = self.pool.submit(self.request, "held", "background")
         self.assertTrue(entered.wait(1))
-        waiters = [self.pool.submit(self.request, "expired-%d" % n, "background") for n in range(2)]
-        self.queued("background", 2)
+        waiters = [self.pool.submit(self.request, "expired-%d" % n, "background") for n in range(16)]
+        self.queued("background", 16)
         before = self.probe.created
         overflow_id = self.admission().number + 1
         full = self.pool.submit(self.request, "over-capacity", "background")
@@ -227,6 +227,7 @@ class HTTPReadAdmissionTests(unittest.TestCase):
         self.assertFalse(body["recorded"])
         for waiter in waiters:
             self.assertEqual(waiter.result(timeout=1)[0], 503)
+        self.assertEqual(sum(e["event"] == "expired" for e in self.transitions), 16)
         self.assertEqual(self.probe.created, before)
         self.assertEqual(self.admission().snapshot()["background"], {"active": 1, "waiting": 0})
         release.set()
@@ -633,31 +634,39 @@ class DeterministicReadAdmissionTests(unittest.TestCase):
             waiting.result(timeout=0.2)
         self.assertEqual(self.admission.snapshot()["background"], {"active": 0, "waiting": 0})
 
-    def assert_queue_bound(self, read_class, count):
+    def assert_queue_bound(self, read_class, count, timeout):
         # Test the same admission path with real waiter threads; no fake counts.
         self.pool.shutdown()
         self.pool = ThreadPoolExecutor(max_workers=count + 1)
         first = self.acquire(read_class)
         waiting = [self.pool.submit(self.acquire, read_class) for _ in range(count)]
         eventually(lambda: self.admission.snapshot()[read_class]["waiting"] == count)
+        # The queue must still be full a millisecond before its deadline.
+        deadline = self.now + timeout
+        self.now = deadline - 0.001
         overflow_id = self.admission.number + 1
         overflow = self.pool.submit(self.acquire, read_class)
         eventually(lambda: any(e["request_id"] == overflow_id for e in self.transitions))
         self.assertEqual([e["event"] for e in self.transitions if e["request_id"] == overflow_id], ["full"])
         with self.assertRaises(http_server.RequestError):
             overflow.result(timeout=0.2)
-        self.now += 6
+        if read_class == "background":
+            foreground = self.acquire("foreground")
+            self.admission.release(foreground)
+            self.assertEqual(self.admission.snapshot()["background"], {"active": 1, "waiting": count})
+        self.now = deadline
         self.admission.release(first)
         for future in waiting:
             with self.assertRaises(http_server.RequestError):
                 future.result(timeout=0.2)
+        self.assertEqual(sum(e["event"] == "expired" for e in self.transitions), count)
         self.assertEqual(self.admission.snapshot()[read_class], {"active": 0, "waiting": 0})
 
     def test_foreground_queue_limit_is_eight_waiters(self):
-        self.assert_queue_bound("foreground", 8)
+        self.assert_queue_bound("foreground", 8, 5.0)
 
-    def test_background_queue_limit_is_two_waiters(self):
-        self.assert_queue_bound("background", 2)
+    def test_background_queue_limit_is_sixteen_waiters(self):
+        self.assert_queue_bound("background", 16, 0.5)
 
 
 if __name__ == "__main__":
