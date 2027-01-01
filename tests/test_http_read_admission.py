@@ -56,7 +56,7 @@ class StoreProbe:
         class Store:
             name = "unentered"
 
-            def view(self, actor, name, args):
+            def view(self, actor, name, args, *, probe_passkey_helper=True):
                 self.name = name
                 probe.step(name, "callback")
                 if name == "explode":
@@ -91,7 +91,7 @@ class HTTPReadAdmissionTests(unittest.TestCase):
                                                 Path(self.tmp.name), token="fixture-session")
         self.worker = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.worker.start()
-        self.pool = ThreadPoolExecutor(max_workers=12)
+        self.pool = ThreadPoolExecutor(max_workers=18)
         self.handler_errors = []
         self.server.handle_error = lambda *args: self.handler_errors.append(True)
         self.transitions = []
@@ -210,11 +210,16 @@ class HTTPReadAdmissionTests(unittest.TestCase):
         self.assertEqual(second.result()[0], 200)
 
     def test_background_queue_full_expiry_and_no_late_store(self):
+        # Let all 18 real requests reach admission even on a slow test runner.
+        now = time.monotonic()
+        self.admission().clock = lambda: now
         entered, release = self.probe.hold("held")
         first = self.pool.submit(self.request, "held", "background")
         self.assertTrue(entered.wait(1))
-        waiters = [self.pool.submit(self.request, "expired-%d" % n, "background") for n in range(2)]
-        self.queued("background", 2)
+        waiters = [self.pool.submit(self.request, "expired-%d" % n, "background") for n in range(16)]
+        self.queued("background", 16)
+        self.assertEqual(self.request("foreground", "foreground")[0], 200)
+        self.assertEqual(self.admission().snapshot()["background"], {"active": 1, "waiting": 16})
         before = self.probe.created
         overflow_id = self.admission().number + 1
         full = self.pool.submit(self.request, "over-capacity", "background")
@@ -225,14 +230,50 @@ class HTTPReadAdmissionTests(unittest.TestCase):
         self.assertEqual(body["error"]["code"], "SERVER_BUSY")
         self.assertTrue(body["error"]["retryable"])
         self.assertFalse(body["recorded"])
+        now += 0.5
         for waiter in waiters:
             self.assertEqual(waiter.result(timeout=1)[0], 503)
+        self.assertEqual(sum(e["event"] == "expired" for e in self.transitions), 16)
         self.assertEqual(self.probe.created, before)
         self.assertEqual(self.admission().snapshot()["background"], {"active": 1, "waiting": 0})
         release.set()
         self.assertEqual(first.result()[0], 200)
         self.assertEqual(self.request("next", "background")[0], 200)
         self.assertFalse(any(name.startswith("expired") for name, _ in self.probe.events))
+        self.assertEqual(self.admission().contention()["refusals_by_class"],
+                         {"background": {"total": len(waiters) + 1, "by_view": {"other": len(waiters) + 1}}})
+
+    def test_health_counts_only_known_view_names_in_the_effective_lane(self):
+        admission = self.admission()
+        for lane in admission.lanes.values():
+            lane["max_waiters"] = 0
+        held = [admission.acquire(name, time.monotonic() + 10) for name in admission.lanes]
+        try:
+            for _ in range(2):
+                self.assertEqual(self.request("topic", args={"topic_id": "private-topic"})[0], 503)
+                self.assertEqual(self.request("topic", "background")[0], 503)
+                self.assertEqual(self.request("people", "foreground")[0], 503)
+                self.assertEqual(self.request(path="/api/bootstrap")[0], 503)
+            for name in ("private-view", "bootstrap", "private-topic"):
+                self.assertEqual(self.request(name, "background")[0], 503)
+            self.assertEqual(self.probe.created, 0)
+        finally:
+            for ticket in held:
+                admission.release(ticket)
+
+        for _ in range(2):
+            status, body = self.request("health")
+            self.assertEqual(status, 200)
+            counts = body["server"]["read_contention"]
+            self.assertEqual(counts["lane_refusals"], 11)
+            self.assertEqual(counts["refusals_by_class"], {
+                "foreground": {"total": 4, "by_view": {"topic": 2, "bootstrap": 2}},
+                "background": {"total": 7, "by_view": {"topic": 2, "people": 2, "other": 3}},
+            })
+            self.assertNotIn("private", json.dumps(counts))
+            self.assertNotIn("fixture-actor", json.dumps(counts))
+        self.assertEqual(self.probe.created, 2)
+        self.assertEqual(self.probe.events, [("health", "callback"), ("health", "close")] * 2)
 
     def test_default_and_explicit_foreground_share_fifo_without_borrowing(self):
         entered, release = self.probe.hold("first")
@@ -404,6 +445,8 @@ class HTTPReadAdmissionTests(unittest.TestCase):
         self.assertEqual(first.result()[0], 200)
         self.assertEqual(joiner.result(timeout=2)[0], 200)
         self.assertEqual(self.callbacks("attention"), ["attention"])
+        self.assertEqual(self.admission().contention()["refusals_by_class"],
+                         {"background": {"total": 1, "by_view": {"attention": 1}}})
 
     def test_a_page_that_joins_a_read_has_its_window_counted_from_its_own_arrival(self):
         now, release, first, joiner = self.joined_late()
@@ -413,6 +456,8 @@ class HTTPReadAdmissionTests(unittest.TestCase):
         release.set()
         self.assertEqual(first.result()[0], 200)
         self.assertEqual(self.callbacks("attention"), [])
+        self.assertEqual(self.admission().contention()["refusals_by_class"],
+                         {"background": {"total": 2, "by_view": {"attention": 2}}})
 
     def test_a_page_that_joins_a_read_its_lane_has_just_withdrawn_reads_for_itself(self):
         # Every page in the read had gone when the lane withdrew it; a page that
@@ -564,6 +609,30 @@ class DeterministicReadAdmissionTests(unittest.TestCase):
         later = self.acquire()
         self.admission.release(later)
 
+    def test_background_grant_precedes_a_later_probe_crossing_its_deadline(self):
+        held = self.acquire()
+        first = self.pool.submit(self.acquire)
+        self.queued(1)
+        releaser = threading.current_thread()
+
+        def later_probe():
+            if threading.current_thread() is releaser:
+                self.now = 10.501
+            return False
+
+        later = self.pool.submit(self.acquire, disconnected=later_probe)
+        self.queued(2)
+        self.now = 10.499
+        self.admission.release(held)
+        granted = first.result(timeout=1)
+        with self.assertRaises(http_server.RequestError):
+            later.result(timeout=1)
+        grants = [e["at"] for e in self.transitions
+                  if e["event"] == "granted" and e["request_id"] == granted.number]
+        self.assertEqual(grants, [10.499])
+        self.assertEqual(self.now, 10.501)
+        self.admission.release(granted)
+
     def test_granted_ticket_remains_owned_after_deadline_before_waiter_resumes(self):
         first = self.acquire()
         # Pause the waiter's own Event.wait AFTER it wakes, before acquire rechecks.
@@ -622,6 +691,35 @@ class DeterministicReadAdmissionTests(unittest.TestCase):
         third_ticket = third.result(timeout=0.2)
         self.admission.release(third_ticket)
 
+    def test_background_waiter_polls_only_its_own_socket(self):
+        held = self.acquire()
+        disconnect = threading.Event()
+        other_probes = []
+        first_worker = None
+
+        def wait_first():
+            nonlocal first_worker
+            first_worker = threading.current_thread()
+            return self.acquire(disconnected=lambda: disconnect.is_set() and
+                                threading.current_thread() is first_worker)
+
+        def second_disconnected():
+            other_probes.append(threading.current_thread())
+            return False
+
+        first = self.pool.submit(wait_first)
+        self.queued(1)
+        second = self.pool.submit(self.acquire, disconnected=second_disconnected)
+        self.queued(2)
+        # Without another arrival or release the first waiter must observe
+        # its own disconnect, without checking the second waiter's socket.
+        disconnect.set()
+        with self.assertRaises(ConnectionResetError):
+            first.result(timeout=1)
+        self.assertNotIn(first_worker, other_probes)
+        self.admission.release(held)
+        self.admission.release(second.result(timeout=1))
+
     def test_observed_withdrawal_never_receives_a_grant(self):
         first = self.acquire()
         disconnected = threading.Event()
@@ -633,31 +731,43 @@ class DeterministicReadAdmissionTests(unittest.TestCase):
             waiting.result(timeout=0.2)
         self.assertEqual(self.admission.snapshot()["background"], {"active": 0, "waiting": 0})
 
-    def assert_queue_bound(self, read_class, count):
+    def assert_queue_bound(self, read_class, count, timeout):
         # Test the same admission path with real waiter threads; no fake counts.
         self.pool.shutdown()
         self.pool = ThreadPoolExecutor(max_workers=count + 1)
         first = self.acquire(read_class)
         waiting = [self.pool.submit(self.acquire, read_class) for _ in range(count)]
         eventually(lambda: self.admission.snapshot()[read_class]["waiting"] == count)
+        # The queue must still be full a millisecond before its deadline.
+        deadline = self.now + timeout
+        self.now = deadline - 0.001
         overflow_id = self.admission.number + 1
         overflow = self.pool.submit(self.acquire, read_class)
         eventually(lambda: any(e["request_id"] == overflow_id for e in self.transitions))
         self.assertEqual([e["event"] for e in self.transitions if e["request_id"] == overflow_id], ["full"])
         with self.assertRaises(http_server.RequestError):
             overflow.result(timeout=0.2)
-        self.now += 6
+        if read_class == "background":
+            foreground = self.acquire("foreground")
+            self.admission.release(foreground)
+            self.assertEqual(self.admission.snapshot()["background"], {"active": 1, "waiting": count})
+        self.now = deadline
         self.admission.release(first)
         for future in waiting:
             with self.assertRaises(http_server.RequestError):
                 future.result(timeout=0.2)
+        self.assertEqual(sum(e["event"] == "expired" for e in self.transitions), count)
         self.assertEqual(self.admission.snapshot()[read_class], {"active": 0, "waiting": 0})
 
     def test_foreground_queue_limit_is_eight_waiters(self):
-        self.assert_queue_bound("foreground", 8)
+        self.assert_queue_bound("foreground", 8, 5.0)
 
     def test_background_queue_limit_is_two_waiters(self):
-        self.assert_queue_bound("background", 2)
+        # This is the version 1 client contract even when the server has extra space.
+        self.assertEqual(self.admission.capability()["background"]["max_waiters"], 2)
+
+    def test_sixteen_background_waiters_expire_at_half_a_second(self):
+        self.assert_queue_bound("background", 16, 0.5)
 
 
 if __name__ == "__main__":

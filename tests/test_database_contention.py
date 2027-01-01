@@ -22,17 +22,41 @@ class DatabaseContentionCase(unittest.TestCase):
             admission.acquire('foreground', 10, disconnected=lambda: True, arrived=-2)
         admission.release(active)
         self.assertEqual(admission.contention(), {'lane_refusals': 1, 'longest_wait_ms': 5000,
+                                                  'refusals_by_class': {'foreground': {
+                                                      'total': 1, 'by_view': {'other': 1}}},
                                                   'refresh_in_ms': 60000})
         now = 65
         self.assertEqual(admission.contention(), {'lane_refusals': 0, 'longest_wait_ms': None,
-                                                  'refresh_in_ms': None})
+                                                  'refusals_by_class': {}, 'refresh_in_ms': None})
+
+    def test_refusals_roll_off_with_their_second_and_leave_the_runner_totals_intact(self):
+        now = 100
+        admission = ReadAdmission(clock=lambda: now)
+        for now, lane in [(100, 'foreground'), (100, 'background'), (101, 'foreground')]:
+            with self.assertRaises(RequestError):
+                admission.acquire(lane, now, view_name='changes')
+        self.assertEqual(admission.refusal_buckets(), {100: 2, 101: 1})
+        counts = admission.contention()['refusals_by_class']
+        self.assertEqual(counts, {'foreground': {'total': 2, 'by_view': {'changes': 2}},
+                                  'background': {'total': 1, 'by_view': {'changes': 1}}})
+        counts['foreground']['by_view'].clear()
+        now = 160
+        self.assertEqual(admission.refusal_buckets(), {101: 1})
+        self.assertEqual(admission.contention(), {
+            'lane_refusals': 1, 'longest_wait_ms': None, 'refresh_in_ms': 1000,
+            'refusals_by_class': {'foreground': {'total': 1, 'by_view': {'changes': 1}}}})
+        now = 161
+        self.assertEqual(admission.refusal_buckets(), {})
+        self.assertEqual(admission.contention()['refusals_by_class'], {})
 
     def test_read_window_keeps_the_longest_granted_wait(self):
         waits = ReadWaits()
-        waits.record(1, 0.5, False)
-        waits.record(2, 1.75, False)
-        self.assertEqual(waits.snapshot(60), {'lane_refusals': 0, 'longest_wait_ms': 500, 'refresh_in_ms': 1000})
-        self.assertEqual(waits.snapshot(61), {'lane_refusals': 0, 'longest_wait_ms': 250, 'refresh_in_ms': 1000})
+        waits.record(1, 0.5)
+        waits.record(2, 1.75)
+        self.assertEqual(waits.snapshot(60), {'lane_refusals': 0, 'refusals_by_class': {},
+                                              'longest_wait_ms': 500, 'refresh_in_ms': 1000})
+        self.assertEqual(waits.snapshot(61), {'lane_refusals': 0, 'refusals_by_class': {},
+                                              'longest_wait_ms': 250, 'refresh_in_ms': 1000})
 
     def test_server_publishes_the_health_refusals_for_the_runner(self):
         now = 200
@@ -61,7 +85,7 @@ class DatabaseContentionCase(unittest.TestCase):
         ticket = admission.acquire('foreground', 13, arrived=9.99)
         admission.release(ticket)
         self.assertEqual(admission.contention(), {'lane_refusals': 0, 'longest_wait_ms': None,
-                                                  'refresh_in_ms': None})
+                                                  'refusals_by_class': {}, 'refresh_in_ms': None})
 
     def test_busy_replies_offer_their_next_window_change(self):
         now = 10.5

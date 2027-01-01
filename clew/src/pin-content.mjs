@@ -1,11 +1,11 @@
 import { mayAskForUpdate } from '../../web/cover-refresh.mjs';
 import { literalHTMLNodes } from '../../web/interactive-html.mjs';
 import { editMark, messageDetails } from './message-details.mjs';
+import { editCaption } from './cards.mjs';
 import { timeNode } from '../../web/times.mjs';
 import { formatNodes, formatWords } from '../../web/message-format.mjs';
 import { releaseChart } from '../../web/release-chart.mjs';
 
-export const pinKey = pin => JSON.stringify([pin.kind, pin.id, pin.attachment_id]);
 export const attachmentPin = kind => kind === 'picture' || kind === 'file';
 
 export function pinTarget(topic_id, pin) {
@@ -165,12 +165,17 @@ export async function pinContent({ doc, pin, topicId, workspaceId, session, read
     const body = doc.createElement('div');
     body.append(...content);
     if (message.edited_ms || message.struck || message.revision > 1) {
+      // A message pin already shows the latest edit on the title line.
+      // Thread pins can contain multiple messages, each with its own time.
+      const caption = pin.kind === 'message' && pin.edited_ms != null
+        ? editCaption(message, { at_ms: pin.edited_ms }) : undefined;
       const stamp = timeNode(item.sent_ms, doc);
       words.append(stamp);
       editMark(stamp, message, show => {
         if (show) formatWords(body, message.body, { struck: message.struck });
         else body.replaceChildren(...content);
-      });
+      }, caption);
+      if (caption) stamp.remove();
     }
     words.append(body);
     messageDetails(words, message, session);

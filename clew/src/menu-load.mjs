@@ -79,7 +79,7 @@ export function mountMenus(page, signal, session, actions) {
     if (event.key !== 'ArrowRight' || !event.metaKey || event.altKey || event.ctrlKey && event.shiftKey ||
         event.defaultPrevented || event.isComposing || event.keyCode === 229 || !current() || doc.querySelector('[role=menu]:not([hidden])') ||
         page.hasAttribute('data-new-thread') || doc.querySelector('dialog[open], [aria-modal=true]:not([hidden])') ||
-        doc.documentElement.matches('.show-team, .show-knowledge, .show-threads') ||
+        doc.documentElement.matches('.show-team, .show-knowledge, .show-pins, .show-threads') ||
         event.target.closest('input, textarea, select, [contenteditable], [role=textbox], #outline, #reply')) return;
     const source = event.target.closest('a[data-thread-id]');
     const id = source?.dataset.threadId || selected();

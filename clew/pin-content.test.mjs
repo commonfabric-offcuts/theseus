@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { editCaption } from './src/cards.mjs';
 import { pinContent } from './src/pin-content.mjs';
 
 const doc = { createElement: () => ({ setAttribute() {} }) };
@@ -43,4 +44,14 @@ test('the picture action stays hidden for own, human and removed content and for
   const noRead = () => assert.fail('The pin must not fetch its attachment.');
   assert.equal((await load({ ...localPin, kind: 'file' }, 'reader', noRead)).update, undefined);
   await assert.rejects(load({ ...localPin, attachment: { removal: true } }, 'reader', noRead), /unavailable/);
+});
+
+test('the edit time in a pinned heading determines when the original needs a date', () => {
+  const at_ms = new Date(2026, 2, 8, 18, 7).getTime();
+  const first = (year, day) => editCaption({
+    sent_ms: new Date(year, 2, day, 17, 41).getTime(), edited_ms: at_ms,
+  }, { at_ms });
+  assert.equal(first(2026, 8), 'Edited, first sent 5:41 PM');
+  assert.equal(first(2026, 7), 'Edited, first sent Mar 7, 5:41 PM');
+  assert.equal(first(2025, 7), 'Edited, first sent Mar 7, 2025, 5:41 PM');
 });

@@ -239,7 +239,7 @@ export function mountWriting(host, { editor, replyEditor, ...options }, { write,
   function shortcut(event, input) {
     if (event.defaultPrevented || event.isComposing || event.keyCode === 229 ||
         pencilShortcut(event) !== 'message' || page.hidden || start.hidden ||
-        document.documentElement.matches('.show-team, .show-knowledge') ||
+        document.documentElement.matches('.show-team, .show-knowledge, .show-pins') ||
         document.querySelector('dialog[open], .fold-menu:not([hidden])')) return;
     event.preventDefault();
     if (event.repeat || start.disabled || input?.take() === false) return;
