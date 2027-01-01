@@ -401,7 +401,11 @@ to a foreground topic opening. It also confirms any older cards still in
 view. Passive arrivals follow the two change cursors in the background.
 The check refuses background reads for ten seconds, releases an older
 snapshot last, and races a written answer against the For you count in
-both orders. Each case runs in Chromium and WebKit at 390 and 1440 px.
+both orders. The Later cases check a confirmed snooze in Everywhere and
+the current outcome, a Live update ahead of the receipt, and a preview
+under Ready for you. An older panel must still update the other Ask
+without restoring the snoozed row or the old count.
+Each case runs in Chromium and WebKit at 390 and 1440 px.
 Append case names such as `history`, `local` or `live-first` to run a subset.
 The output records foreground behavior and list warnings separately.
 A warning on either surface fails the full run, including a list warning

@@ -18524,6 +18524,7 @@ async function openForYou() {
       navigate: href => navigate(new URL(href, location.href).href), replyTo: writeForYouReply,
       usable: () => !session.api.peopleChecking && !page.hidden,
       panelRead: waiting.panelRead, answered: answeredForYou,
+      snoozed: () => readWaitingCount('foreground'),
     });
   } catch {
     if (!signal.aborted) status.textContent = 'Couldn’t open For you. Try again.';

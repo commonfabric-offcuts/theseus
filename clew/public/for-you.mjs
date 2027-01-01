@@ -85,7 +85,7 @@ function excerptWords(words = '') {
   }).filter(Boolean).slice(0, 3).join(' ');
 }
 
-async function openForYou({ parent, opener, session, workspace, visit, navigate, replyTo, usable, panelRead, answered }) {
+async function openForYou({ parent, opener, session, workspace, visit, navigate, replyTo, usable, panelRead, answered, snoozed }) {
   await Promise.all([style('./for-you.css'), style('./ask.css')]);
   visit.throwIfAborted();
   if (!usable()) return;
@@ -297,6 +297,7 @@ async function openForYou({ parent, opener, session, workspace, visit, navigate,
         if (receipt.status !== 'committed' || receipt.error || !matches(receipt.result))
           throw Error('Couldn’t confirm this update. Try again to check it.');
         remove(row, entry);
+        if (request.kind === 'ask.snooze') snoozed();
       } catch (error) {
         if (!entry.signal.aborted) entry.status.textContent = error.message || 'Couldn’t save this update.';
       } finally {
@@ -338,7 +339,8 @@ async function openForYou({ parent, opener, session, workspace, visit, navigate,
           remove(row, entry);
           // The writer owns the refresh for written answers, including
           // the case where a saved copy stays open until Done.
-          if (!result.answered_ask && result.until_ms === undefined) answered();
+          if (result.until_ms !== undefined) snoozed();
+          else if (!result.answered_ask) answered();
         },
         refreshAsk: () => void load(true) });
     } else if (row.kind === 'ready') {
