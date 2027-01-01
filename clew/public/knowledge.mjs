@@ -681,6 +681,7 @@ async function openKnowledge(host, options) {
       menu.className = 'pin-piece-menu';
       menu.setAttribute('aria-haspopup', 'menu');
       menu.setAttribute('aria-label', label + ' menu for ' + title);
+      parent.dataset.pinKind = menu.dataset.pinKind = pin.kind;
     }
     section('Page', data.pages, 'kp', data.pages.items.filter(item => !item.withheld &&
       match(item.title, item.body, nameOf(item.author))), (grid, item) => {

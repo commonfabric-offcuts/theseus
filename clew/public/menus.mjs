@@ -1703,10 +1703,18 @@ function menuActions(session, signal, current, tell, refresh, list, archived) {
   const read = async (name, args) => checkedView(await api.view(name, args,
     { signal, readClass: 'foreground', whileBusy: current }), instance_id);
   const pinReads = new Map();
+  globalThis.window?.addEventListener?.('clew:pins', event => pinReads.delete(event.detail), { signal });
   function readPins(topic_id) {
-    if (!pinReads.has(topic_id)) pinReads.set(topic_id, read('topic_pins', { topic_id })
-      .finally(() => pinReads.delete(topic_id)));
-    return pinReads.get(topic_id);
+    const shared = pinReads.get(topic_id);
+    if (shared) return shared;
+    const pending = read('topic_pins', { topic_id }).then(answer => {
+      if (!current() || pinReads.get(topic_id) === pending) return answer;
+      return readPins(topic_id);
+    }).finally(() => {
+      if (pinReads.get(topic_id) === pending) pinReads.delete(topic_id);
+    });
+    pinReads.set(topic_id, pending);
+    return pending;
   }
   const command = (kind, target, args, expected = {}) => {
     if (!Object.values(expected).every(revision)) throw Error('Missing revision');
@@ -1862,7 +1870,7 @@ function menuActions(session, signal, current, tell, refresh, list, archived) {
     try {
       const saved = await writePin(session, signal, current, topicId, piece, value);
       if (saved && current()) {
-        tell(value ? 'Pinned' : 'Unpinned');
+        tell(value ? 'Pinned' : 'Unpinned', { aboveReply: true });
         void refresh();
       }
       return saved;
@@ -2198,9 +2206,9 @@ function mountMenus(page, signal, session, { reply, refresh, list, room, life, n
   const doc = page.ownerDocument, win = doc.defaultView;
   const current = () => !signal.aborted && !api.peopleChecking && !page.hidden;
   let topics = [], messages, tools, menu, sheet, filing;
-  const tell = text => {
+  const tell = (text, placement) => {
     if (!current()) return;
-    if (tools) tools.tell(text);
+    if (tools) tools.tell(text, placement);
     else doc.getElementById('reader-status').textContent = text;
   };
   let removeNotice;

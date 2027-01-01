@@ -1721,6 +1721,7 @@ function attachmentMenu(doc, item, attachment) {
   button.textContent = '⋯';
   button.setAttribute('aria-label', title + ' menu for ' + (attachment.name || title.toLowerCase()));
   button.setAttribute('aria-haspopup', 'menu');
+  button.dataset.pinKind = pin.kind;
   button.dataset.attachmentMenu = pin.kind;
   button.dataset.pinMessage = item.id;
   button.dataset.pinAttachment = pin.attachment_id;
@@ -16939,15 +16940,39 @@ function mountSingleFolds(host, signal, bootstrap, topicId, menus, room, reveale
   note.className = 'fold-note';
   note.setAttribute('role', 'status');
   doc.getElementById('clew').append(note);
-  let items, target, reading, lit, hovered, click, noteTimer, touch;
+  let items, target, reading, lit, hovered, click, noteTimer, notePosition, touch;
   const selectedText = () => !doc.getSelection()?.isCollapsed;
   const cardAt = node => node?.closest?.('.message-card');
   const wordsOf = card => card.querySelector('.message-words');
   const old = new WeakMap(), seen = new WeakSet();
-  const tell = message => {
+  function placePinNotice() {
+    const writer = doc.querySelector('#reply .reply-box')?.getBoundingClientRect();
+    const top = win.visualViewport?.offsetTop ?? 0;
+    const bottom = top + (win.visualViewport?.height ?? win.innerHeight);
+    const nearWriter = writer?.height > 0 && writer.bottom > top && writer.top < bottom;
+    note.toggleAttribute('data-above-reply', nearWriter);
+    if (nearWriter) {
+      note.style.setProperty('--pin-notice-bottom', Math.min(win.innerHeight - 56, win.innerHeight - writer.top + 8) + 'px');
+    } else note.style.removeProperty('--pin-notice-bottom');
+  }
+  const tell = (message, { aboveReply = false } = {}) => {
     win.clearTimeout(noteTimer);
+    notePosition?.abort();
+    note.toggleAttribute('data-above-reply', aboveReply);
     note.textContent = message;
-    noteTimer = win.setTimeout(() => { note.textContent = ''; }, 2600);
+    if (aboveReply && win.matchMedia('(max-width: 760px)').matches) {
+      notePosition = new AbortController();
+      const options = { signal: notePosition.signal, passive: true };
+      win.addEventListener('scroll', placePinNotice, options);
+      win.addEventListener('resize', placePinNotice, options);
+      win.visualViewport?.addEventListener('scroll', placePinNotice, options);
+      win.visualViewport?.addEventListener('resize', placePinNotice, options);
+      placePinNotice();
+    }
+    noteTimer = win.setTimeout(() => {
+      notePosition?.abort();
+      note.textContent = '';
+    }, 2600);
   };
   function light(card) {
     lit?.classList.remove('lit');
@@ -17219,6 +17244,7 @@ function mountSingleFolds(host, signal, bootstrap, topicId, menus, room, reveale
     return host.inert || selectedText() || menus.open || reading?.dialog.open || !!doc.querySelector('#clew[data-new-thread], #reply[data-writing], #reply[data-reply-target], #reply textarea:focus, dialog[open], [role=menu]:not([hidden])');
   }
   signal.addEventListener('abort', () => {
+    notePosition?.abort();
     win.clearTimeout(noteTimer);
     reading?.stop(false);
     win.cancelAnimationFrame(frame);

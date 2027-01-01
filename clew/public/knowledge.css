@@ -195,3 +195,11 @@
 #knowledge .kp .knowledge-pin-piece > a { box-sizing: border-box; height: 100%; padding-inline-end: 48px; }
 #knowledge .kf .knowledge-file { width: 100%; }
 #knowledge .knowledge-pin-piece > .pin-piece-menu { inset-block-start: 4px; inset-inline-end: 4px; }
+#knowledge .knowledge-pin-piece[data-pin-kind=file] > .pin-piece-menu {
+  inset-block-start: 78px;
+  inset-inline-end: 0;
+}
+#knowledge .knowledge-pin-piece[data-pin-kind=file] .knowledge-file :is(b, small) {
+  padding-inline-end: 44px;
+  overflow-wrap: anywhere;
+}

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { menuActions } from './src/menu-actions.mjs';
 import { attachmentToPin, pinIsSaved, pinTarget } from './src/pin-targets.mjs';
 import { writePin } from './src/pin-write.mjs';
 
@@ -40,4 +41,31 @@ test('a pin retry keeps its operation and announces only the matching receipt', 
   await set();
   assert.equal(new Set(commands.map(command => command.operation_id)).size, 1);
   assert.deepEqual(events, [{ topicId: 't', pin, pinned: false, changed: true }]);
+});
+
+test('a menu read taken before Undo cannot confirm a reopened menu', async (t) => {
+  const previous = globalThis.window;
+  globalThis.window = new EventTarget();
+  t.after(() => { globalThis.window = previous; });
+  const reads = [];
+  const bootstrap = { instance_id: 'board', actor: 'reader',
+    authority: { authority_id: 'authority', authority_epoch: 1 } };
+  const api = { view() {
+    const result = Promise.withResolvers();
+    reads.push(result);
+    return result.promise;
+  } };
+  const { readPins } = menuActions({ bootstrap, api }, new AbortController().signal, () => true);
+  const beforeUndo = readPins('t');
+  assert.equal(beforeUndo, readPins('t'));
+  window.dispatchEvent(new CustomEvent('clew:pins', { detail: 't' }));
+  const reopened = readPins('t');
+  assert.notEqual(reopened, beforeUndo);
+  assert.equal(reads.length, 2);
+  reads[0].resolve({ instance_id: 'board', topic_id: 't', pins: [] });
+  await Promise.resolve();
+  assert.equal(readPins('t'), reopened);
+  const afterUndo = { instance_id: 'board', topic_id: 't', pins: [{ kind: 'dossier', id: 'm' }] };
+  reads[1].resolve(afterUndo);
+  assert.deepEqual(await Promise.all([beforeUndo, reopened]), [afterUndo, afterUndo]);
 });

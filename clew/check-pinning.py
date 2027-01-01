@@ -6,18 +6,42 @@ from hashlib import sha256
 from io import BytesIO
 import json
 from pathlib import Path
+from struct import pack
 import sys
+from zlib import compress, crc32
+
+
+def station_picture():
+    width, height = 320, 192
+
+    def chunk(name, data):
+        return pack(">I", len(data)) + name + data + pack(">I", crc32(name + data))
+
+    def pixel(x, y):
+        if y > 126:
+            lane = abs(x - width // 2) < (y - 121) * 1.24
+            return (188, 163, 131) if lane else (74, 95, 75)
+        if y > 74 + abs(x - 93) * 0.23:
+            return (86, 116, 110)
+        if 136 < x < 255 and 95 < y:
+            return (165, 114, 88)
+        return (164 - y // 2, 188 - y // 3, 207 - y // 5)
+
+    scanlines = b"".join(
+        b"\0" + bytes(channel for x in range(width) for channel in pixel(x, y))
+        for y in range(height)
+    )
+    header = pack(">2I5B", width, height, 8, 2, 0, 0, 0)
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", compress(scanlines)) + chunk(b"IEND", b"")
 
 
 def seed(board, checkout):
     file = b64decode((checkout / "tests/fixtures/rail-preview.pdf.b64").read_bytes())
-    picture = b64decode(
-        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
-    )
+    picture = station_picture()
     attachments = []
     for ident, title, mime, content in [
-        ("pin-file", "Route map.pdf", "application/pdf", file),
-        ("pin-picture", "Train.png", "image/png", picture),
+        ("pin-file", "North County Railway Platforms and Connections for Saturday Visitors.pdf", "application/pdf", file),
+        ("pin-picture", "Station approach.png", "image/png", picture),
     ]:
         target = {"media_id": ident}
         operation = "upload-" + ident

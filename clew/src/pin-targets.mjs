@@ -29,6 +29,7 @@ export function attachmentMenu(doc, item, attachment) {
   button.textContent = '⋯';
   button.setAttribute('aria-label', title + ' menu for ' + (attachment.name || title.toLowerCase()));
   button.setAttribute('aria-haspopup', 'menu');
+  button.dataset.pinKind = pin.kind;
   button.dataset.attachmentMenu = pin.kind;
   button.dataset.pinMessage = item.id;
   button.dataset.pinAttachment = pin.attachment_id;

@@ -99,24 +99,55 @@ async function exercise(browser, width, { origin, instance, message }) {
     assert(Math.abs(start - await card.evaluate(el => el.getBoundingClientRect().top)) <= 1);
     await shot('one-pin');
 
-    await card.locator('.message-words').scrollIntoViewIfNeeded();
     if (phone) {
-      await card.getByText('Saturday train', { exact: true }).tap();
+      const writer = page.locator('#reply .reply-box');
+      await writer.scrollIntoViewIfNeeded();
+      await page.waitForFunction(() => {
+        const notice = document.querySelector('.fold-note[data-above-reply]');
+        const box = document.querySelector('#reply .reply-box');
+        return notice?.textContent === 'Pinned' && notice.getBoundingClientRect().bottom <= box.getBoundingClientRect().top;
+      });
+      await shot('notice');
+    }
+
+    await card.locator('.message-words').scrollIntoViewIfNeeded();
+    const words = card.getByText('Saturday train', { exact: true });
+    if (phone) {
+      await words.tap();
       await press(card.locator('.message-actions'));
-    } else await card.locator('.message-words').click({ button: 'right' });
+    } else await words.click({ button: 'right' });
     await choosePin('message', true, { message_id: message });
     await count(2);
-    const file = card.getByRole('button', { name: 'File menu for Route map.pdf' });
+    const file = card.getByRole('button', { name: 'File menu for North County Railway Platforms and Connections for Saturday Visitors.pdf' });
     await press(file);
+    await menu.waitFor();
+    await shot('menu-pin');
     await choosePin('file', true, { message_id: message, attachment_id: 'pin-file' }, file);
     await count(3);
-    const picture = card.getByRole('button', { name: 'Picture menu for Train.png' });
+    await press(file);
+    await menu.filter({ hasText: /^Unpin$/ }).waitFor();
+    await shot('menu-unpin');
+    await menu.press('Escape');
+    const picture = card.getByRole('button', { name: 'Picture menu for Station approach.png' });
+    const image = card.locator('.message-picture img');
+    await image.waitFor();
+    if (phone) {
+      assert.equal(Math.round((await picture.boundingBox()).width), 44);
+    } else {
+      await page.mouse.move(5, 5);
+      assert.equal(await picture.evaluate(el => getComputedStyle(el).opacity), '0');
+      await image.hover();
+      assert.equal(await picture.evaluate(el => getComputedStyle(el).opacity), '1');
+    }
+    await shot('attachments');
     await press(picture);
     await choosePin('picture', true, { message_id: message, attachment_id: 'pin-picture' }, picture);
     await count(4);
 
     await press(page.getByRole('button', { name: 'Knowledge', exact: true }));
     const pageMenu = page.locator('#knowledge').getByRole('button', { name: 'Page menu for Saturday timetable', exact: true });
+    await page.locator('#knowledge .kf .pin-piece-menu').first().waitFor();
+    await shot('knowledge');
     await press(pageMenu);
     await choosePin('page', true, { item_id: 'n-timetable' }, pageMenu);
     await press(page.locator('#knowledge .open-feed'));
@@ -141,6 +172,8 @@ async function exercise(browser, width, { origin, instance, message }) {
     assert(await gallery.isVisible());
     await gallery.getByText('Nothing pinned here yet.', { exact: true }).waitFor();
     const undo = gallery.getByRole('button', { name: 'Undo', exact: true });
+    await undo.waitFor();
+    await shot('undo');
     const restored = pinReceipt('page', true);
     await press(undo);
     assert.deepEqual(await restored, { topic_id, item_id: 'n-timetable' });

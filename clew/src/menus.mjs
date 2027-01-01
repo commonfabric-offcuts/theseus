@@ -84,9 +84,9 @@ export function mountMenus(page, signal, session, { reply, refresh, list, room, 
   const doc = page.ownerDocument, win = doc.defaultView;
   const current = () => !signal.aborted && !api.peopleChecking && !page.hidden;
   let topics = [], messages, tools, menu, sheet, filing;
-  const tell = text => {
+  const tell = (text, placement) => {
     if (!current()) return;
-    if (tools) tools.tell(text);
+    if (tools) tools.tell(text, placement);
     else doc.getElementById('reader-status').textContent = text;
   };
   let removeNotice;

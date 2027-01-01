@@ -18,10 +18,18 @@ export function menuActions(session, signal, current, tell, refresh, list, archi
   const read = async (name, args) => checkedView(await api.view(name, args,
     { signal, readClass: 'foreground', whileBusy: current }), instance_id);
   const pinReads = new Map();
+  globalThis.window?.addEventListener?.('clew:pins', event => pinReads.delete(event.detail), { signal });
   function readPins(topic_id) {
-    if (!pinReads.has(topic_id)) pinReads.set(topic_id, read('topic_pins', { topic_id })
-      .finally(() => pinReads.delete(topic_id)));
-    return pinReads.get(topic_id);
+    const shared = pinReads.get(topic_id);
+    if (shared) return shared;
+    const pending = read('topic_pins', { topic_id }).then(answer => {
+      if (!current() || pinReads.get(topic_id) === pending) return answer;
+      return readPins(topic_id);
+    }).finally(() => {
+      if (pinReads.get(topic_id) === pending) pinReads.delete(topic_id);
+    });
+    pinReads.set(topic_id, pending);
+    return pending;
   }
   const command = (kind, target, args, expected = {}) => {
     if (!Object.values(expected).every(revision)) throw Error('Missing revision');
@@ -177,7 +185,7 @@ export function menuActions(session, signal, current, tell, refresh, list, archi
     try {
       const saved = await writePin(session, signal, current, topicId, piece, value);
       if (saved && current()) {
-        tell(value ? 'Pinned' : 'Unpinned');
+        tell(value ? 'Pinned' : 'Unpinned', { aboveReply: true });
         void refresh();
       }
       return saved;

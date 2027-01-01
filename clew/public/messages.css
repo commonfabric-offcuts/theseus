@@ -247,8 +247,14 @@ button.message-file:hover > span:first-of-type { text-decoration: underline; }
   min-width: 96px;
   max-width: 100%;
 }
-.message-file-piece { display: flex; align-items: start; gap: 4px; }
-.message-file-piece > .message-file { min-width: 0; flex: 1; }
+.message-file-piece {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 5px;
+  border-top: 1px solid var(--ownEdge);
+}
+.message-file-piece > .message-file { min-width: 0; flex: 1; margin-top: 0; border-top: 0; }
 .pin-piece-menu {
   display: grid;
   place-items: center;
@@ -258,19 +264,35 @@ button.message-file:hover > span:first-of-type { text-decoration: underline; }
   padding: 0;
   border: none;
   border-radius: 5px;
-  color: var(--ink);
-  background: var(--ground);
+  color: var(--read);
+  background: transparent;
   font: inherit;
   user-select: none;
 }
-.pin-piece-menu:hover { background: var(--hover); }
+.pin-piece-menu:is(:hover, :focus-visible, [aria-expanded=true]) { color: var(--ink); }
 :is(.message-picture-piece, .knowledge-pin-piece) > .pin-piece-menu {
   position: absolute;
   inset-block-start: 4px;
   inset-inline-end: 4px;
 }
+.pin-piece-menu[data-pin-kind=picture] { isolation: isolate; color: var(--ink); }
+.pin-piece-menu[data-pin-kind=picture]::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--ground) 92%, transparent);
+  pointer-events: none;
+}
+@media (min-width: 761px) and (hover: hover) and (pointer: fine) {
+  :is(.message-picture-piece, .knowledge-pin-piece):not(:hover, :focus-within)
+    > .pin-piece-menu[data-pin-kind=picture]:not([aria-expanded=true]) { opacity: 0; }
+}
 @media (pointer: coarse), (max-width: 760px) {
   .pin-piece-menu { width: 44px; height: 44px; }
+  .message-picture-piece { min-height: 48px; }
 }
 .message-picture {
   display: block;
@@ -643,6 +665,9 @@ html { overflow-anchor: none; }
   line-height: 24px;
 }
 .fold-note:not(:empty) { bottom: 24px; }
+@media (max-width: 760px) {
+  #clew .fold-note[data-above-reply]:not(:empty) { bottom: var(--pin-notice-bottom, 24px); }
+}
 .fold-note:not(:empty), #connection-note:not(:empty) { left: 50%; transform: translateX(-50%); padding: 10px 15px; }
 #connection-note { width: max-content; max-width: calc(100% - 52px); pointer-events: none; text-align: center; }
 #connection-note button { pointer-events: auto; }
