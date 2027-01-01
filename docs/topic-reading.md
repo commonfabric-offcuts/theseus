@@ -699,8 +699,17 @@ visibility, exposure and removal checks as the separate reads.
 `editor` is the topic composer's ordinary editor state with up to 20 unsent
 submissions, or null when it cannot fit. The bundled feed admits up to 32
 message rows. The complete projection has one 128 KiB JSON limit. Sparse replies
-use space left after the ordinary feed and editor. If the required views cannot fit, Core refuses the combined
-read and the browser uses the separate reads.
+use space left after the ordinary feed and editor.
+
+Core measures the assembled opening with the reader's counts and attachment
+annotations. If it still exceeds the limit without optional fields and extra
+preview replies, Core defers whole trailing dossiers. The feed's `next_cursor`
+continues after the last retained dossier. A lone dossier can open with just
+its root and a `message_cursor` for all its replies. Only the returned content
+counts toward exposure. The size log records byte counts by part without
+reader names, message text or identifiers. If the required fields and first
+root cannot fit, Core refuses the combined read and the browser uses the
+separate reads.
 
 The optional `reply_editor` is the same reader’s `editor_state` for one
 message with `limit: 1` and `unsent: true`. A public message address takes
