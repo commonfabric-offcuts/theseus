@@ -95,6 +95,16 @@ to save all three widths.
 
 ## Outcomes, topics and folders
 
+A folder opens or closes immediately. Opening a missing level or pressing
+More topics reads that page in the foreground. The row says Loading… until
+the page arrives. A failure offers Retry. Each press can finish independently.
+If a background check was interrupted or an arrival came in during a press,
+one follow-up resumes from both saved cursors with the original deadline.
+
+Run `node clew/check-folder-refresh.mjs "$FIXTURE" "$SCRATCH"` to exercise
+these controls during ten seconds of background refusals. Set
+`CLEW_CAPTURE_DIR` to save the loading rows at 390 and 1280 pixels.
+
 **New** in the Topics column opens an inline name field for the displayed outcome.
 Return or Create starts a topic using a title-only private opening, or creates
 a top-level folder. Escape returns focus to New. Only a confirmed topic goes
@@ -278,6 +288,7 @@ node clew/check-hover.mjs "$FIXTURE" "$SCRATCH"
 node clew/check-restart.mjs "$FIXTURE" "$SCRATCH"
 node clew/check-list-retry.mjs "$FIXTURE" "$SCRATCH"
 node clew/check-quiet-refresh.mjs "$FIXTURE" "$SCRATCH"
+node clew/check-folder-refresh.mjs "$FIXTURE" "$SCRATCH"
 node clew/check-cover.mjs "$FIXTURE" "$SCRATCH"
 node clew/check-outcomes.mjs "$FIXTURE" "$SCRATCH"
 CLEW_PROBE="$(dirname "$FIXTURE")/clew_probe.mjs" node clew/check-entry.mjs "$FIXTURE" "$SCRATCH" --shapes "$SHAPES" --sample-only

@@ -266,24 +266,72 @@ test('a failed More press retries the same cursor in the foreground before passi
 test('opening and closing a folder leaves an overlapping More press intact', async () => {
   const held = Promise.withResolvers(), started = Promise.withResolvers();
   const loads = [];
-  let first = true;
   const { list, paints, errors } = setup({
     busy(_active, _retryable, actions) { if (actions) loads.push(actions); },
     page({ cursor }) {
       if (!cursor) return { items: [row()], folders: [{ id: 'f', parent_id: null, name: 'Garden' }], next_cursor: 'next' };
-      if (first) { first = false; started.resolve(); return held.promise; }
       assert.equal(cursor, 'next');
-      return { items: [row('next')] };
+      started.resolve();
+      return held.promise;
     },
   });
   await list.show('w');
-  const retired = list.more();
+  const paging = list.more();
   await started.promise;
   const opened = list.toggle('f');
   await list.toggle('f');
-  held.resolve({ items: [row('stale')] });
-  await Promise.all([retired, opened]);
+  held.resolve({ items: [row('next')] });
+  await Promise.all([paging, opened]);
   assert.deepEqual(loads, [[{ more: null }], [{ more: null }, { folder: 'f' }], [{ more: null }]]);
   assert.deepEqual(paints.at(-1)[0].filter(item => !item.folder).map(item => item.id), ['a', 'next']);
+  assert.deepEqual(errors, []);
+});
+
+test('closing a loading folder preserves arrivals before a passive check can start', async () => {
+  const held = Promise.withResolvers(), seen = [];
+  const { list, paints, errors } = setup({
+    page({ folder_id }) {
+      if (folder_id) return held.promise;
+      return { items: [row()], folders: [{ id: 'f', parent_id: null, name: 'Garden' }] };
+    },
+    changes(windows) {
+      seen.push(windows.map(w => [w.scope.kind, w.cursor.after_seq]));
+      return { windows: windows.map(w => windowPage(w, [], 11)), topics: [row('a', 7)] };
+    },
+  });
+  await list.show('w');
+  const opening = list.toggle('f');
+  list.refresh();
+  list.refresh();
+  list.toggle('f');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(seen, [[['workspace', 10], ['actor', 10]]]);
+  assert.equal(paints.at(-1)[0].find(item => item.id === 'a').unread, 7);
+  held.resolve({ items: [row('stale')] });
+  await opening;
+  assert.deepEqual(errors, []);
+  assert(!paints.at(-1)[0].some(item => item.id === 'stale'));
+});
+
+test('More paints its page while another folder is still waiting and neither overwrites the other', async () => {
+  const held = Promise.withResolvers();
+  const { list, calls, paints, errors } = setup({
+    page({ folder_id, cursor }) {
+      if (folder_id) return held.promise;
+      if (cursor) return { items: [row('next')] };
+      return { items: [row()], folders: [{ id: 'f', parent_id: null, name: 'Garden' }], next_cursor: 'next' };
+    },
+  });
+  await list.show('w');
+  const start = calls.length;
+  const opening = list.toggle('f');
+  const paging = list.more();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(calls.slice(start).map(call => call.args.folder_id ?? call.args.cursor), ['f', 'next']);
+  assert(paints.at(-1)[0].some(item => item.id === 'next'));
+  held.resolve({ items: [row('child')] });
+  await Promise.all([opening, paging]);
+  const visible = paints.at(-1)[0].map(item => item.id);
+  assert(visible.includes('child') && visible.includes('next'));
   assert.deepEqual(errors, []);
 });

@@ -2835,8 +2835,8 @@ function outlineRows(tree, levels, state) {
 }
 
 // One projection for the authenticated reader's current outcome. Visits can
-// come and go while this read is in flight. Only changing outcomes, losing
-// access or ending the session can retire it.
+// come and go while a check is in flight. Manual page reads can interrupt
+// a passive check without advancing either of its cursors.
 
 const valid = (row, workspace) => row?.workspace_id === workspace &&
   typeof row.id === 'string' && row.id && typeof row.title === 'string';
@@ -2899,11 +2899,11 @@ function topicList({ api, refreshes = refreshQueue(api), bootstrap, paint, faile
   const recent = new Map();
   let current;
   function start(workspace) {
-    let pass, refresh, pending = [], behind = false, warning = null, pressing;
-    const lifetime = new AbortController();
+    let pass, reload, behind = false, warning = null;
+    const lifetime = new AbortController(), loading = new Map(), missed = new Map();
     const owner = refreshes.owner(lifetime.signal, error => {
       warning = error;
-      busy(true, !pressing, pressing);
+      busy(true, !loading.size, actions());
       failed(error);
     });
     let { snapshot, checkpoints } = recent.get(workspace) ?? {};
@@ -2967,7 +2967,7 @@ function topicList({ api, refreshes = refreshQueue(api), bootstrap, paint, faile
         await expand(read, next, row.id);
       }
     }
-    async function update(read, signal, manual) {
+    async function update(read, signal) {
       if (!workspace) {
         const choice = first ? await first() : (await read('workspaces', { limit: 1 })).items[0];
         signal.throwIfAborted();
@@ -2976,11 +2976,7 @@ function topicList({ api, refreshes = refreshQueue(api), bootstrap, paint, faile
       }
       let next = snapshot, saved;
       const observed = [];
-      if (manual && checkpoints) {
-        // Read just the requested page from the last confirmed outline.
-        // The interrupted passive check must still cover both cursors.
-        saved = checkpoints;
-      } else if (!checkpoints) {
+      if (!checkpoints) {
         // Obtain a baseline before loading, so a commit during either read
         // is covered by the queued refresh, even across a topic switch.
         const windows = [{ scope: { kind: 'workspace', id: workspace } },
@@ -3020,10 +3016,10 @@ function topicList({ api, refreshes = refreshQueue(api), bootstrap, paint, faile
         saved = finished;
       }
       const revision = disclosure;
-      if (pending.length || next.disclosure !== revision) {
+      if (missed.size || next.disclosure !== revision) {
         next = { ...next, disclosure: revision, levels: new Map(next.levels) };
         await expand(read, next);
-        for (const { more } of pending) {
+        for (const { more } of missed.values()) {
           if (more === undefined) continue;
           const page = next.levels.get(more);
           if (page?.next) next.levels.set(more, await pages(read, more, page));
@@ -3031,9 +3027,12 @@ function topicList({ api, refreshes = refreshQueue(api), bootstrap, paint, faile
       }
       signal.throwIfAborted();
       if (revision !== disclosure) return;
-      if (!manual) changes?.(observed);
+      changes?.(observed);
       checkpoints = saved;
-      pending = [];
+      missed.clear();
+      save(next);
+    }
+    function save(next) {
       if (snapshot !== next) {
         for (const [id, page] of next.levels) requested.set(id, page.loaded);
       }
@@ -3055,64 +3054,102 @@ function topicList({ api, refreshes = refreshQueue(api), bootstrap, paint, faile
       }
       paint(items, snapshot.title, !!snapshot.levels.get(null).next);
     }
-    // Retire the old turn even if transport is slow to settle. A press
-    // does not advance cursors. Resume an interrupted check together
-    // with any arrivals during the press in one passive follow-up.
-    function replace(actions) {
+    const reader = options => async (name, args) => {
+      options.signal.throwIfAborted();
+      const answer = await api.view(name, args, options);
+      options.signal.throwIfAborted();
+      return checkedView(answer, bootstrap.instance_id);
+    };
+    function replace() {
       pass?.abort();
       pass = new AbortController();
       const { signal } = pass;
       const background = owner.forPass(signal);
-      refresh = reloader(async () => {
+      reload = reloader(async () => {
         if (signal.aborted) return;
-        const manual = pressing = actions;
-        actions = null;
-        const options = manual ? { signal, readClass: 'foreground' } :
-          painted ? background : { signal, readClass: 'background' };
-        const read = async (name, args) => {
-          signal.throwIfAborted();
-          const answer = await api.view(name, args, options);
-          signal.throwIfAborted();
-          return checkedView(answer, bootstrap.instance_id);
-        };
-        if (!manual) behind = true;
-        busy(true, !manual && (!!warning || pending.length > 0), manual);
+        behind = true;
+        const read = reader(painted ? background : { signal, readClass: 'background' });
+        busy(true, !!warning || !!missed.size);
         try {
-          try { await update(read, signal, manual); }
+          try { await update(read, signal); }
           catch (error) {
             if (signal.aborted || !['RESYNC_REQUIRED', 'VIEW_TOO_LARGE'].includes(readFailure(error).code)) throw error;
             checkpoints = null;
             await update(read, signal);
           }
           if (!signal.aborted) {
-            if (!manual) {
-              behind = false;
-              warning = null;
-            } else if (behind) void refresh();
-            failed(warning);
+            behind = false;
+            warning = null;
+            failed(null);
           }
         } catch (error) {
           if (!signal.aborted) failed(error);
         } finally {
           if (!signal.aborted) {
-            if (!manual) owner.finish();
-            pressing = null;
+            owner.finish();
             busy(false);
           }
         }
       });
     }
-    function press(action) {
-      // Keep independent presses until the whole projection is confirmed.
-      if (action && !pending.some(row => row.folder === action.folder && row.more === action.more)) {
-        pending = [...pending, action];
+    function refresh() {
+      // Record arrivals even when the foreground page we are waiting
+      // for is subsequently closed. Both original cursors still apply.
+      behind = true;
+      if (!loading.size) return reload();
+    }
+    const actions = () => loading.size ? [...loading.values()].map(row => row.action) : null;
+    function settled() {
+      busy(!!loading.size, !!missed.size, actions());
+      if (!missed.size) failed(warning);
+      if (!loading.size && behind) {
+        const resume = reload;
+        queueMicrotask(() => { if (resume === reload) void resume(); });
       }
-      replace(pending);
-      return refresh();
+    }
+    // A press takes only its own level. Independent pages can finish in
+    // either order. Apply each to the latest paint without confirming
+    // either changes cursor. Only passive reads share the retry schedule.
+    async function press(action) {
+      const id = action.folder ?? action.more;
+      if (loading.has(id)) return;
+      if (!loading.size) replace();
+      const controller = new AbortController(), { signal } = controller;
+      const read = reader({ signal, readClass: 'foreground' });
+      loading.set(id, { controller, action });
+      missed.delete(id);
+      busy(true, !!missed.size, actions());
+      try {
+        const previous = snapshot.levels.get(id);
+        const levels = new Map(snapshot.levels);
+        if (action.folder) {
+          if (!previous) levels.set(id, await pages(read, id));
+          await expand(read, { tree: snapshot.tree, levels }, id);
+        } else if (previous?.next) levels.set(id, await pages(read, id, previous));
+        signal.throwIfAborted();
+        const merged = new Map(snapshot.levels);
+        for (const [key, level] of levels) {
+          if (key === id || !merged.has(key)) merged.set(key, level);
+        }
+        save({ ...snapshot, levels: merged, disclosure });
+      } catch (error) {
+        if (signal.aborted) return;
+        missed.set(id, action);
+        failed(error);
+      } finally {
+        if (!signal.aborted) {
+          loading.delete(id);
+          settled();
+        }
+      }
     }
     replace();
-    return { retire() { pass.abort(); lifetime.abort(); }, refresh: () => refresh(), get id() { return workspace; },
-      retry: () => pending.length ? press() : refreshes.retry(pass.signal) || refresh(),
+    return { retire() {
+        pass.abort();
+        lifetime.abort();
+        for (const { controller } of loading.values()) controller.abort();
+      }, refresh, get id() { return workspace; },
+      retry: () => missed.size ? Promise.all([...missed.values()].map(press)) : refreshes.retry(pass.signal) || refresh(),
       get names() { return painted ? snapshot.names : null; },
       path(id) {
         if (!snapshot) return '';
@@ -3140,21 +3177,19 @@ function topicList({ api, refreshes = refreshQueue(api), bootstrap, paint, faile
         }
         // A close is entirely local. A late response for this branch
         // must not repopulate its rows or leave a spurious Retry.
-        const remaining = pending.filter(action => {
-          let target = action.folder ?? action.more;
+        let cancelled = false;
+        for (const key of [...loading.keys(), ...missed.keys()]) {
+          let target = key;
           while (target && target !== id) target = snapshot.names.get(target)?.parent_id;
-          return target !== id;
-        });
-        if (remaining.length === pending.length) return;
-        pending = remaining;
-        if (pending.length) return press();
-        replace();
-        pressing = null;
-        busy(false);
-        failed(warning);
-        if (behind) {
-          const resume = refresh;
-          queueMicrotask(() => { if (resume === refresh) void resume(); });
+          if (target !== id) continue;
+          loading.get(key)?.controller.abort();
+          loading.delete(key);
+          missed.delete(key);
+          cancelled = true;
+        }
+        if (cancelled) {
+          if (!loading.size) replace();
+          settled();
         }
       } };
   }
