@@ -5,8 +5,9 @@ import { reloader } from '../../web/live.mjs';
 const text = (node, value) => { if (node.textContent !== value) node.textContent = value; };
 const get = id => document.getElementById(id);
 export const initials = name => name.trim().split(/\s+/).slice(0, 2).map(word => Array.from(word)[0]).join('').toUpperCase();
-export const waiting = row => row.wait_counts ? row.wait_counts.questions + row.wait_counts.to_accept :
-  row.rail_badges?.asks ?? 0;
+// For you keeps only Asks nobody took over on an unfollowed outcome.
+export const waiting = row => row.uncovered_waiting ?? (row.wait_counts ?
+  row.wait_counts.questions + row.wait_counts.to_accept : row.rail_badges?.asks ?? 0);
 
 // The directory belongs to the signed-in session. Only the topic column
 // changes when browsing other outcomes. Never send a draft along with it.
@@ -123,7 +124,8 @@ export function mountOutcomes({ api, bootstrap, live }, signal, choose, moved, e
           for (const row of page.items) updates.set(row.id, row);
         }
         if (current !== version) return;
-        rows = rows.map(row => ({ ...row, ...updates.get(row.id) }));
+        // Following again removes the field from the next counts response.
+        rows = rows.map(({ uncovered_waiting, ...row }) => ({ ...row, ...updates.get(row.id) }));
         paint();
       }
       if (!people.hidden && (!members || needPeople)) {
@@ -184,7 +186,7 @@ export function mountOutcomes({ api, bootstrap, live }, signal, choose, moved, e
       needList ||= ['outcome_order', 'workspace', 'participation'].some(k => kinds.has(k)) ||
         stamp != null && stamp !== live?.outcomes;
       needCounts ||= ['topic', 'delivery', 'waiting', 'mark', 'whisper', 'acts', 'pipeline',
-        'dossier_move', 'checks', 'outcome_color'].some(k => kinds.has(k));
+        'dossier_move', 'checks', 'outcome_color', 'unfollowed_outcomes'].some(k => kinds.has(k));
       needPeople ||= kinds.has('actors') || kinds.has('color') || needCounts && !keys.some(k => k.plain_agent_post);
       if (!rows || needList || needCounts || needPeople && !people.hidden) void load();
     },

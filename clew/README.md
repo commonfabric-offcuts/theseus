@@ -149,6 +149,11 @@ changes can reload affected pages. Counts update from projections. A reorder
 waits for the pointer to leave. The list never reads message history to count
 arrivals.
 
+Outcome badges use the same waiting count as For you. When the reader
+unfollows an outcome, only Asks with no one to take them over count toward
+its badge. The topics inside still show their own Asks. The badge check
+uses a second tab to follow and unfollow twice while the reader stays put.
+
 Selecting a topic keeps its name in line with its neighbors. On desktop
 the connector stops 9 px before the name. Each folder level steps in 14 px
 up to four steps, leaving room for names at deeper levels. Long names yield
@@ -343,6 +348,7 @@ node clew/check-restart.mjs "$FIXTURE" "$SCRATCH"
 node clew/check-list-retry.mjs "$FIXTURE" "$SCRATCH"
 node clew/check-cover.mjs "$FIXTURE" "$SCRATCH"
 node clew/check-outcomes.mjs "$FIXTURE" "$SCRATCH"
+node clew/check-badges.mjs "$FIXTURE" "$SCRATCH"
 node clew/check-topic-page.mjs "$FIXTURE" "$SCRATCH"
 CLEW_PROBE="$(dirname "$FIXTURE")/clew_probe.mjs" node clew/check-entry.mjs "$FIXTURE" "$SCRATCH" --shapes "$SHAPES" --sample-only
 ```
