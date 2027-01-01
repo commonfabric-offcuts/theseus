@@ -25,6 +25,17 @@ Edit `clew/src/` for JavaScript and commit the generated files in
 The bundle check covers both entries and `emoji-picker-data.mjs`. The
 catalog loads separately when you open the reaction picker.
 
+## Pinned pieces
+
+A topic reads its own pins after its first paint, including home and read-only
+visits. The Pinned tab shows the count at every width when the topic has pins.
+At 1200 px and wider the right column lists those pins and also opens the Pinned
+page. Thread, message, page, file and picture menus pin the source directly.
+
+The last removal keeps the Pinned page and its active tab open and offers Undo.
+The right column reclaims the space after the notice expires. The tab then
+hides when the reader leaves the empty Pinned page.
+
 ## Topic Search on phones
 
 Feed, Settings, Knowledge, Team and Pinned put Search between Topics and
