@@ -1,3 +1,4 @@
+import { pieceFailed } from './recovery.mjs';
 // Team has one history entry within the visit. Keep the reader and its
 // writing mounted, but stop the covered messages from earning read marks.
 export function teamPage(page, signal, session, actions) {
@@ -59,10 +60,15 @@ export function teamPage(page, signal, session, actions) {
       const module = await import('./team.mjs');
       owner.signal.throwIfAborted();
       const opened = await module.openTeam(host, { ...session, ...actions, signal: owner.signal, tabs, close });
-      if (!owner.signal.aborted) view = opened;
+      if (owner.signal.aborted) return;
+      view = opened;
+      if (!opener && actions.restoreCards) {
+        actions.restoreCards = false;
+        host.querySelector('a[href*="view=agents"]')?.click();
+      }
     } catch {
       if (owner.signal.aborted) return;
-      close(() => { doc.getElementById('reader-status').textContent = 'Couldn’t open Team. Try again.'; });
+      close(() => { pieceFailed('Team', signal); });
     }
   }
   button.addEventListener('click', () => show(button), { signal });

@@ -1,4 +1,5 @@
 // Functional checks on a disposable loopback board. No timings or speed verdict.
+import { beforePreload } from './check-cold.mjs';
 import assert from 'node:assert/strict';
 import { watchPage } from './check-page-errors.mjs';
 import { spawn } from 'node:child_process';
@@ -20,6 +21,7 @@ async function exercise(browser, seed, width, post) {
   const phone = width === 390;
   const page = await browser.newPage({ viewport: { width, height: phone ? 844 : 900 },
     colorScheme: 'dark', hasTouch: phone, isMobile: phone });
+  await beforePreload(page);
   page.setDefaultTimeout(8000);
   const reads = [], overview = Promise.withResolvers();
   let modules = 0;

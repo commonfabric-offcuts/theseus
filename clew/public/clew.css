@@ -495,3 +495,39 @@ button:enabled, a[href] { cursor: pointer; }
 @media (min-width: 1200px) and (min-height: 640px) {
   :root[data-shrink] #held .held-topic { display: block; }
 }
+
+/* Release recovery sits above the current view, including Reader. */
+.piece-failure {
+  box-sizing: border-box;
+  position: fixed;
+  inset: max(12px, env(safe-area-inset-top)) auto auto 50%;
+  transform: translateX(-50%);
+  z-index: 200;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: max-content;
+  max-width: calc(100vw - 24px);
+  padding: 8px 8px 8px 16px;
+  border: 1px solid var(--ownEdge);
+  border-radius: 12px;
+  color: var(--ink);
+  background: var(--room);
+  box-shadow: 0 6px 24px #0005;
+  font-size: 15px;
+  line-height: 1.35;
+  text-align: left;
+}
+.piece-failure span { min-width: 0; overflow-wrap: anywhere; }
+.piece-failure button {
+  flex: none;
+  white-space: nowrap;
+  min-height: 44px;
+  padding: 0 14px;
+  border: none;
+  border-radius: 7px;
+  background: var(--ink);
+  color: var(--room);
+  font-weight: 600;
+}
+.piece-failure .dismiss { padding: 0; min-width: 44px; color: var(--read); background: none; font-size: 23px; }

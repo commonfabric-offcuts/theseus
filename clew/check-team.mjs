@@ -1,4 +1,5 @@
 // Functional checks on a disposable loopback board. No timings or speed verdict.
+import { beforePreload } from './check-cold.mjs';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
@@ -27,6 +28,7 @@ async function exercise(engine, browser, width) {
   const phone = width === 390;
   const page = await browser.newPage({ viewport: { width, height: phone ? 844 : 900 },
     hasTouch: phone, isMobile: phone, colorScheme: 'dark' });
+  await beforePreload(page);
   page.setDefaultTimeout(7500);
   const find = css => page.locator(css), sheet = find('#team-list');
   const entry = find('.open-team:visible');

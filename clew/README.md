@@ -668,3 +668,24 @@ with twelve choices. Set `CLEW_PICTURES` to an existing directory to
 capture both engines. The phone viewport leaves 520 px above the keyboard.
 Use `CLEW_CONTROL=1` only to reproduce the missing picker on Release 1282.
 Verify keyboard retention separately with an iPhone or iOS simulator.
+
+## Open tabs across releases
+
+After the first cards paint and the reply journal is ready, Clew requests
+the stamped modules and styles in `src/pieces.mjs` at low priority, one
+file at a time. These hints do not mount a view or read its data. The
+first failed hint ends the queue quietly.
+
+If a requested file fails, Clew checks the session’s `clew_build` against
+the running module URL. A confirmed change offers **Reload**. Only that
+press saves the draft and place, then reopens the requested view once
+for the same reader and address. No edit, reaction or creation command
+is replayed. An unchanged build keeps **Try again**.
+
+Run `node clew/check-release.mjs FIXTURE SCRATCH [CHECKOUT]` in the entry
+checks’ browser environment. The disposable board changes only Clew and
+retires old file URLs. Both engines exercise the native preload cache,
+first presses ahead of the queue and a same-build stylesheet failure.
+Use `CLEW_CONTROL=1` with Release 1289 to reproduce the Team and Knowledge
+failures. Other cold-start checks hold the first hint with `check-cold.mjs`
+so that they still exercise slow imports and superseded presses.

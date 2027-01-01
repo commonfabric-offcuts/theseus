@@ -1,3 +1,4 @@
+import { pieceFailed } from './recovery.mjs';
 // Loaded on a Reader gesture. Use the same formatter, journal and sender
 // as the thread. A second writer never takes over the same destination.
 import { rangeOf, sourcePosition } from '../../web/message-format.mjs';
@@ -328,15 +329,18 @@ export async function showReader(dialog, room, host, first, signal, track) {
         navigation();
       }
     }, { signal: current.signal, once: true });
+    let loaded = false;
     try {
       const { editWords } = await import('./room-edit.mjs');
       if (current.signal.aborted) return;
+      loaded = true;
       await editWords(room, item, editing, body, current.signal, finishEdit);
       if (!current.signal.aborted) notice('');
     } catch (error) {
       if (!current.signal.aborted) {
         finishEdit();
-        notice(error.message || 'Couldn’t open Edit.');
+        if (loaded) notice(error.message || 'Couldn’t open Edit.');
+        else { notice(''); pieceFailed('Edit', signal, { id: item.id }); }
       }
     }
   }

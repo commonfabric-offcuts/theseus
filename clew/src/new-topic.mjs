@@ -1,3 +1,4 @@
+import { pieceFailed } from './recovery.mjs';
 // The form belongs to the selected outcome, which can differ from the
 // conversation in the reader. Only a confirmed topic goes through navigate.
 export function mountNewTopic(session, signal, openTopic, refresh) {
@@ -65,6 +66,9 @@ export function mountNewTopic(session, signal, openTopic, refresh) {
     } catch (error) {
       if (signal.aborted) return;
       attempt.busy = false;
+      if (!attempt.send && active === attempt) pieceFailed('New topic', signal, {
+        workspace, folder: attempt.folder, nameDraft: attempt.name,
+      });
       if (error.refused || !attempt.send) {
         pending.delete(attempt.workspace);
         attempt.send = null;
@@ -87,6 +91,15 @@ export function mountNewTopic(session, signal, openTopic, refresh) {
       dismiss();
       workspace = id;
       button.hidden = !id;
+      const piece = session.newTopicReturn;
+      if (id && piece?.workspace === id) {
+        delete session.newTopicReturn;
+        if (matchMedia('(max-width: 1199px)').matches) document.querySelector('#phone-nav [aria-controls=topic-panel]').click();
+        button.click();
+        field.value = piece.nameDraft;
+        choices.value = piece.folder ? 'folder' : 'topic';
+        paint();
+      }
     },
   };
 }
