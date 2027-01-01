@@ -123,6 +123,9 @@ arrivals.
 After the topic list paints, Clew asks for folder totals for the selected
 outcome. Badge refreshes put that outcome first and set the folder flag
 only on its batch. A busy first count retries independently of the directory.
+If a later batch is refused, Clew retries that same page quietly, keeping
+earlier pages. A newer update replaces the pending work. After 30 seconds
+the directory offers Retry, which wakes the pending read.
 Closed folders show Ask before unread numbers. An omitted or refused result
 leaves the previous totals in place. Opening sets aria-busy at once and
 keeps the badge for half a second before showing “Loading…”. A failed open

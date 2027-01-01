@@ -16,8 +16,14 @@ async function setup(t) {
     setAttribute() {}, removeAttribute() {}, addEventListener() {}, scrollIntoView() {},
     insertBefore() {}, remove() {}, replaceChildren() {},
   });
-  const retry = element();
-  globalThis.document = { getElementById: id => id === 'retry-outcomes' ? retry : element(), createElement: element };
+  const retry = element(), labels = new Map();
+  retry.textContent = 'Directory unavailable. Retry';
+  retry.addEventListener = (event, listener) => { if (event === 'click') retry.click = listener; };
+  globalThis.document = { getElementById: id => id === 'retry-outcomes' ? retry : element(), createElement() {
+    return { ...element(), setAttribute(name, value) {
+      if (name === 'aria-label') labels.set(this.dataset.outcome, value);
+    } };
+  } };
   globalThis.window = { requestAnimationFrame: fn => frames.push(fn), setTimeout: fn => tasks.push(fn) };
   t.after(() => { delete globalThis.window; delete globalThis.document; });
   const bootstrap = { instance_id: 'here', limits: { page_max: 2 } };
@@ -44,7 +50,7 @@ async function setup(t) {
     tasks.splice(0).forEach(fn => fn());
     await turn();
   };
-  return { directory, paint, calls, replies, session, optionsSeen, api, retry };
+  return { directory, paint, calls, replies, session, optionsSeen, api, retry, labels };
 }
 
 test('first paint precedes counts and only the first batch gets the folder flag', async t => {
@@ -153,23 +159,126 @@ test('an older batch cannot replace a newer folder-only update', async t => {
   assert.equal(directory.counts('a').get('inside').unread, 4);
 });
 
-for (const view of ['workspace_counts', 'workspaces']) {
-  test('a refused ' + view + ' update recovers a blank folder without another event', async t => {
-    const { directory, paint, calls, replies, api, retry, optionsSeen } = await setup(t);
-    replies.push({ folder_counts: { b: {} } }, { folder_counts: { b: { inside: total(1) } } });
-    await paint('b');
-    assert.equal(directory.counts('b').size, 0);
-    const original = api.view;
-    api.view = async name => {
-      assert.equal(name, view);
-      api.view = original;
-      return { error: { code: 'SERVER_BUSY' } };
-    };
-    directory.changed([{ resource_kind: view === 'workspaces' ? 'workspace' : 'delivery' }]);
-    await turn();
-    assert.deepEqual(calls, [flagged('b'), flagged('b')]);
-    assert.equal(optionsSeen.at(-1).quietBusy, true);
-    assert.equal(directory.counts('b').get('inside').unread, 1);
-    assert.equal(retry.hidden, view === 'workspace_counts');
+const refused = { error: { code: 'SERVER_BUSY' } };
+const arrival = [{ resource_kind: 'delivery' }];
+
+test('a failed directory reload still recovers a blank folder without another event', async t => {
+  const { directory, paint, calls, replies, api, retry, optionsSeen } = await setup(t);
+  replies.push({ folder_counts: { b: {} } }, { folder_counts: { b: { inside: total(1) } } });
+  await paint('b');
+  const original = api.view;
+  api.view = async name => {
+    assert.equal(name, 'workspaces');
+    api.view = original;
+    return refused;
+  };
+  directory.changed([{ resource_kind: 'workspace' }]);
+  await turn();
+  assert.deepEqual(calls, [flagged('b'), flagged('b')]);
+  assert.equal(optionsSeen.at(-1).quietBusy, true);
+  assert.equal(directory.counts('b').get('inside').unread, 1);
+  assert.equal(retry.hidden, false);
+  assert.equal(retry.textContent, 'Directory unavailable. Retry');
+});
+
+test('a single refused batch updates both the selected folder and another outcome without another event', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { directory, paint, calls, replies, retry, labels, optionsSeen } = await setup(t);
+  replies.push({ folder_counts: { b: {} } }, refused, {
+    items: [{ id: 'b' }, { id: 'a', unread: 1 }], folder_counts: { b: { inside: total(1) } },
   });
-}
+  await paint('b');
+  directory.changed(arrival);
+  await turn();
+  assert.equal(labels.get('a'), 'a');
+  assert.equal(directory.counts('b').size, 0);
+  assert.equal(retry.hidden, true);
+  t.mock.timers.tick(3000);
+  await turn();
+  const batch = { workspace_ids: ['b', 'a'], folder_counts: true };
+  assert.deepEqual(calls, [flagged('b'), batch, batch, { workspace_ids: ['c', 'd'] }]);
+  assert(optionsSeen.every(options => options.quietBusy));
+  assert.equal(labels.get('a'), 'a, 1 new');
+  assert.equal(directory.counts('b').get('inside').unread, 1);
+  t.mock.timers.tick(30000);
+  assert.equal(retry.hidden, true);
+});
+
+test('only the failed page repeats, and Retry wakes it after 30 seconds without a second timer', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { directory, paint, api, retry, labels } = await setup(t);
+  await paint('a');
+  let first = 0, last = 0, blocked = true;
+  api.view = async (name, { workspace_ids }) => {
+    if (workspace_ids[0] === 'a') first++;
+    else { last++; if (blocked) return refused; }
+    return { instance_id: 'here', items: workspace_ids.map(id => ({ id, unread: 2 })) };
+  };
+  directory.changed(arrival);
+  await turn();
+  for (let i = 0; i < 9; i++) { t.mock.timers.tick(3000); await turn(); }
+  t.mock.timers.tick(2999);
+  assert.equal(retry.hidden, true);
+  t.mock.timers.tick(1);
+  await turn();
+  assert.equal(retry.hidden, false);
+  assert.equal(retry.textContent, 'Retry');
+  assert.equal(labels.get('c'), 'c');
+  blocked = false;
+  retry.click();
+  retry.click();
+  await turn();
+  t.mock.timers.tick(30000);
+  await turn();
+  assert.equal(first, 1);
+  assert.equal(last, 12);
+  assert.equal(retry.hidden, true);
+  assert.equal(labels.get('a'), 'a, 2 new');
+  assert.equal(labels.get('c'), 'c, 2 new');
+});
+
+test('a newer change or sign-out cancels a sleeping batch and its warning', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { directory, paint, calls, replies, retry, session } = await setup(t);
+  await paint('b');
+  replies.push(refused, { folder_counts: { b: { inside: total(2) } } }, refused);
+  directory.changed(arrival);
+  await turn();
+  directory.changed(arrival);
+  await turn();
+  t.mock.timers.tick(30000);
+  await turn();
+  assert.equal(calls.length, 4);
+  assert.equal(directory.counts('b').get('inside').unread, 2);
+  assert.equal(retry.hidden, true);
+  directory.changed(arrival);
+  await turn();
+  session.abort();
+  t.mock.timers.tick(30000);
+  await turn();
+  assert.equal(calls.length, 5);
+  assert.equal(retry.hidden, true);
+});
+
+test('an obsolete response cannot clear a new warning or replace a newer outcome count', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { directory, paint, replies, retry, labels, optionsSeen } = await setup(t);
+  await paint('b');
+  const older = Promise.withResolvers();
+  replies.push(older.promise, { items: [{ id: 'a' }, { id: 'a' }] },
+    { items: [{ id: 'a', unread: 2 }, { id: 'b' }] });
+  directory.changed(arrival);
+  await turn();
+  directory.changed(arrival);
+  await turn();
+  assert(optionsSeen[1].signal.aborted);
+  assert.equal(retry.hidden, false);
+  older.resolve({ items: [{ id: 'a', unread: 1 }, { id: 'b' }] });
+  await turn();
+  assert.equal(labels.get('a'), 'a');
+  assert.equal(retry.hidden, false);
+  retry.click();
+  await turn();
+  assert.equal(labels.get('a'), 'a, 2 new');
+  assert.equal(retry.hidden, true);
+});

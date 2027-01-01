@@ -54,8 +54,13 @@ def main():
                 empty = board.command("folder.create", {"name": "Supplies"}, w)["folder"]["id"]
                 child = board.command("folder.create", {"name": "Bridges", "parent_id": walks}, w)["folder"]["id"]
                 board.command("folder.place", {"mode": "alias", "dest": child, "topic_ids": ["trail"]}, w)
-                board.command("workspace.create", {"id": "east", "title": "East pier", "team": ["reader"]})
+                east = board.command("workspace.create", {"id": "east", "title": "East pier", "team": ["reader"]})
                 result = dict(walks=walks, pier=pier, empty=empty, child=child)
+            elif action == "east":
+                board.command("message.post", {"body": "Can the launch use the east pier?", "intent": "ask",
+                                               "addressees": ["reader"]}, {"topic_id": east["conversation_id"]})
+                counts = board.view("workspace_counts", {"workspace_ids": ["east"]})["items"][0]
+                result = counts["wait_counts"]["questions"]
             elif action == "trail":
                 result = board.post("trail", "Work on the bridge is finished.", board.roots["trail"], ["reader"])
             elif action == "arrival":

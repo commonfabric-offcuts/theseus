@@ -162,12 +162,19 @@ async function exercise(browser, { origin }, width, post) {
     await page.waitForFunction(() => window.badges.omitted > 0);
     await frame();
     assert.deepEqual(await values(), ['1', 'Ask', '']);
+    const other = find('#outcomes [data-outcome=east] small');
+    assert.equal(await other.textContent(), '');
     await page.evaluate(() => { window.badges.mode = 'refuse'; });
-    await post('arrival');
-    await page.waitForFunction(() => window.badges.refused >= 5);
+    const questions = await post('east');
+    assert.equal(questions, 1);
+    await page.waitForFunction(() => window.badges.refused >= 1);
     await frame();
     assert.deepEqual(await values(), ['1', 'Ask', '']);
+    assert.equal(await other.textContent(), '');
+    assert(await find('#retry-outcomes').isHidden());
     await page.evaluate(() => { window.badges.mode = null; });
+    // No more posts or navigation. Both counts need to recover on their own.
+    await other.filter({ hasText: /^1$/ }).waitFor({ state: 'attached' });
     await waitBadge(walks, '2');
     assert(await find('#retry-outcomes').isHidden());
     const calls = await page.evaluate(() => window.badges.calls);
@@ -178,7 +185,7 @@ async function exercise(browser, { origin }, width, post) {
       assert(call.painted);
     }
     assert.deepEqual(errors, []);
-    return { width, badges: await values(), focus: true, alias: true, late: true, omitted: true, refused: true };
+    return { width, badges: await values(), other: await other.textContent(), focus: true, alias: true, late: true, omitted: true, refused: true };
   } catch (error) {
     console.error({ errors, state: await page.evaluate(() => window.badges), rows: await find('#outline').textContent() });
     throw error;
