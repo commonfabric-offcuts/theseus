@@ -112,6 +112,8 @@ export function showSuggested(buttons, preferred) {
           Math.hypot(next.clientX - event.clientX, next.clientY - event.clientY) <= 8) {
         next.preventDefault();
         next.stopImmediatePropagation();
+        // WebKit blurs the focused choice on the second mouse down.
+        alternatives[0].focus({ preventScroll: true });
       }
     }, { capture: true, once: true });
     for (const el of alternatives) el.hidden = false;
