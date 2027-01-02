@@ -3,7 +3,7 @@ import { reportFailedOpening } from '../../web/topic-opening.mjs';
 
 // Use the running module's immutable URL. The original page has its own
 // stamp at /api/build, which says nothing about this module.
-const build = new URL(import.meta.url).pathname.match(/^\/b\/([0-9a-f]{20})\/app\.mjs$/)?.[1];
+export const build = new URL(import.meta.url).pathname.match(/^\/b\/([0-9a-f]{20})\/app\.mjs$/)?.[1];
 
 export function observeVisibility(doc, win, signal) {
   const visibility = new OpeningVisibility(doc, win);

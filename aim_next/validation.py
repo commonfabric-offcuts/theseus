@@ -524,9 +524,9 @@ VIEWS = {
     "rail_pins": {"cursor", "limit"},
     "topic_pulse": {"topic_id"},
     "outcome_pulse": {"workspace_id"},
-    "reply_destination": {"topic_id"}, "topic_opening": {"topic_id", "message_id", "dismissed_answers"},
+    "reply_destination": {"topic_id"}, "topic_opening": {"topic_id", "message_id", "dismissed_answers", "position_format"},
     "topic_messages": {"topic_id", "cursor", "limit", "audience", "direction", "items", "message_ids", "include_dossier_title", "dossier_id", "dossier_branch", "position_format", "exchanges", "exchange_layout", "read_marks", "window_snapshot"}, "source": {"source_ref", "kind", "id", "revision"},
-    "topic_dossiers": {"topic_id", "cursor", "through", "limit", "dismissed_answers"}, "topic_dossier_counts": {"topic_id", "window", "dismissed_answers"},
+    "topic_dossiers": {"topic_id", "cursor", "through", "limit", "dismissed_answers", "position_format"}, "topic_dossier_counts": {"topic_id", "window", "dismissed_answers"},
     "topic_open_dossiers": {"topic_id", "cursor", "limit", "one_dossier", "include_notices", "include_moving"},
     "dossier_oldest_unread": {"topic_id", "root_id"},
     "topic_links": {"topic_id", "cursor", "limit"},
@@ -713,7 +713,7 @@ def _view_arguments(name, args):
     if name == "knowledge_page_photos" and "overview" in args:
         if type(args["overview"]) is not bool or (args["overview"] and args.keys() & {"cursor", "limit"}):
             raise Refusal("INVALID_ARGUMENT", "A photo overview does not take a cursor or limit")
-    if name in ("topic_messages", "stack_positions") and "position_format" in args:
+    if name in ("topic_messages", "stack_positions", "topic_opening", "topic_dossiers") and "position_format" in args:
         from .dossier_positions import FORMAT
         if args["position_format"] != FORMAT:
             raise Refusal("INVALID_ARGUMENT", "Unsupported dossier position format")

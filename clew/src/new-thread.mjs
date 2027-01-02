@@ -1,6 +1,7 @@
+import { timingCall } from '../../web/action-timing.mjs';
 import { pencilShortcut } from '../../web/pencil-keys.mjs';
 import { openJournal } from '../../web/journal.mjs';
-import { mountReply } from './reply.mjs';
+import { mountReply, quoteText } from './reply.mjs';
 import { replyContext, recoverTopicReply } from './writer.mjs';
 import { completeReturn, pendingReturn } from './window-return.mjs';
 import { editorKey } from '../../web/editor.mjs';
@@ -116,7 +117,7 @@ export async function writingJournal({ bootstrap, windows, windowView, transfer 
 
 // The topic and the selected message have distinct journal keys. Switch
 // between them only after the current writer has kept the last local edit.
-export function mountWriting(host, { editor, ...options }, { write, published, resume, remember, closePanels }) {
+export function mountWriting(host, { editor, replyEditor, ...options }, { write, published, resume, remember, closePanels }) {
   const { signal, selection, messages, bootstrap, topicId } = options;
   const page = document.getElementById('clew'), start = document.getElementById('new-thread');
   let target = selection.id, confirmAnswer;
@@ -151,6 +152,10 @@ export function mountWriting(host, { editor, ...options }, { write, published, r
       void show(create, { retrying: true, recipient });
     };
     if (retrying) retry.focus({ preventScroll: true });
+  }
+
+  function confirmed(result) {
+    if (result?.answered_ask?.id === target && !creating) confirmAnswer?.(result);
   }
 
   async function show(create, { initial, openingEditor, requested = target, retrying, recipient } = {}) {
@@ -203,6 +208,10 @@ export function mountWriting(host, { editor, ...options }, { write, published, r
       }
       target = requested;
       selection.id = target;
+      if (!create && !options.threadId) {
+        if (returning) document.getElementById('topic-new').focus({ preventScroll: true });
+        return;
+      }
       if (!create && messages().size && !target) {
         host.dataset.journal = 'read-only';
         host.textContent = 'No public message to reply to in this thread.';
@@ -218,16 +227,17 @@ export function mountWriting(host, { editor, ...options }, { write, published, r
       if (signal.aborted) return;
       keep = await mountReply(host, {
         ...options, journal, shortcut, retrying, signal: owner.signal,
-        confirmed(result) {
-          if (result?.answered_ask?.id === target && !creating) confirmAnswer?.(result);
-        },
+        confirmed,
         // The opening's topic draft predates any edits made in this visit.
         editor: openingEditor,
         selection: create ? { remember() {} } : selection,
         newThread: create ? {
           recipient,
           close: () => show(false),
-          published(id) { if (!leaving && !switching) published(id, target); },
+          published(id, timing) {
+            if (leaving || switching) return timingCall(timing, 'finish', 'incomplete', 'retired');
+            published(id, target, timing);
+          },
         } : null,
       });
       if (!signal.aborted && root && keep) completeReturn(bootstrap, topicId, root, journal.writerId, keep.target.id);
@@ -245,12 +255,13 @@ export function mountWriting(host, { editor, ...options }, { write, published, r
     }
   }
   start.addEventListener('click', () => show(true), { signal });
+  document.getElementById('topic-new').addEventListener('click', () => show(true), { signal });
   // Only our own writing field may surrender a text shortcut. Other
   // inputs, open menus and input methods keep their keystrokes.
   function shortcut(event, input) {
     if (event.defaultPrevented || event.isComposing || event.keyCode === 229 ||
         pencilShortcut(event) !== 'message' || page.hidden || start.hidden ||
-        document.documentElement.matches('.show-team, .show-knowledge') ||
+        document.documentElement.matches('.show-team, .show-knowledge, .show-pins') ||
         document.querySelector('dialog[open], .fold-menu:not([hidden])')) return;
     event.preventDefault();
     if (event.repeat || start.disabled || input?.take() === false) return;
@@ -261,7 +272,10 @@ export function mountWriting(host, { editor, ...options }, { write, published, r
       shortcut(event);
     }
   }, { signal });
-  const ready = show(write && canStart, { initial: true, openingEditor: editor });
+  // Only this first attempt receives a snapshot. A failed journal open,
+  // a different target or New thread also spends the opportunity.
+  const create = write && canStart;
+  const ready = show(create, { initial: true, openingEditor: create ? editor : replyEditor });
   // Preserve the first failure for opening timing. Reader, For you and
   // Ask need the current writer, which may have recovered through Retry.
   const settled = ready.catch(() => {});
@@ -295,6 +309,52 @@ export function mountWriting(host, { editor, ...options }, { write, published, r
       if (creating || leaving || switching && keep || journal?.heldWriter || !keep && reloading()) return null;
       return { primary: keep, target };
     },
+    async quote(item, excerpt) {
+      await settled;
+      if (switching || !keep || keep.field.readOnly) return;
+      const version = keep.editor.localVersion, revision = item.revision;
+      const current = () => {
+        const live = !signal.aborted && !leaving && !creating && messages().get(item.id);
+        return live && live.revision === revision && !live.removal && !live.withheld &&
+          !live.withdrawal && !live.whisper && !document.querySelector('dialog[open]') &&
+          !keep.field.readOnly && keep.editor.localVersion === version;
+      };
+      if (!current()) return;
+      if (item.id === target) return quoteText(keep, item, excerpt);
+
+      // Leave the original field usable until the new draft is ready. A
+      // stale destination or more typing during either wait cancels the switch.
+      switching = true;
+      const next = new AbortController();
+      try {
+        if (!await keep() || !current()) return;
+        const reply = await mountReply(host, {
+          ...options, journal, shortcut, confirmed, signal: AbortSignal.any([signal, next.signal]),
+          quoteSwitch: { item, install() {
+            if (!current()) return false;
+            owner.abort();
+            owner = next;
+            confirmAnswer = null;
+            target = selection.id = item.id;
+            return true;
+          } },
+        });
+        if (reply) {
+          keep = reply;
+          quoteText(keep, item, excerpt);
+        }
+      } catch (error) {
+        if (signal.aborted) return;
+        if (owner !== next) keep.failed(error);
+        else {
+          keep = null;
+          unavailable(error, false);
+        }
+      } finally {
+        if (owner !== next) next.abort();
+        switching = false;
+      }
+    },
     async answer(id, done) {
       await settled;
       const current = () => !signal.aborted && !leaving && !creating && !switching &&
@@ -311,6 +371,13 @@ export function mountWriting(host, { editor, ...options }, { write, published, r
       if (!current() || target !== id || !input || !keep) throw Error('Reply unavailable');
       confirmAnswer = done;
       input.focus();
+    },
+    // An offered reload can still be dismissed during the strict save.
+    // Keep the writer active until the browser actually leaves.
+    async flush() {
+      const active = keep;
+      return !leaving && !switching && (!active || await active()) &&
+        !signal.aborted && !switching && active === keep;
     },
     async keep() {
       // A late receipt cannot supersede an explicit navigation while

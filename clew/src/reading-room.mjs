@@ -1,9 +1,10 @@
+import { pieceFailed } from './recovery.mjs';
 // Loaded on a Reader gesture. Use the same formatter, journal and sender
 // as the thread. A second writer never takes over the same destination.
 import { rangeOf, sourcePosition } from '../../web/message-format.mjs';
 import { checkedView } from '../../web/freshness.mjs';
 import { drawWords } from './words.mjs';
-import { mountReply } from './reply.mjs';
+import { mountReply, quoteText } from './reply.mjs';
 import { faceTone, initials } from './cards.mjs';
 
 function node(tag, name, label) {
@@ -86,20 +87,6 @@ export function selectedWords(body, source, selection) {
     end > start && end <= source.length ? source.slice(start, end) : '';
 }
 
-export function quoteText(writer, item, excerpt) {
-  const { field, editor } = writer;
-  if (field.readOnly || !excerpt.trim() || writer.target.id !== item.id ||
-      !Number.isSafeInteger(item.revision) || item.revision < 1) return;
-  const source = { kind: 'message', id: item.id, revision: item.revision };
-  const prefix = !field.value || field.value.endsWith('\n\n') ? '' : field.value.endsWith('\n') ? '\n' : '\n\n';
-  const quote = excerpt.split('\n').map(line => '> ' + line).join('\n');
-  editor.edit({ quotes: [...editor.draft.quotes, { source, excerpt }] });
-  document.getSelection()?.removeAllRanges();
-  field.focus({ preventScroll: true });
-  field.setRangeText(prefix + quote + '\n\n', field.value.length, field.value.length, 'end');
-  field.dispatchEvent(new Event('input', { bubbles: true }));
-}
-
 function splitter(dialog) {
   const grip = node('div', 'room-divider');
   grip.tabIndex = 0;
@@ -178,6 +165,7 @@ export async function showReader(dialog, room, host, first, signal, track) {
     restore?.();
     child?.abort();
     delete room.keep;
+    delete room.readerPassage;
     writer = child = restore = retire = passage = undefined;
   }
   signal.addEventListener('abort', () => {
@@ -255,14 +243,23 @@ export async function showReader(dialog, room, host, first, signal, track) {
     if (index >= 0 && all[index + delta]) await go(all[index + delta]);
   }
   let edit;
-  room.keepingEdit = live => live?.id === item.id && live.topic_id === item.topic_id &&
-    !live.removal && !live.withdrawal && !live.withheld && live.author_id === item.author_id &&
-    (edit && live.author_id === room.bootstrap.actor ||
-      // Answering a question repaints the card. Keep the other draft
-      // within reach while the source itself is still unchanged.
-      live.revision === item.revision && live.body === item.body &&
-      (live.author_id === room.bootstrap.actor || writer?.editor.journalExtras?.clewCopies?.length));
-  signal.addEventListener('abort', () => { delete room.keepingEdit; }, { once: true });
+  // The card was repainted. Refresh the message without replacing the
+  // reply or Edit field. A concurrent revision waits for Edit to finish.
+  room.refreshReader = live => {
+    if (!live || live.id !== item.id || live.topic_id !== item.topic_id || live.author_id !== item.author_id ||
+        live.removal || live.withdrawal || live.withheld) return false;
+    if (live.revision === item.revision) {
+      // A refresh can arrive either side of the full-text read. The feed
+      // owns the new permissions. Only the words and comparison are clipped.
+      if (item.preview && live.preview) item = live;
+      else if (live.preview) showRevision(expanded(live, item));
+      else if (item.preview || live.body === item.body) showRevision(live);
+      else return false;
+      return true;
+    }
+    return Boolean(edit) && live.author_id === room.bootstrap.actor;
+  };
+  signal.addEventListener('abort', () => { delete room.refreshReader; }, { once: true });
   const action = button('Edit', startEdit, 'room-edit-button');
   function offerEdit() {
     dialog.toggleAttribute('data-editing', Boolean(edit));
@@ -281,23 +278,27 @@ export async function showReader(dialog, room, host, first, signal, track) {
   }
   // Updates elsewhere may replace the edited card. Keep the pending
   // draft, but never keep a removed, hidden or reassigned message here.
+  function expanded(card, full) {
+    return { ...card, body: full.body, struck: full.struck, preview: false };
+  }
   function showRevision(next) {
     item = next;
     track(next.id);
     preview.textContent = text(item);
     meta.querySelector('.room-star').replaceWith(starButton(room, item, child.signal, notice));
     retire?.();
-    body.replaceChildren();
-    retire = drawWords(body, item, room);
+    offerEdit();
+    showBody(child.signal);
     choose('');
   }
   function finishEdit(state, result) {
     const live = room.views.messages.get(item.id);
     stopEdit();
     notice('');
-    if (live?.revision > item.revision && !live.preview) showRevision(live);
+    if (live?.revision > item.revision) showRevision(live);
     else if (result && result.revision > item.revision) showRevision({ ...item, ...result });
-    if (state === 'saved' || state === 'discarded') void room.refresh();
+    if (state === 'saved') void room.refreshSaved();
+    else if (state === 'discarded') void room.refresh();
     navigation();
     meta.querySelector('.room-more').focus({ preventScroll: true });
   }
@@ -316,15 +317,18 @@ export async function showReader(dialog, room, host, first, signal, track) {
         navigation();
       }
     }, { signal: current.signal, once: true });
+    let loaded = false;
     try {
       const { editWords } = await import('./room-edit.mjs');
       if (current.signal.aborted) return;
+      loaded = true;
       await editWords(room, item, editing, body, current.signal, finishEdit);
       if (!current.signal.aborted) notice('');
     } catch (error) {
       if (!current.signal.aborted) {
         finishEdit();
-        notice(error.message || 'Couldn’t open Edit.');
+        if (loaded) notice(error.message || 'Couldn’t open Edit.');
+        else { notice(''); pieceFailed('Edit', signal, { id: item.id }); }
       }
     }
   }
@@ -394,6 +398,11 @@ export async function showReader(dialog, room, host, first, signal, track) {
     track(item.id);
     child = new AbortController();
     const current = child.signal;
+    room.readerPassage = { words: body, id: item.id, quote(excerpt) {
+      if (current.aborted || !same() || edit || !writer || item.preview) return;
+      choose(excerpt);
+      quote();
+    } };
     navigation();
     preview.textContent = text(item);
     const face = node('span', 'room-face message-face', initials(author(item)));
@@ -414,33 +423,32 @@ export async function showReader(dialog, room, host, first, signal, track) {
     slot.textContent = item.whisper ? 'Replies to private messages are unavailable here.' : 'Opening reply…';
     notice('');
     choose('');
-    body.replaceChildren();
     dialog.scrollTop = pane.scrollTop = side.scrollTop = 0;
     dialog.setAttribute('aria-label', 'Reader');
     dialog.dataset.message = item.id;
-    if (item.preview) {
-      body.textContent = 'Loading the complete message…';
-      void complete(item, current);
-    } else retire = drawWords(body, item, room);
+    showBody(current);
     if (!item.whisper) void openReply(item, current);
     body.focus({ preventScroll: true });
+  }
+  function showBody(current) {
+    body.replaceChildren();
+    if (item.preview) {
+      retire = undefined;
+      body.textContent = 'Loading the complete message…';
+      void complete(item, current);
+    } else retire = drawWords(body, item, room, () => choose(''), meta.querySelector('time'));
   }
   async function complete(target, current) {
     try {
       const source = checkedView(await room.api.view('source', { kind: 'message', id: target.id },
         { signal: current, readClass: 'foreground' }), room.bootstrap.instance_id);
-      if (current.aborted || !same()) return;
+      if (current.aborted || !same() || !item.preview) return;
       if (source.source_ref?.kind !== 'message' || source.source_ref.id !== target.id ||
           source.topic_id !== target.topic_id || source.revision !== target.revision ||
           source.preview || source.removal || source.withheld || typeof source.body !== 'string') throw Error();
-      item = { ...target, ...source, preview: false };
-      offerEdit();
-      preview.textContent = text(item);
-      body.replaceChildren();
-      retire = drawWords(body, item, room);
-      choose('');
+      showRevision(item === target ? { ...target, ...source, preview: false } : expanded(item, source));
     } catch {
-      if (!current.aborted) body.replaceChildren(button('Couldn’t load message. Retry', () => {
+      if (!current.aborted && item.preview) body.replaceChildren(button('Couldn’t load message. Retry', () => {
         body.focus({ preventScroll: true });
         body.textContent = 'Loading…';
         void complete(target, current);
@@ -463,7 +471,7 @@ export async function showReader(dialog, room, host, first, signal, track) {
       } else {
         const host = node('div', 'room-writer');
         slot.replaceChildren(host);
-        const other = await mountReply(host, { ...room, signal: current, journal: primary.journal,
+        const other = await mountReply(host, { ...room, refresh: room.refreshSaved, signal: current, journal: primary.journal,
           selection: { id: target.id, remember() {} } });
         if (!same() || current.aborted) return;
         writer = other;

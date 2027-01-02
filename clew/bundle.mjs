@@ -1,7 +1,8 @@
 // Use the pinned tools/web-bundle installation. Resolve only source files,
 // never the startup archive or the stamped facades on the running server.
 import { createRequire } from 'node:module';
-import { readFile, writeFile } from 'node:fs/promises';
+import { pieces } from './src/pieces.mjs';
+import { readFile, readdir, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 
 const { rollup } = createRequire(new URL('../tools/web-bundle/package.json', import.meta.url))('rollup');
@@ -12,7 +13,7 @@ const originalUI = /\/web\/(?:app|in-place-navigation|startup-app|inline-compose
 // startup. API errors, session, journal and formatter identity stay shared.
 const editUI = new Set([
   'message-edit', 'message-edit-writing', 'message-edit-images', 'message-edit-marks',
-  'writing-input', 'mention-pick', 'rendered-input', 'rendered-table', 'image-rows',
+  'writing-input', 'mention-pick', 'rendered-input', 'rendered-table', 'image-rows', 'image-window-links',
   'writing-helpers', 'image-pick', 'at-names', 'line-move', 'reveal', 'repaint',
 ].map(name => name + '.mjs'));
 const lazyEdit = {
@@ -40,7 +41,11 @@ const formatterVisit = {
 };
 for (const name of ['app.mjs', 'sign-in.mjs']) {
   const input = fileURLToPath(new URL('./src/' + name, import.meta.url));
-  const build = await rollup({ input, preserveEntrySignatures: false, plugins: [formatterVisit, lazyEdit], onwarn(warning, warn) {
+  // fileOpenActions shares a module with Today's file menus. Clew uses
+  // only the opener, so leave unreferenced menu initializers out of startup.
+  const treeshake = { moduleSideEffects: id =>
+    !/\/web\/(?:message-menu|stack-feed|rail-menu-commands|dossier-selection|image-stars|archive-new)\.mjs$/.test(id) };
+  const build = await rollup({ input, treeshake, preserveEntrySignatures: false, plugins: [formatterVisit, lazyEdit], onwarn(warning, warn) {
     if (warning.code === 'CIRCULAR_DEPENDENCY') return warn(warning);
     throw new Error(warning.message);
   } });
@@ -59,14 +64,15 @@ for (const name of ['app.mjs', 'sign-in.mjs']) {
     const summary = result.output.find(chunk => chunk.fileName === 'summary.mjs');
     const overview = result.output.find(chunk => chunk.fileName === 'thread-overview.mjs');
     const teamCards = result.output.find(chunk => chunk.fileName === 'team-cards.mjs');
+    const viewer = result.output.find(chunk => chunk.fileName === 'picture-viewer.mjs');
     const reader = result.output.find(chunk => chunk.fileName === 'reading-room.mjs');
     const settings = result.output.find(chunk => chunk.fileName === 'settings.mjs');
     const edit = result.output.find(chunk => chunk.fileName === 'room-edit.mjs');
     const search = result.output.find(chunk => chunk.fileName === 'search.mjs');
     const catalog = result.output.find(chunk => chunk.fileName === 'emoji-picker-data.mjs');
     const app = name === 'app.mjs';
-    if (entry.fileName !== name || entry.imports.length || result.output.length !== (app ? 15 : 1) ||
-        entry.dynamicImports.slice().sort().join() !== (app ? 'create.mjs,for-you.mjs,knowledge.mjs,menus.mjs,pinned-pieces.mjs,reading-room.mjs,search.mjs,settings.mjs,summary.mjs,team-cards.mjs,team.mjs,thread-overview.mjs' : '') ||
+    if (entry.fileName !== name || entry.imports.length || result.output.length !== (app ? 16 : 1) ||
+        entry.dynamicImports.slice().sort().join() !== (app ? 'create.mjs,for-you.mjs,knowledge.mjs,menus.mjs,picture-viewer.mjs,pinned-pieces.mjs,reading-room.mjs,search.mjs,settings.mjs,summary.mjs,team-cards.mjs,team.mjs,thread-overview.mjs' : '') ||
         (app && (!create || create.dynamicImports.length || create.imports.length ||
           create.facadeModuleId !== fileURLToPath(new URL('./src/create.mjs', import.meta.url)) ||
           !panel || panel.dynamicImports.length || panel.imports.join() !== name ||
@@ -87,6 +93,8 @@ for (const name of ['app.mjs', 'sign-in.mjs']) {
           summary.facadeModuleId !== fileURLToPath(new URL('./src/summary.mjs', import.meta.url)) ||
           !overview || overview.imports.length || overview.dynamicImports.length ||
           overview.facadeModuleId !== fileURLToPath(new URL('./src/thread-overview.mjs', import.meta.url)) ||
+          !viewer || viewer.dynamicImports.length || viewer.imports.join() !== name ||
+          viewer.facadeModuleId !== fileURLToPath(new URL('./src/picture-viewer.mjs', import.meta.url)) ||
           !reader || reader.dynamicImports.join() !== edit.fileName || reader.imports.join() !== name ||
           reader.facadeModuleId !== fileURLToPath(new URL('./src/reading-room.mjs', import.meta.url)) ||
           !settings || settings.dynamicImports.length || settings.imports.length ||
@@ -100,6 +108,15 @@ for (const name of ['app.mjs', 'sign-in.mjs']) {
           originalUI.test(path) || (path.endsWith('?edit') && chunk !== edit)))) {
       console.error(result.output.map(chunk => [chunk.fileName, chunk.imports, chunk.dynamicImports]));
       throw new Error('Unexpected Clew module graph for ' + name);
+    }
+    if (app) {
+      const assets = new URL('./public/', import.meta.url);
+      const html = await readFile(new URL('index.html', assets), 'utf8');
+      const styles = (await readdir(assets)).filter(file => file.endsWith('.css') && !html.includes('href="/' + file + '"'));
+      const modules = result.output.filter(chunk => chunk !== entry).map(chunk => chunk.fileName);
+      if (pieces.slice().sort().join() !== [...modules, ...styles].sort().join()) {
+        throw new Error('Update the Clew preload list to match the lazy modules and styles');
+      }
     }
     for (const chunk of result.output) {
       const output = new URL('./public/' + chunk.fileName, import.meta.url);

@@ -97,12 +97,23 @@ export async function checkReply(session, item, beforeResume = () => true) {
 export async function openWriter({ bootstrap, topicId, target, api, editor: opening, journal,
   signal, changed, published, schedule, cancelSave, commit, live }) {
   const context = replyContext(bootstrap, topicId, target);
-  const state = !target && opening ? opening : await api.view('editor_state', {
-    source_ref: context.sourceRef, topic_id: topicId, limit: 1, unsent: true,
-  }, { signal });
+  // Another tab can save while the opening or the journal is in flight.
+  // A reading-only update cannot have changed this draft.
+  const superseded = () => target && live?.seq > commit && !live.contentCurrentAt?.(commit);
+  const matches = opening && !target?.withdrawal && same(opening.source_ref, context.sourceRef) &&
+    opening.instance_id === context.instanceId && same(opening.destination, { topic_id: topicId });
   signal.throwIfAborted();
-  const { editor, snapshot } = await restoreReply(context, state, journal, signal);
+  let restored = matches && !superseded() ? await restoreReply(context, opening, journal, signal) : null;
   signal.throwIfAborted();
+  if (!restored || superseded()) {
+    const state = await api.view('editor_state', {
+      source_ref: context.sourceRef, topic_id: topicId, limit: 1, unsent: true,
+    }, { signal });
+    signal.throwIfAborted();
+    restored = await restoreReply(context, state, journal, signal);
+    signal.throwIfAborted();
+  }
+  const { editor, snapshot } = restored;
   editor.observedReplyCommit = () => live?.seq ?? commit;
   if (target && target.author_id !== bootstrap.actor) editor.offerAddressees([target.author_id]);
   const authority = bootstrap.authority;

@@ -10,6 +10,7 @@ from .contract import Refusal, _json
 
 HOUR = 3600000
 MAX_RECORDS = 256
+MAX_RECENT_SENDS = 20
 MAX_PHASES = 32
 MAX_BYTES = 4096
 PREFIX = "tab_performance:"
@@ -113,6 +114,15 @@ def current(value, now):
     return dict(value, records=kept, expired=value["expired"] + len(value["records"]) - len(kept))
 
 
+def _send_timing(row):
+    # Keep the request links between marks without exposing saved operation IDs.
+    fields = ("started_ms", "elapsed_ms", "build", "outcome", "failure", "dropped_phases")
+    marks = ("name", "clock", "at_ms", "duration_ms", "request", "call")
+    timing = {key: row[key] for key in fields}
+    timing["phases"] = [{key: phase[key] for key in marks if key in phase} for phase in row["phases"]]
+    return timing
+
+
 def health(db, actor, now):
     value = current(state(db, actor), now)
     rows = []
@@ -126,11 +136,14 @@ def health(db, actor, now):
         tab = tabs.setdefault(row["tab"], {"lost_records": 0, "report_failures": 0})
         for key in tab:
             tab[key] = max(tab[key], row[key])
-    completed = (r for r in rows if r["outcome"] == "complete" and (r["kind"] == "send" or r["kind"] in EDIT_KINDS))
-    latest_sends, latest_edits = {}, {}
-    for row in sorted(completed, key=lambda r: (-r["started_ms"], -r["received_ms"], r["tab"], r["id"])):
+    candidates = (r for r in rows if r["kind"] == "send" or (r["kind"] in EDIT_KINDS and r["outcome"] == "complete"))
+    recent_sends, latest_sends, latest_edits = [], {}, {}
+    for row in sorted(candidates, key=lambda r: (-r["started_ms"], -r["received_ms"], r["tab"], r["id"])):
         if row["kind"] == "send":
-            latest_sends.setdefault(row["build"], row)
+            if len(recent_sends) < MAX_RECENT_SENDS:
+                recent_sends.append(_send_timing(row))
+            if row["outcome"] == "complete":
+                latest_sends.setdefault(row["build"], row)
         else:
             latest_edits.setdefault((row["kind"], row["build"]), row)
     return dict(local_lost=sum(v["lost_records"] for v in tabs.values()), report_failures=sum(v["report_failures"] for v in tabs.values()),
@@ -139,7 +152,7 @@ def health(db, actor, now):
                 retention_ms=HOUR, record_limit=MAX_RECORDS, source="own-tab observations",
                 slowest=sorted((r for r in rows if r["kind"] != "idle"),
                                key=lambda r: (-r["elapsed_ms"], r["tab"], r["id"]))[:5],
-                latest_sends=list(latest_sends.values()), latest_edits=list(latest_edits.values()),
+                recent_sends=recent_sends, latest_sends=list(latest_sends.values()), latest_edits=list(latest_edits.values()),
                 unfinished=sorted((r for r in rows if r["outcome"] in ("running", "incomplete")), key=lambda r: -r["received_ms"])[:5])
 
 

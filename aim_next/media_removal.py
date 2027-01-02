@@ -17,6 +17,7 @@ from .operation_records import record_operation
 from .authority import AuthorityError
 from .contract import Refusal, _identifier, _json
 from .delivery import _now_ms
+from . import image_dimensions
 
 
 REMOVAL_SCHEMA = [
@@ -304,6 +305,7 @@ def details(db, media_id):
 def project(db, answer):
     """Annotate only attachments already selected for this reader's returned page."""
     by_id = {}
+    pictures = []
 
     def collect(value):
         if isinstance(value, dict):
@@ -312,6 +314,14 @@ def project(db, answer):
                 for attachment in attachments:
                     if isinstance(attachment, dict) and isinstance(attachment.get("id"), str):
                         by_id.setdefault(attachment["id"], []).append(attachment)
+                        # Prepared submissions are recovery snapshots. Their
+                        # attachment fields are compared exactly by upload cleanup.
+                        if attachment.get("inline") and "prepare_operation_id" not in value:
+                            pictures.append(attachment)
+            for key in ("attachment", "latest_attachment"):
+                single = value.get(key)
+                if isinstance(single, dict) and single.get("inline"):
+                    pictures.append(single)
             for part in value.values():
                 collect(part)
         elif isinstance(value, list):
@@ -319,6 +329,8 @@ def project(db, answer):
                 collect(part)
 
     collect(answer)
+    if pictures:
+        image_dimensions.project(db, pictures)
     if by_id:
         rows = db.execute(
             "SELECT r.media_id,r.removed_by,r.removed_at_ms FROM json_each(?) ids "

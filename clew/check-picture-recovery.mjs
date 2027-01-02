@@ -94,6 +94,12 @@ async function exercise(browser, width, scenario) {
   const root = page.locator('#reply[data-journal=ready]'), field = root.locator('textarea');
   const images = root.locator('.reply-files img'), send = root.locator('[data-send]');
   const status = root.getByRole('status');
+  async function revealWindow() {
+    // The shorter thread menu groups Window and Tab under Open in.
+    await page.getByRole('menu').waitFor();
+    const openIn = page.getByRole('menuitem', { name: 'Open in', exact: true });
+    if (await openIn.count()) await openIn.click();
+  }
   const shot = async label => {
     if (!CLEW_PICTURES) return;
     await root.evaluate(el => el.scrollIntoView({ block: 'center' }));
@@ -172,6 +178,7 @@ async function exercise(browser, width, scenario) {
           // active field's handoff, with no reload in the parent.
           const link = page.locator('#threads a[data-thread-id="' + ask + '"]');
           await link.press('Shift+F10');
+          await revealWindow();
           const [child] = await Promise.all([page.waitForEvent('popup'), page.locator('[data-command=window]').click()]);
           child.setDefaultTimeout(8500);
           const heldBox = child.locator('#reply[data-journal=ready]');
@@ -190,7 +197,8 @@ async function exercise(browser, width, scenario) {
         assert(!await field.isEditable());
         if (!rail) await shot('locked');
         if (!phone) {
-          await page.locator('#thread-title:visible, #held-more:visible').press('Enter');
+          await page.locator('#thread-more:visible, #held-more:visible').press('Enter');
+          await revealWindow();
           await page.locator('[data-command=window]').click();
           await page.getByText('Finish switching or saving your reply and try again.').waitFor();
           assert(await send.isDisabled());

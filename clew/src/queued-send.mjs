@@ -40,11 +40,11 @@ export function queuedSend({ editor, uploads, signal, view, changed, mentions })
       finish(''); // The affected picture carries its own recovery controls.
     }
   }
-  async function submit(send) {
+  async function submit(send, cancelled) {
     if (request || signal.aborted) return;
     message = '';
     const work = pictureWork(uploads);
-    if (!work) return mentions ? mentions.whenChecked(send, () => editor.localVersion) : send();
+    if (!work) return mentions ? mentions.whenChecked(send, () => editor.localVersion, cancelled) : send();
     const entry = request = { work, version: version(), view: view() };
     entry.timer = setTimeout(() => {
       if (request !== entry || !uploads.pending()) return;
@@ -60,7 +60,7 @@ export function queuedSend({ editor, uploads, signal, view, changed, mentions })
       }
       return ready;
     });
-    const [ready, addressed] = await Promise.all([images, mentions ? mentions.whenChecked(() => true, version) : true]);
+    const [ready, addressed] = await Promise.all([images, mentions ? mentions.whenChecked(() => true, version, cancelled) : true]);
     if (request !== entry) return;
     observe();
     if (request !== entry) return;

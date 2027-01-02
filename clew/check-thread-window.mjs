@@ -1,5 +1,6 @@
 // Native menu and keyboard checks against a disposable board. The optional checkout
 // lets the same driver demonstrate the missing behavior on its parent.
+import { expandPositions } from '../web/dossier-positions.mjs';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
@@ -17,13 +18,13 @@ const { chromium, webkit } = createRequire(import.meta.url)(AIM_PLAYWRIGHT_CORE)
 
 // After writing scrolls the inline title out, the joined desktop header
 // puts the same menu on its visible action button.
-const threadActions = '#thread-title:visible, #held-more:visible';
+const threadActions = '#thread-more:visible, #held-more:visible';
 
 async function openThreadMenu(page) {
   // Filling the draft can reveal the sticky heading at the next paint.
   await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
   await page.locator(threadActions).press('Enter');
-  await page.locator('[role=menu]').waitFor();
+  if (page.viewportSize().width > 760) await page.getByRole('menuitem', { name: 'Open in', exact: true }).click();
 }
 
 // Decorate only the synthetic projection. Retain the real IDs, draft keys,
@@ -33,6 +34,7 @@ async function decorate(context, origin) {
     const { name, args } = route.request().postDataJSON();
     if (name !== 'topic_opening' || args.topic_id !== 'orchard') return route.continue();
     const response = await route.fetch(), json = await response.json();
+    json.feed = expandPositions(json.feed);
     const items = json.feed.items;
     const root = items.at(-1).stack_position.root_id;
     const cover = { root_id: root, by: 'owner', at_ms: new Date().setHours(9, 21, 0, 0),
@@ -121,6 +123,7 @@ async function refusedReturn(browser, origin, native, quota = false) {
     const row = page.locator('#threads a[data-thread-id="' + id + '"]');
     assert(first && !await writer(page, id));
     await row.press('Shift+F10');
+    await page.getByRole('menuitem', { name: 'Open in', exact: true }).click();
     const [child] = await Promise.all([page.waitForEvent('popup'), page.locator('[data-command=window]').click()]);
     if (quota) await child.setViewportSize({ width: 480, height: 640 });
     const saved = child.waitForEvent('requestfailed', req => {
@@ -548,7 +551,8 @@ async function check(browser, origin, width) {
   const menu = async selector => {
     await page.locator(selector).first().evaluate(el => { el.tabIndex = -1; el.focus(); });
     await page.keyboard.press('Shift+F10');
-    await page.locator('[role=menu]').waitFor();
+    if (selector !== '#messages .message-card') await page.getByRole('menuitem', { name: 'Open in', exact: true }).click();
+    else await page.locator('[role=menu]').waitFor();
   };
   const popup = async () => {
     const [child] = await Promise.all([page.waitForEvent('popup'), page.locator('[data-command=window]').click()]);

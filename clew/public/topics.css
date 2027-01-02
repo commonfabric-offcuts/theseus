@@ -2,6 +2,7 @@
    Keep the reading width and insets shared with the message column. */
 #clew {
   --edge: calc((100% - clamp(656px, 100% - 624px, 900px)) / 2 + 34px);
+  --thread-close-gutter: 40px;
 }
 .clew-phone-nav, .panel-back { display: none; }
 #topic-panel, #thread-panel {
@@ -99,13 +100,18 @@
   margin-top: 8px;
 }
 .rail-heading:hover, .rail-heading:focus-visible { color: var(--ink); }
+#topic-scroll { --topic-inset: 76px; }
 #topic-scroll .rail-heading {
   width: calc(100% - 100px);
-  margin-left: 76px;
-  padding-left: calc(10px + min(4, var(--depth, 0)) * 9px);
+  margin-left: var(--topic-inset);
 }
-#topic-scroll #outline a { margin-left: calc(76px + min(4, var(--depth, 0)) * 9px); }
-#topic-scroll #people a { margin-left: 76px; }
+/* Match the folder name after its 8px chevron and 8px gap, then step in. */
+#outline > * { --indent: calc(min(4, var(--depth, 0)) * 14px); }
+#topic-scroll #outline a {
+  margin-left: calc(var(--topic-inset) + var(--indent) + min(1, var(--depth, 0)) * 16px);
+}
+#outline [data-more] { padding-left: calc(10px + var(--indent) + 16px); }
+#topic-scroll #people a { margin-left: var(--topic-inset); }
 #people { color: var(--read); }
 #people:not([hidden]) { padding-block: 2px; }
 #topic-scroll > button:not(.rail-heading) { margin-left: 86px; }
@@ -117,7 +123,7 @@
   color: var(--read);
 }
 
-#outline a, #people a, #threads a {
+#outline a, #outline [data-folder], #people a, #threads a {
   box-sizing: border-box;
   display: flex;
   align-items: center;
@@ -131,18 +137,32 @@
 #outline a, #people a { margin: 0 12px 0 14px; }
 #outline span, #people span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 #outline small, #people small { margin-left: auto; font-size: 13px; }
+#outline small { flex: none; white-space: nowrap; }
 #outline small:empty { display: none; }
 /* Use the topic row inset for folder counts, regardless of depth. */
-#topic-scroll #outline [data-folder] {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  box-sizing: border-box;
-  width: calc(100% - 76px - 12px);
+#outline [data-folder] {
+  margin-left: var(--topic-inset);
+  width: calc(100% - var(--topic-inset) - 12px);
+  padding-left: calc(10px + var(--indent));
+  border: none;
+  background: none;
+  text-align: left;
+  font-weight: 500;
+  gap: 8px;
 }
-#outline [data-folder] small { letter-spacing: normal; }
-#outline [data-folder] span { white-space: normal; }
-#outline .ask, #clew :is(#current-thread, #threads, #all-threads) strong.ask {
+#outline [data-folder]::before {
+  content: '';
+  box-sizing: border-box;
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(-45deg);
+}
+#outline [data-folder][aria-expanded=true]::before { transform: translateY(-2px) rotate(45deg); }
+#outline [data-folder] span { white-space: normal; overflow-wrap: anywhere; }
+#outline .ask, #clew :is(#current-thread, #threads, #topic-list, #all-threads) strong.ask {
   justify-self: start;
   width: fit-content;
   background: var(--plate);
@@ -152,12 +172,15 @@
   padding: 1px 7px;
   border-radius: 3px;
 }
-#outline a:is(:hover, :focus-visible), #threads a:is(:hover, :focus-visible) {
+@media (hover: hover) {
+  #outline [data-folder]:hover { background: var(--hover); color: var(--ink); }
+}
+#outline a:is(:hover, :focus-visible), #outline [data-folder]:focus-visible, #threads a:is(:hover, :focus-visible) {
   background: var(--hover);
   color: var(--ink);
 }
-#people .fresh, #outline .fresh, #outline [aria-current], #current-thread { color: var(--ink); font-weight: 650; }
-#outline [aria-current] { padding-left: 32px; min-height: 40px; font-size: 17px; letter-spacing: -.02em; }
+#people .fresh, #outline a.fresh, #outline [data-folder] small, #outline [aria-current], #current-thread { color: var(--ink); font-weight: 650; }
+#outline [aria-current] { min-height: 40px; font-size: 17px; letter-spacing: -.02em; }
 #outline [aria-current] small { display: none; }
 #topic-connector, #held-connector {
   position: fixed;
@@ -194,7 +217,7 @@
   font-size: inherit;
   font-weight: inherit;
 }
-#current-thread, #threads a {
+#current-thread, #threads a, #topic-list a {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   gap: 1px 10px;
@@ -203,21 +226,22 @@
   padding: 6px 10px;
   font-size: 14.5px;
 }
-#current-thread:empty, #threads strong:empty { display: none; }
-#threads strong {
+#current-thread:empty, #current-thread .thread-flags strong:empty,
+#threads strong:empty, #topic-list strong:empty { display: none; }
+#threads strong, #topic-list strong {
   grid-column: 1;
   font-size: 13px;
   font-weight: 600;
   color: var(--ink);
   line-height: 18px;
 }
-#thread-panel span {
+#thread-panel span, #topic-list a span {
   display: -webkit-box;
   overflow: hidden;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
 }
-#thread-panel small {
+#thread-panel small, #topic-list small {
   flex: none;
   white-space: pre;
   text-align: right;
@@ -225,7 +249,7 @@
   font-weight: 400;
   color: var(--read);
 }
-#threads .fresh { color: var(--ink); font-weight: 650; }
+#threads .fresh, #topic-list .fresh { color: var(--ink); font-weight: 650; }
 #more-topics, .panel-back, .clew-phone-nav > button {
   border: none;
   background: none;
@@ -269,18 +293,16 @@
   }
   .panel-back { display: block; align-self: start; padding-inline: 14px; margin-bottom: 12px; }
   #outline { padding-left: 0; }
-  #outline a, #people a { min-height: 44px; }
-  #outline [aria-current] { min-height: 44px; padding-left: 10px; background: var(--peer); }
+  #outline a, #outline [data-folder], #people a { min-height: 44px; }
+  #outline [aria-current] { min-height: 44px; background: var(--peer); }
   #outcomes { top: calc(56px + max(4px, env(safe-area-inset-top))); }
   #outcomes button, .rail-heading, #outcome-name { min-height: 44px; }
   #outcome-name { line-height: 44px; margin-left: 76px; }
-  #topic-scroll #outline a { margin-left: calc(66px + min(4, var(--depth, 0)) * 9px); }
-  #topic-scroll .rail-heading, #topic-scroll #people a { margin-left: 66px; }
-  #topic-scroll #outline [data-folder] { width: calc(100% - 66px - 12px); }
+  #topic-scroll { --topic-inset: 66px; }
 }
 
 /* The overview scrolls separately. Both rails stay reachable on desktop. */
-#thread-heading button, #back-to-thread, #close-thread, #all-threads :where(#day-list, #past-list) button {
+#thread-heading button, #back-to-thread, .thread-close, #all-threads :where(#day-list, #past-list) button {
   color: inherit;
   font-weight: 650;
   border: 0;
@@ -288,23 +310,59 @@
   background: none;
 }
 #thread-heading button:hover, #back-to-thread:hover { text-decoration: underline; }
-#thread-head { display: contents; }
-#close-thread {
-  float: left;
-  margin-left: -34px;
+#topic-list { padding-bottom: 80px; }
+#topic-list a {
+  color: var(--read);
+  min-height: 44px;
+  align-content: center;
+  text-decoration: none;
+  border-radius: 8px;
+  margin-inline: -10px;
+  font-size: 16px;
+}
+#topic-list a:is(:hover, :focus-visible) span { text-decoration: underline; }
+#topic-list small, #topic-finished { color: var(--read); }
+#topic-finished { margin: 0 0 18px; }
+/* Saved positions in Done and Archived have no corresponding time. */
+#topic-past a:not([data-away]) { grid-template-columns: minmax(0, 1fr); }
+#topic-past a:not([data-away]) small { display: none; }
+#topic-list h2 { margin: 32px 0 8px; font-size: 16px; font-weight: 650; }
+#topic-list button {
+  font: inherit;
+  cursor: pointer;
+  background: transparent;
+  text-align: start;
+  color: var(--read);
+  border: 0;
+  padding: 10px 0;
+  min-height: 44px;
+}
+#topic-list button:hover { color: var(--ink); }
+#topic-list #topic-new {
+  width: 100%;
+  border: 1px solid currentColor;
+  border-radius: 12px;
+  padding: 14px 16px;
+}
+#topic-list .rail-more { font-size: 14px; }
+#thread-head {
+  display: grid;
+  grid-template-columns: 0 minmax(0, 1fr) 44px;
+  align-items: start;
+}
+#thread-head > .thread-rename { grid-column: 2 / -1; }
+.thread-close {
+  position: relative;
+  z-index: 4;
+  align-self: start;
+  justify-self: start;
   width: 30px;
-  height: 25px;
+  height: 36px;
+  font-size: 24px;
+  line-height: 1;
   color: var(--read);
 }
-#close-thread::before {
-  content: '';
-  display: inline-block;
-  width: 7px;
-  height: 7px;
-  border: solid currentColor;
-  border-width: 0 1.5px 1.5px 0;
-  transform: translateY(-3px) rotate(45deg);
-}
+#close-thread { margin-inline-start: calc(-1 * var(--thread-close-gutter)); }
 #thread-panel .rail-heading, #topic-scroll .rail-heading {
   color: var(--struct);
   font-size: 11.5px;
@@ -317,6 +375,8 @@
 .show-threads { overflow: hidden; }
 .show-threads #topic-connector { z-index: 3; }
 .show-threads :is(#thread-line, #held, #topic-title, #topic-path) { visibility: hidden; }
+/* Keep the row measured while Threads covers the reader. */
+.show-threads #thread-head { opacity: 0; }
 .show-threads #clew > .held-header { background: transparent; pointer-events: none; }
 .show-threads :is(#thread-panel, #topic-panel) { pointer-events: auto; }
 #all-threads {
@@ -371,6 +431,28 @@
 #all-threads span { grid-row: 1; }
 #all-threads strong { grid-column: 3; grid-row: 1; font-size: 13px; font-weight: 600; }
 #all-threads strong:empty { display: none; }
+.thread-flags {
+  grid-column: 1 / -1;
+  grid-row: 2;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  line-height: 18px;
+}
+#all-threads .thread-flags { display: contents; }
+#all-threads .thread-pin { grid-column: 2; grid-row: 2; justify-self: start; }
+/* Align the stroke inside the pin glyph with the title above it. */
+.thread-flags strong:empty + .thread-pin, #all-threads .thread-pin { margin-inline-start: -4px; }
+.thread-pin {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  color: var(--read);
+  font-size: 13.5px;
+  font-weight: 400;
+  font-style: normal;
+  white-space: nowrap;
+}
 #all-threads p { margin: 0 0 5px; grid-column-end: -1; font-size: 15px; }
 #all-threads .fresh span, #all-threads [aria-current] span, #all-threads strong { color: var(--ink); font-weight: 650; }
 #all-threads .rail-more { margin-block: 16px; min-height: 44px; color: var(--read); }
@@ -399,20 +481,13 @@
   #all-threads :where(#day-list, #past-list) a { margin-left: 0; grid-template-columns: 64px minmax(0, 1fr) auto; column-gap: 10px; }
   #all-threads small { text-align: left; }
   #all-threads p { grid-column-start: 1; }
-  /* Both 44px controls share the first 25px line's center. The arrow
-     occupies the reserved space immediately before the menu. */
-  #thread-head { display: block; position: relative; }
+  #clew { --phone-title-indent: 40px; }
+  #thread-head { grid-template-columns: var(--phone-title-indent) minmax(0, 1fr) 44px; }
   #close-thread {
-    position: absolute;
-    top: 0;
-    right: 44px;
-    z-index: 1;
     width: 44px;
     height: 44px;
-    margin: 0;
+    margin-inline-start: -14px;
   }
-  #thread-title { margin-top: -9.5px; padding: 9.5px 88px 0 0; }
-  #thread-title::after { top: 22px; line-height: 44px; }
 }
 
 #outline a:focus-visible, #threads a:focus-visible { outline-offset: -2px; }
@@ -484,6 +559,21 @@
 #pins-rail [data-pins="large"] { min-width: 44px; text-align: end; }
 #pins-rail [data-pins="small"] { padding-inline: 6px; margin-inline-start: -6px; }
 #pins-rail [data-pins="small"] { color: var(--ink); font-weight: 650; }
+
+#pins-rail .pin-row {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  width: 100%;
+  min-height: 32px;
+  padding-block: 4px;
+  text-align: start;
+}
+.pin-row span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--read); }
+.pin-row:is(:hover, :focus) span { color: var(--ink); }
+.pin-row time { flex: none; margin-inline-start: auto; white-space: nowrap; font-size: 13px; }
+.pin-row:hover span { text-decoration: underline; text-underline-offset: 4px; }
+#pins-rail button:focus-visible { outline-offset: -2px; }
 
 /* The tabs scroll away under the sticky title. Both views use one row. */
 #clew[data-topic] #topic-title { margin-bottom: 4px; }
