@@ -21025,7 +21025,11 @@ function sendPreview(host, { signal, messages, bootstrap, place, newThread }, fi
       const box = host.querySelector('.reply-box'), before = box.getBoundingClientRect();
       render();
       if (before.bottom > 0 && before.top < doc.defaultView.innerHeight) {
-        dialog.scrollTop += box.getBoundingClientRect().top - before.top;
+        // Desktop Reader has a sticky, independently scrolling writer.
+        // The dialog itself scrolls the article alongside it.
+        const side = host.closest('.room-side');
+        const pane = side && getComputedStyle(side).overflowY === 'auto' ? side : dialog;
+        pane.scrollTop += box.getBoundingClientRect().top - before.top;
       }
     } else if (place && !newThread && host.id === 'reply') place.holdWriter(render);
     else render();
@@ -21072,6 +21076,14 @@ function sendPreview(host, { signal, messages, bootstrap, place, newThread }, fi
     // Keep the existing preview URLs alive while preparation transfers
     // ownership of the selections to the submission.
     if (files.childElementCount) {
+      // A restored picture can still be waiting for media. Even a
+      // picture-only message needs a visible row during that read.
+      for (const image of files.querySelectorAll('.reply-picture img:not([data-sized])')) {
+        const hint = doc.createElement('span');
+        hint.className = 'send-picture-wait';
+        hint.textContent = 'Picture';
+        image.after(hint);
+      }
       files.inert = true;
       content.append(files);
     }
@@ -21689,6 +21701,7 @@ function replyPictures(uploads, signal, missing, keep, repaint) {
     // its cropped thumbnails even when the send is refused.
     image.style.setProperty('--sent-width', Math.min(360, width, 420 * width / height) + 'px');
     image.style.setProperty('--sent-ratio', width + ' / ' + height);
+    image.toggleAttribute('data-sized', true);
   }
   const pictures = new Map();
   function discard(id) {

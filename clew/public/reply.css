@@ -240,3 +240,4 @@
 }
 .send-preview .reply-files button, .send-preview .reply-file-status,
 .send-preview .reply-picture > span { display: none; }
+.send-preview .reply-picture img:not([data-sized]) + .send-picture-wait { display: block; }

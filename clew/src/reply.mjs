@@ -22,6 +22,7 @@ function replyPictures(uploads, signal, missing, keep, repaint) {
     // its cropped thumbnails even when the send is refused.
     image.style.setProperty('--sent-width', Math.min(360, width, 420 * width / height) + 'px');
     image.style.setProperty('--sent-ratio', width + ' / ' + height);
+    image.toggleAttribute('data-sized', true);
   }
   const pictures = new Map();
   function discard(id) {

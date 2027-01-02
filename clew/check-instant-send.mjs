@@ -280,9 +280,17 @@ async function exercise(browser, width, scenario) {
       const field = dialog.locator('textarea:visible'), submit = dialog.locator('[data-send]:visible');
       await field.fill(words);
       checkSource = panel;
+      if (!panel && !phone) {
+        // Exercise the sticky reply panel halfway down a long article.
+        await dialog.evaluate(room => {
+          room.querySelector('.room-words').append(('\nThe new trees need water.').repeat(100));
+          room.scrollTop = room.clientHeight;
+        });
+      }
       await submit.evaluate(button => button.addEventListener('click', () => {
+        const dialog = button.closest('dialog'), start = dialog.scrollTop;
         requestAnimationFrame(() => {
-          const dialog = button.closest('dialog');
+          window.article = [start, dialog.scrollTop];
           window.first = { pending: dialog.querySelector('.send-preview [aria-live]')?.innerText,
             body: dialog.querySelector('.send-words')?.innerText, value: dialog.querySelector('textarea').value };
         });
@@ -291,6 +299,11 @@ async function exercise(browser, width, scenario) {
       if (panel) await until(checkedSource, 'For you did not check its source');
       await page.waitForFunction(() => window.first);
       assert.deepEqual(await page.evaluate(() => window.first), { pending: 'Sending…', body: words, value: '' });
+      if (!panel && !phone) {
+        result.article = await page.evaluate(() => window.article);
+        assert(result.article[0] > 0);
+        assert.equal(result.article[1], result.article[0], 'Send scrolled the article');
+      }
       if (scenario === 'reader-receipt' || scenario === 'for-you') {
         await shot(scenario + '-sending');
         const rect = await dialog.locator('.reply-box:visible').boundingBox();
@@ -386,6 +399,7 @@ async function exercise(browser, width, scenario) {
     result.firstFrameMs = ms;
     assert.deepEqual(first, { body: words, status: 'Sending…', value: '', editable: true, pictures: textOnly || late ? 0 : 1, visible: true });
     let { picture, filename } = await page.evaluate(() => window.previewFrame);
+    if (late) assert(filename.includes('Picture'), 'Missing picture while the retained file loads');
     if (!textOnly && !late) assert(picture?.width && picture.height);
     await shot(scenario + '-sending');
     await box.fill(next);
@@ -457,6 +471,7 @@ async function exercise(browser, width, scenario) {
         const img = preview.locator('img[src]');
         await img.evaluate(node => node.decode());
         picture = await img.boundingBox();
+        assert(!(await preview.innerText()).includes('Picture'));
         // Dismissing the keyboard leaves the visible input on screen.
         await box.blur();
         assert(await page.evaluate(() => document.activeElement === document.body));
