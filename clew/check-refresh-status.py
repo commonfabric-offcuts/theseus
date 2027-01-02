@@ -96,7 +96,11 @@ def main():
                     board.command("outcome.end_set", {"state": "archived"}, workspace, {"workspace_revision": version})
                 elif action == "edit":
                     cover("**The porch light is ready.**\n\nThe replacement part arrived.")
-                    board.command("message.edit", {"body": "**Seed orders for spring**\n\nPickup moved to Friday."},
+                    words = ("**Seed orders for spring**\n\nPickup moved to Friday. Please collect your seeds "
+                             "from the porch between two and six. Look for the box marked with your name.\n\n"
+                             "I'll keep the envelopes dry until you arrive. If you need a later pickup, "
+                             "leave a note and I'll bring your order to the community garden on Saturday.")
+                    board.command("message.edit", {"body": words},
                                   target, {"message_revision": 1}, actor="worker")
                 elif action != "status":
                     raise ValueError(action)

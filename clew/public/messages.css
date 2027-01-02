@@ -453,10 +453,10 @@ html { overflow-anchor: none; }
   box-shadow: none;
   border-radius: var(--bubble-radius) var(--bubble-radius) 0 0;
 }
-.lit .message-bubble.with-fold { outline: 1px solid var(--struct); }
-.message-card.lit .message-bubble.with-fold > .message-words { outline: none; }
-.message-card[data-id]:focus-visible .message-bubble.with-fold { outline: 2px solid var(--ink); outline-offset: 2px; }
-.message-card[data-id]:focus-visible .message-bubble.with-fold > .message-words { outline: none; }
+.lit .message-bubble:is(.with-fold, .has-refresh) { outline: 1px solid var(--struct); }
+.message-card.lit .message-bubble:is(.with-fold, .has-refresh) > .message-words { outline: none; }
+.message-card[data-id]:focus-visible .message-bubble:is(.with-fold, .has-refresh) { outline: 2px solid var(--ink); outline-offset: 2px; }
+.message-card[data-id]:focus-visible .message-bubble:is(.with-fold, .has-refresh) > .message-words { outline: none; }
 .message-card[data-fold-lines] .message-bubble { margin-bottom: 7px; }
 .message-card[data-fold-lines] .message-bubble::after {
   content: "";

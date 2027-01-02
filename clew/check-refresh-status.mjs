@@ -118,6 +118,21 @@ async function exercise(engine, browser, width) {
     await reader.waitFor({ state: 'detached' });
     await surfaces('updating', 'worker is updating this', '2-updating');
     assert.equal(await line(bubble).locator('time').textContent(), '2 min');
+    async function outline(focused) {
+      await frames();
+      assert.deepEqual(await bubble.evaluate(el => {
+        const message = el.closest('.message-card');
+        return [message.matches('.lit'), message.matches(':focus-visible'),
+          getComputedStyle(el).outlineWidth, getComputedStyle(el.querySelector('.message-words')).outlineStyle];
+      }), [true, focused, focused ? '2px' : '1px', 'none']);
+    }
+    await press(bubble.locator('.message-words'));
+    await outline(false);
+    await shot('2-lit');
+    await page.keyboard.press('Tab');
+    await card.focus();
+    await outline(true);
+    await shot('2-focus');
     const ring = line(bubble).locator('.message-face');
     assert.equal(await ring.evaluate(el => getComputedStyle(el).animationName), 'refresh-breathe');
     await page.emulateMedia({ reducedMotion: 'reduce' });
@@ -211,6 +226,18 @@ async function exercise(engine, browser, width) {
     await remote('advance 21');
     await page.clock.fastForward(21 * 60_000);
     await expect(bubble, 'quiet', 'No answer from worker yet');
+    // The retry stays below the disclosure in both layouts and off the
+    // mapped words, even when a reader toggles the fold during a request.
+    const fold = bubble.locator('.message-fold');
+    if (await card.getAttribute('data-fold-lines') === null) await card.press('x');
+    for (const open of [false, true]) {
+      if (open) await press(fold);
+      await frames();
+      assert.equal(await fold.getAttribute('aria-expanded'), String(open));
+      assert(await fold.evaluate(el => el.nextElementSibling.matches('.refresh-line') &&
+        el.getBoundingClientRect().bottom <= el.nextElementSibling.querySelector('button').getBoundingClientRect().top));
+      await shot(open ? '3-long-open' : '3-long-folded', card);
+    }
     const journal = 'aim-next-message-refresh:' + JSON.stringify([instance, 'reader', mid]);
     const drop = route => route.request().postDataJSON().kind === 'message.refresh' ? route.abort() : route.continue();
     await page.route(origin + '/api/command', drop);
