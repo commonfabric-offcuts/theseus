@@ -480,6 +480,10 @@ async function openKnowledge(host, options) {
     status.textContent = '';
     host.scrollTop = 0;
     const visit = new AbortController();
+    const formSignal = AbortSignal.any([signal, visit.signal]);
+    // End on form completion or when navigation retires Knowledge.
+    host.setAttribute('data-form', '');
+    formSignal.addEventListener('abort', () => host.removeAttribute('data-form'), { once: true });
     dismiss = addForm(editor, kind, preset, writes, result => {
       visit.abort();
       dismiss = null;
@@ -504,7 +508,7 @@ async function openKnowledge(host, options) {
       const key = writes.pending() ? 'check' : 'add-' + kind;
       const opener = (selected ? detail : results).querySelector('[data-key="' + key + '"]');
       (result || !opener ? input : opener).focus({ preventScroll: !writes.pending() });
-    }, current, { ...options, signal: AbortSignal.any([signal, visit.signal]) });
+    }, current, { ...options, signal: formSignal });
   }
   function add(parent, kind, short = false, preset = {}) {
     if (!writable()) return;

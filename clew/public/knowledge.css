@@ -177,6 +177,8 @@
   #knowledge .clew-phone-nav > button { min-height: 44px; }
   .show-knowledge #clew #reply[data-writing] ~ #for-you { display: flex; }
 }
+/* A form takes precedence over the reply draft behind Knowledge. */
+.show-knowledge #clew #knowledge[data-form] ~ #for-you { display: none; }
 @media (max-width: 760px) {
   #knowledge .knowledge-heading { padding-top: max(4px, env(safe-area-inset-top)); }
   #knowledge h1 { font-size: 27px; letter-spacing: -.035em; }
