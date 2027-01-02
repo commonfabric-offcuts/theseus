@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mentionMembers, mountMentions, threadAuthors } from './src/mentions.mjs';
+import { mentionMembers, mountWritingField, threadAuthors } from './src/mentions.mjs';
 import { miniDocument } from '../tests/fixtures/mini_dom.mjs';
 import { mentionChoices, MentionPick } from '../web/mention-pick.mjs';
 
@@ -78,7 +78,7 @@ test('For you rereads the topic on reopening and discards an earlier answer', as
   const doc = miniDocument(), field = doc.createElement('textarea');
   field.ownerDocument = doc;
   const replies = [];
-  const picker = mountMentions(field, {
+  const picker = mountWritingField(field, {
     signal: new AbortController().signal, bootstrap: { actor: 'me', instance_id: 'test' }, topicId: 'garden',
     api: { view: kind => kind === 'workspace_members' ? { instance_id: 'test', items: [], next_cursor: null } :
       new Promise(resolve => replies.push(name => resolve({
@@ -119,7 +119,7 @@ function setupPick(person, token, view) {
     dispatchEvent() { picker.track(); picker.update(); },
   });
   field.focus();
-  const picker = mountMentions(field, {
+  const picker = mountWritingField(field, {
     signal: controller.signal, bootstrap: { actor: 'me', instance_id: 'test' }, topicId: 'garden', api: { view },
   });
   picker.snapshot = { roster: [person], team: [person] };
@@ -191,4 +191,58 @@ test('changes to a non-text part of the submission cancel a delayed save', async
   const saving = picker.whenChecked(() => assert.fail('saved different attachments'), () => version);
   version++;
   await saving;
+});
+
+test('writing keys respect composition, locked fields and retired writers', () => {
+  const controller = new AbortController();
+  const field = Object.assign(new EventTarget(), {
+    ownerDocument: {}, value: 'Pears\nPlums', selectionStart: 1, selectionEnd: 1,
+    setSelectionRange(start, end) { this.selectionStart = start; this.selectionEnd = end; },
+  });
+  field.ownerDocument.activeElement = field;
+  mountWritingField(field, { api: {}, signal: controller.signal });
+  const end = (props = {}) => {
+    const event = Object.assign(new Event('keydown', { cancelable: true }), { key: 'e', ctrlKey: true }, props);
+    field.dispatchEvent(event);
+    return [event.defaultPrevented, field.selectionStart, field.selectionEnd];
+  };
+  const untouched = [false, 1, 1];
+  field.dispatchEvent(new Event('compositionstart'));
+  assert.deepEqual(end(), untouched);
+  field.dispatchEvent(new Event('compositionend'));
+  assert.deepEqual(end({ isComposing: true }), untouched);
+  assert.deepEqual(end({ keyCode: 229 }), untouched);
+  field.readOnly = true;
+  assert.deepEqual(end(), untouched);
+  field.readOnly = false;
+  field.disabled = true;
+  assert.deepEqual(end(), untouched);
+  field.disabled = false;
+  assert.deepEqual(end(), [true, 5, 5]);
+  field.setSelectionRange(1, 1);
+  controller.abort();
+  assert.deepEqual(end(), untouched);
+});
+
+test('Undo after a draft replacement cannot revive the previous draft', () => {
+  const controller = new AbortController();
+  const field = Object.assign(new EventTarget(), {
+    ownerDocument: { defaultView: { InputEvent: Event } },
+    value: 'Previous draft', selectionStart: 14, selectionEnd: 14,
+    setSelectionRange(start, end) { this.selectionStart = start; this.selectionEnd = end; },
+  });
+  const picker = mountWritingField(field, { api: {}, signal: controller.signal });
+  field.value = 'Restored';
+  field.setSelectionRange(8, 8);
+  picker.resetHistory();
+  // A quote insertion, unlike a keystroke, emits only input.
+  field.value += '\n\n> Quote\n\n';
+  field.setSelectionRange(field.value.length, field.value.length);
+  field.dispatchEvent(new Event('input'));
+  for (let i = 0; i < 2; i++) {
+    field.dispatchEvent(Object.assign(new Event('beforeinput', { cancelable: true }), { inputType: 'historyUndo' }));
+    assert.equal(field.value, 'Restored');
+    assert.deepEqual([field.selectionStart, field.selectionEnd], [8, 8]);
+  }
+  controller.abort();
 });

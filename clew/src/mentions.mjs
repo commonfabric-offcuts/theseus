@@ -2,6 +2,8 @@ import { actorChoice, actorId } from '../../web/actor-names.mjs';
 import { broadcastName, leadingNames } from '../../web/at-names.mjs';
 import { readMembers } from '../../web/people.mjs';
 import { messageWriter } from '../../web/message-attribution.mjs';
+import { WritingInput } from '../../web/writing-input.mjs';
+import { NotebookEditHistory } from '../../web/notebook-edit-history.mjs';
 import { MentionPick } from '../../web/mention-pick.mjs';
 import { checkedView } from '../../web/freshness.mjs';
 import { initials, faceTone } from './cards.mjs';
@@ -263,25 +265,47 @@ class InlineMentions extends MentionPick {
   }
 }
 
-export function mountMentions(field, options, target) {
+// Native insertText emits a separate input for each line and separator.
+// Apply the shared line move once, with its final caret already in place,
+// so history and autosave both see one complete edit.
+class ClewWritingInput extends WritingInput {
+  lineEdit({ text, from, to, start, end }) {
+    const { field } = this;
+    field.setRangeText(text, from, to);
+    field.setSelectionRange(start, end);
+    field.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertReplacementText' }));
+    return true;
+  }
+}
+
+export function mountWritingField(field, options, target) {
   const { signal, api } = options;
+  const input = new ClewWritingInput({ field });
+  // WebKit can undo the preceding typing together with a replacement. Use
+  // the same bounded textarea history as Notebook, including its caret
+  // snapshots. Replays fire input so each surface still owns its draft.
+  const history = new NotebookEditHistory({ field, readOnly: () => field.disabled || field.readOnly });
   const picker = new InlineMentions({
     field, admits: () => field === field.ownerDocument.activeElement && !field.readOnly && !signal.aborted &&
       !api.peopleChecking && !api.signedOut,
     members: () => picker.choices(),
     broadcast: () => null, // Reserve broadcast words without offering a broadcast.
-    insert(text) {
-      if (!field.ownerDocument.execCommand('insertText', false, text)) {
-        field.setRangeText(text, field.selectionStart, field.selectionEnd, 'end');
-        field.dispatchEvent(new Event('input', { bubbles: true }));
-      }
-    },
+    insert: text => input.insertText(text),
     // Ask the shared picker to watch for selection changes without a keyup.
     onQueryChange() {},
   });
+  // The picker takes plain arrows in capture. Modified arrows move lines.
+  field.addEventListener('keydown', event => {
+    if (event.defaultPrevented || picker.composing || field.disabled || field.readOnly) return;
+    if (!history.key(event)) history.aroundKey(event, () => input.writingKey(event));
+  }, { signal });
+  // A restored or newly cleared draft is a new Undo boundary, even when
+  // the next input is a programmatic insertion without a beforeinput.
+  picker.resetHistory = () => history.reset({ text: field.value,
+    selection: [field.selectionStart, field.selectionEnd, field.selectionDirection] });
   picker.options = options;
   picker.authors = () => threadAuthors(options.messages?.(), target);
   field.addEventListener('input', () => { picker.track(); picker.update(); }, { signal });
-  signal.addEventListener('abort', () => picker.dispose(), { once: true });
+  signal.addEventListener('abort', () => { history.close(); picker.dispose(); }, { once: true });
   return picker;
 }

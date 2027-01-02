@@ -1,5 +1,5 @@
 import { nameForId } from '../../web/actor-names.mjs';
-import { mountMentions } from './mentions.mjs';
+import { mountWritingField } from './mentions.mjs';
 import { PencilInput } from '../../web/pencil-keys.mjs';
 import { holdsWriting, keyAction, written } from '../../web/editor.mjs';
 import { imageChoices, namedPastedImage, pasteImages } from '../../web/writing-helpers.mjs';
@@ -250,7 +250,7 @@ export async function mountReply(host, options) {
   const status = find('[role=status]'), add = find('[data-add]'), picker = find('input'), files = find('.reply-files');
   if (host.classList.contains('room-writer')) field.id = 'reader-writing-body';
   if (host.classList.contains('for-you-write')) field.id = 'for-you-writing-body';
-  const mentions = mountMentions(field, options, target);
+  const mentions = mountWritingField(field, options, target);
   const recipients = find('.reply-to strong');
   const shortcut = send.querySelector('span');
   const queue = queuedSend({ editor, uploads, signal, changed, mentions,
@@ -411,6 +411,7 @@ export async function mountReply(host, options) {
       field.value = draft.body;
       fitText?.();
       if (draft.caret) field.setSelectionRange(draft.caret.start, draft.caret.end);
+      mentions.resetHistory();
     }
     changed();
   }

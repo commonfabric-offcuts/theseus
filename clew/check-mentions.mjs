@@ -6,9 +6,11 @@ import { createRequire } from 'node:module';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
+import { watchPage } from './check-page-errors.mjs';
 
 const src = fileURLToPath(new URL('../', import.meta.url));
-const [fixture, scratch, checkout = src] = process.argv.slice(2);
+const keys = process.argv.includes('--writing-keys');
+const [fixture, scratch, checkout = src] = process.argv.slice(2).filter(arg => arg !== '--writing-keys');
 const { AIM_CHROME, AIM_PLAYWRIGHT_CORE, CLEW_PICTURES, CLEW_CONTROL } = process.env;
 assert(fixture && scratch && AIM_CHROME?.endsWith('/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing'));
 const { chromium, webkit } = createRequire(import.meta.url)(AIM_PLAYWRIGHT_CORE);
@@ -18,7 +20,127 @@ const stopped = once(host, 'exit');
 const lines = createInterface({ input: host.stdout })[Symbol.asyncIterator]();
 const frames = page => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
 
-async function exercise(browser, width, surface, board) {
+async function openNewThread(page) {
+  if (page.viewportSize().width === 390) await page.locator('#phone-nav [aria-controls=all-threads]').tap();
+  await page.locator('#new-thread').click();
+}
+
+async function openReader(page, own) {
+  const card = page.locator('.message-card[data-id="' + own + '"]');
+  await card.evaluate(el => { el.tabIndex = -1; el.focus(); });
+  await page.keyboard.press('Shift+F10');
+  await page.locator('[role=menu] [data-command=reader]').click();
+  return page.locator('dialog.room[open]');
+}
+
+async function checkWritingKeys(page, field, surface, mac, own, watch) {
+  const body = 'First\nTwo words here\nLast';
+  const caret = body.indexOf(' here');
+  const place = () => field.evaluate((el, at) => el.setSelectionRange(at, at), caret);
+  const selection = () => field.evaluate(el => [el.selectionStart, el.selectionEnd]);
+  await field.fill(body);
+  await place();
+  if (!mac) {
+    // The host OS still owns the native binding. Clew must leave Ctrl-A
+    // to the browser when the field was mounted on a non-Mac platform.
+    await field.evaluate(el => window.addEventListener('keydown', event => {
+      if (event.ctrlKey && event.key === 'a') el.dataset.selectAll = String(!event.defaultPrevented);
+    }));
+    await field.press('Control+a');
+    assert.equal(await field.getAttribute('data-select-all'), 'true');
+    assert.equal(await field.inputValue(), body);
+    return;
+  }
+  await field.press('Control+a');
+  assert.deepEqual(await selection(), [6, 6]);
+  await field.press('Control+e');
+  assert.deepEqual(await selection(), [20, 20]);
+  for (const [key, expected] of [
+    ['Control+w', 'First\nTwo  here\nLast'],
+    ['Control+u', 'First\n here\nLast'],
+    ['Control+k', 'First\nTwo words\nLast'],
+    ['Alt+ArrowUp', 'Two words here\nFirst\nLast'],
+    ['Alt+ArrowDown', 'First\nLast\nTwo words here'],
+  ]) {
+    await place();
+    await field.press(key);
+    assert.equal(await field.inputValue(), expected, key);
+    await field.press('Meta+z');
+    assert.equal(await field.inputValue(), body, 'Undo ' + key);
+    assert.deepEqual(await selection(), [caret, caret]);
+    await field.press('Meta+Shift+z');
+    assert.equal(await field.inputValue(), expected, 'Redo ' + key);
+    await field.press('Meta+z');
+    assert.equal(await field.inputValue(), body, 'Undo after Redo ' + key);
+  }
+
+  // Two consecutive shortcuts must stay separate from one another.
+  await field.press('Control+w');
+  await field.press('Alt+ArrowUp');
+  assert.equal(await field.inputValue(), 'Two  here\nFirst\nLast');
+  await field.press('Meta+z');
+  assert.equal(await field.inputValue(), 'First\nTwo  here\nLast');
+  await field.press('Meta+z');
+  assert.equal(await field.inputValue(), body);
+  const list = page.getByRole('listbox', { name: 'People to mention' });
+  await field.fill('Ask ');
+  await page.keyboard.type('@am');
+  await list.getByRole('option').first().waitFor();
+  await field.press('Control+w');
+  assert.equal(await field.inputValue(), 'Ask ');
+  await list.waitFor({ state: 'hidden' });
+  await field.press('Meta+z');
+  assert.equal(await field.inputValue(), 'Ask @am');
+  assert.deepEqual(await selection(), [7, 7]);
+  await field.press('b');
+  assert.equal(await field.inputValue(), 'Ask @amb');
+  await list.getByRole('option').first().waitFor();
+  await field.press('Enter');
+  assert.equal(await field.inputValue(), 'Ask @amber ');
+
+  // Ask is a form without a draft. In journalled editors check that
+  // the actual moved text goes through the existing autosave path.
+  if (surface === 'ask') return;
+  const kind = surface === 'edit' ? 'message.edit_draft' : 'draft.save';
+  const saved = page.waitForResponse(response => {
+    if (!response.url().endsWith('/api/command')) return false;
+    const command = response.request().postDataJSON();
+    return command.kind === kind && command.args.body === 'Second\nFirst';
+  });
+  await field.fill('First\nSecond');
+  await field.press('Alt+ArrowUp');
+  assert.equal(await field.inputValue(), 'Second\nFirst');
+  assert.equal((await (await saved).json()).status, 'committed');
+  if (surface === 'edit') {
+    await field.press('Escape');
+    await page.locator('dialog.room[open]').getByRole('button', { name: 'Edit', exact: true }).click();
+  } else if (surface === 'new') {
+    await field.press('Escape');
+    await page.locator('#clew:not([data-new-thread]) #reply[data-journal=ready]').waitFor();
+    await openNewThread(page);
+  } else {
+    // As in check-reply-drafts, let the commit's refresh finish before
+    // tearing down the WebKit document. An earlier networkidle is stale.
+    if (page.context().browser().browserType().name() === 'webkit') {
+      const reads = () => watch.trace().requests.filter(r => r.endpoint === '/api/view');
+      const deadline = performance.now() + 6000;
+      let count, requests = reads();
+      do {
+        assert(performance.now() < deadline, 'draft reads did not settle');
+        count = requests.length;
+        await page.waitForTimeout(200);
+        requests = reads();
+      } while (requests.length !== count || requests.some(r => r.end == null));
+    }
+    await watch.reload();
+    await page.locator('#reply[data-journal=ready] textarea').waitFor();
+    if (surface === 'reader') await openReader(page, own);
+  }
+  await field.waitFor();
+  assert.equal(await field.inputValue(), 'Second\nFirst', 'Recovered ' + surface);
+}
+
+async function exercise(browser, width, surface, board, mac) {
   const { origin, instance, own } = board;
   assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/);
   assert.match(instance, /^synthetic-/);
@@ -26,8 +148,13 @@ async function exercise(browser, width, surface, board) {
   const engine = browser.browserType().name();
   const context = await browser.newContext({ viewport: { width, height: phone ? 520 : 900 }, hasTouch: phone, isMobile: phone });
   context.setDefaultTimeout(6000);
-  const errors = [], posts = [], prepared = [];
-  context.on('page', page => page.on('pageerror', error => errors.push(error.message)));
+  if (keys) await context.addInitScript(mac => {
+    Object.defineProperty(navigator, 'userAgentData', { value: undefined });
+    Object.defineProperty(navigator, 'platform', { value: mac ? 'MacIntel' : 'Win32' });
+  }, mac);
+  const watches = new Map(), posts = [], prepared = [];
+  context.on('page', page => watches.set(page, watchPage(page)));
+  const errors = () => [...watches.values()].flatMap(watch => watch.failures());
   context.on('request', request => {
     if (request.url() !== origin + '/api/command') return;
     const command = request.postDataJSON();
@@ -52,15 +179,10 @@ async function exercise(browser, width, surface, board) {
     }
     let field = reply();
     if (surface === 'new') {
-      if (phone) await page.locator('#phone-nav [aria-controls=all-threads]').tap();
-      await page.locator('#new-thread').click();
+      await openNewThread(page);
       field = page.locator('#reply textarea[aria-label="Write a new thread"]');
     } else if (surface === 'reader' || surface === 'edit') {
-      const card = page.locator('.message-card[data-id="' + own + '"]');
-      await card.evaluate(el => { el.tabIndex = -1; el.focus(); });
-      await page.keyboard.press('Shift+F10');
-      await page.locator('[role=menu] [data-command=reader]').click();
-      const room = page.locator('dialog.room[open]');
+      const room = await openReader(page, own);
       field = room.locator('.room-side textarea');
       await field.waitFor();
       if (surface === 'edit') {
@@ -75,6 +197,13 @@ async function exercise(browser, width, surface, board) {
       field = panel.locator('textarea');
     }
     await field.waitFor();
+    if (keys) {
+      await checkWritingKeys(page, field, surface, mac, own, watches.get(page));
+      assert.deepEqual(errors(), []);
+      assert.deepEqual(posts, [], 'writing keys submitted the draft');
+      console.log(JSON.stringify({ pass: true, engine, width, surface, mac }));
+      return;
+    }
     if (surface === 'file') {
       await field.fill('Draft');
       await page.locator('#reply input[type=file]').setInputFiles({
@@ -108,7 +237,7 @@ async function exercise(browser, width, surface, board) {
       await page.keyboard.type('?');
       assert.equal(await field.inputValue(), '@briar can you?');
       assert.deepEqual(posts, [], 'removing a file must cancel the waiting Send');
-      assert.deepEqual(errors, []);
+      assert.deepEqual(errors(), []);
       console.log(JSON.stringify({ pass: true, engine, width, surface }));
       return;
     }
@@ -144,7 +273,7 @@ async function exercise(browser, width, surface, board) {
       const saved = JSON.parse((await lines.next()).value);
       assert.equal(saved.body, '@briar can you');
       assert(saved.addressees.includes('briar'), JSON.stringify(saved));
-      assert.deepEqual(errors, []);
+      assert.deepEqual(errors(), []);
       console.log(JSON.stringify({ pass: true, engine, width, surface, held, saved }));
       return;
     }
@@ -185,7 +314,7 @@ async function exercise(browser, width, surface, board) {
       await page.keyboard.press('Enter');
       assert.equal(await field.inputValue(), 'Please ask @owner ');
       assert(await focused());
-      assert.deepEqual(errors, []);
+      assert.deepEqual(errors(), []);
       assert.deepEqual(posts, []);
       console.log(JSON.stringify({ pass: true, engine, width, surface }));
       return;
@@ -304,11 +433,11 @@ async function exercise(browser, width, surface, board) {
       assert.deepEqual(prepared, ['Thanks @amber']);
       assert.equal(await field.inputValue(), '');
     }
-    assert.deepEqual(errors, []);
+    assert.deepEqual(errors(), []);
     console.log(JSON.stringify({ pass: true, engine, width, surface }));
   } catch (error) {
     if (CLEW_PICTURES) await page.screenshot({ path: join(CLEW_PICTURES, [engine, width, surface, 'failure'].join('-') + '.png') }).catch(() => {});
-    console.error({ engine, width, surface, errors, posts }, error.stack);
+    console.error({ engine, width, surface, mac, errors: errors(), posts }, error.stack);
     throw error;
   } finally { await context.close(); }
 }
@@ -318,21 +447,22 @@ try {
   for (const type of [chromium, webkit]) {
     const browser = await type.launch(type === chromium ? { executablePath: AIM_CHROME } : {});
     try {
-      for (const width of [1440, 390, 1280]) {
-        const surfaces = CLEW_CONTROL || width === 1280 ? ['reply'] : ['reply','new','reader','edit','ask','window','slow','file'];
-        if (!CLEW_CONTROL && width !== 390) surfaces.push('widen');
-        for (const surface of surfaces) {
+      for (const width of keys ? [1440, 390] : [1440, 390, 1280]) {
+        const surfaces = keys ? ['reply', 'new', 'reader', 'edit', 'ask', 'window'] :
+          CLEW_CONTROL || width === 1280 ? ['reply'] : ['reply','new','reader','edit','ask','window','slow','file'];
+        if (!keys && !CLEW_CONTROL && width !== 390) surfaces.push('widen');
+        for (const surface of surfaces) for (const mac of keys ? [true, false] : [true]) {
           if (!first) host.stdin.write('fresh\n');
           first = false;
           const { value } = await lines.next();
           if (!value) throw Error('Disposable board failed to start');
-          try { await exercise(browser, width, surface, JSON.parse(value)); }
+          try { await exercise(browser, width, surface, JSON.parse(value), mac); }
           catch { failed++; }
         }
       }
     } finally { await browser.close(); }
   }
-  assert.equal(failed, 0, 'mention cases failed');
+  assert.equal(failed, 0, keys ? 'writing key cases failed' : 'mention cases failed');
 } finally {
   host.stdin.end();
   await stopped;

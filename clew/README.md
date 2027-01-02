@@ -355,6 +355,19 @@ withdraws one, and inserts another 36 while checking order and focus. Set
 
 ## Shared writing
 
+Replies (including Reader, For you and separate thread windows), New thread,
+message edits and Knowledge Ask use the same writing keys as Today.
+Control-W deletes the preceding word. Control-U and Control-K delete to the
+start and end of the line. On a Mac, Control-A and Control-E move to those
+ends. Elsewhere Control-A stays Select All. Option-Up and Option-Down move
+a line, list item or selected block. Command-Z undoes each change. When
+the mention picker is open, plain arrows still choose a person.
+
+Run `node clew/check-mentions.mjs FIXTURE SCRATCH [CHECKOUT] --writing-keys`
+for keyboard and Undo checks at 390 and 1440 px in Chromium and WebKit.
+The check uses Mac and non-Mac platform values on the same host. It verifies
+that Clew leaves non-Mac Control-A to the browser.
+
 `src/new-thread.mjs` holds a lease for the current thread and opens a separate
 topic lease on demand for New thread. A quick Close and reopen reuses it.
 `src/reply.mjs` mounts one field at a time. While writing,
