@@ -8,8 +8,9 @@ import time
 from unittest.mock import patch
 
 
-def make_ask(board, topic, label, prompt="Which kiln should we use?", options=("Small kiln", "Large kiln")):
-    thread = board.post(topic, label, actor="reader", addressees=["worker"])
+def make_ask(board, topic, label, prompt="Which kiln should we use?", options=("Small kiln", "Large kiln"), *, thread=None):
+    if thread is None:
+        thread = board.post(topic, label, actor="reader", addressees=["worker"])
     ask = board.command("message.post", {
         "body": prompt, "reply_to": thread, "reply_without_quote": "Entire request.",
         "intent": "ask", "addressees": ["reader"],
@@ -44,8 +45,8 @@ def seed(board):
     quiet_sent = board.post("quiet", "Order the hose fitting", actor="reader", addressees=["worker"])
     with patch("aim_next.conversation._now_ms", return_value=int(time.time() * 1000) - 21 * 60 * 1000):
         quiet = board.post("quiet", "Check the irrigation timer", actor="reader", addressees=["worker"])
-    board.topic("settle")
-    only, _ = make_ask(board, "settle", "Confirm the workshop time", "Which day?", ("Friday", "Saturday"))
+    only = board.topic("settle")
+    make_ask(board, "settle", "Confirm the workshop time", "Which day?", ("Friday", "Saturday"), thread=only)
     board.topic("schedule")
     other_table = board.post("schedule", "Review the roster")
     schedule = board.post("schedule", "Opening hours", actor="reader", addressees=["worker"])
