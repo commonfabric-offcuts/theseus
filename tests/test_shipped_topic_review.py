@@ -1,8 +1,8 @@
 from __future__ import annotations
 
 """A release closes a Build topic when its last piece ships (docs/pipeline.md, item 1081).
-A later piece reopens the pipeline's own hold. Explicit decisions belong to the person
-who made them. Legacy person-linked topics are covered in test_build_topic_lifecycle_1081.
+A later piece reopens a completed Build topic. Explicit active and review notes survive.
+Legacy person-linked topics are covered in test_build_topic_lifecycle_1081.
 """
 
 import sqlite3
@@ -54,17 +54,19 @@ class ShippedTopicCase(PipelineCase):
         self.ship(25, [self.two], at="2026-11-10T23:30:00+00:00")
         self.assertEqual(self.stands("t-two"), [("t-two", "done", "Live in release 25 since 11:30 PM Tue Nov 10", None, 0)])
 
-    def test_a_topic_a_person_marked_done_or_changed_keeps_their_word(self):
+    def test_manual_done_survives_shipping_until_new_work_starts_on_that_topic(self):
         self.say("t1", state="done", note="Wrapped up early")
         self.say("t-two", state="waiting", waiting_on=["owner"])
         self.ship(24, [self.one, self.two])
-        # A Done stands; any other word gives way to the pipeline's when it starts to hold the topic, as before.
+        # Shipment preserves a manual Done and replaces the prior wait.
         self.assertEqual(self.stands("t-two", "t1"), [("t-two", "done", LIVE_24, None, 0), ("t1", "done", "Wrapped up early", "agent-a", 0)])
         # The explicit state set after shipping survives new work.
         self.say("t-two", state="active", note="Trying it")
         self.start([self.add("Item 3", section="now", size="small")], "t-two")
-        self.start([self.add("Item 4", section="now", size="small")], "t1")
         self.assertEqual(self.stands("t-two", "t1"), [("t-two", "active", "Trying it", "agent-a", 0), ("t1", "done", "Wrapped up early", "agent-a", 0)])
+        # Only work on t1 reopens it, even though the earlier Done was manual.
+        self.start([self.add("Item 4", section="now", size="small")], "t1")
+        self.assertEqual(self.stands("t-two", "t1"), [("t-two", "active", "Trying it", "agent-a", 0), ("t1", "active", "", None, 0)])
 
     def test_work_appearing_again_puts_only_the_pipelines_own_hold_back_to_active(self):
         self.ship(24, [self.one, self.two])
