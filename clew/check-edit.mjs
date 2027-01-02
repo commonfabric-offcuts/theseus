@@ -214,7 +214,11 @@ async function checkReadOnlyVisit(browser, origin, id) {
     }
     await entry.fill('Keep the last letter.');
     await checkBlockedBack(page, entry, 'Keep the last letter.');
-  } finally { await page.close(); }
+  } finally {
+    // A background topic refresh may still be inside route.fetch().
+    try { await page.unrouteAll({ behavior: 'wait' }); }
+    finally { await page.close(); }
+  }
 }
 
 // With a clean device row, reopening selects Core's draft. Exercise
@@ -437,7 +441,18 @@ async function checkCleanTakeover(page, open, expected) {
     }
     await route.continue();
   };
+  const pending = new Set();
+  let reads = 0;
+  const track = request => {
+    if (!/\/api\/(view|bootstrap)$/.test(request.url())) return;
+    reads++;
+    pending.add(request);
+  };
+  const finish = request => pending.delete(request);
   await page.route(url, take);
+  page.on('request', track);
+  page.on('requestfinished', finish);
+  page.on('requestfailed', finish);
   try {
     for (const exit of ['escape', 'back', 'reload']) {
       await dialog.locator('.room-edit-button').click();
@@ -462,6 +477,15 @@ async function checkCleanTakeover(page, open, expected) {
       } else {
         if (exit === 'back') await dialog.locator('.room-back').click();
         else {
+          // Let the takeover refresh finish before deliberately unloading
+          // the page. The original document may already be networkidle.
+          const end = performance.now() + 8000;
+          let seen;
+          do {
+            assert(performance.now() < end, 'Takeover reads did not settle before reload');
+            seen = reads;
+            await frames(page);
+          } while (pending.size || seen !== reads);
           await page.reload();
           await page.locator('#reply[data-journal=ready]').waitFor({ state: 'attached' });
         }
@@ -470,7 +494,12 @@ async function checkCleanTakeover(page, open, expected) {
       }
       assert.equal((await dialog.locator('.room-words').innerText()).trim(), expected);
     }
-  } finally { await page.unroute(url, take); }
+  } finally {
+    page.off('request', track);
+    page.off('requestfinished', finish);
+    page.off('requestfailed', finish);
+    await page.unroute(url, take);
+  }
 }
 
 async function checkOwnEdit(page, origin, width) {
