@@ -940,7 +940,9 @@ class Carry(Seat):
                  'room-edit search settings sign-in summary team-cards team thread-overview').split()
         for name in names:
             (public / (name + '.mjs')).write_bytes(header + b'base\n')
-        (repo / 'clew/bundle.mjs').write_text(
+        bundler = repo / 'clew/bundle.mjs'
+        bundler.write_text("raise SystemExit('old bundler')\n")
+        live_bundler = (
             "from pathlib import Path\n"
             "clew = Path(__file__).resolve().parent\n"
             "public = clew / 'public'\n"
@@ -955,6 +957,7 @@ class Carry(Seat):
         for branch in ('clew-live', 'clew-piece'):
             git(repo, 'switch', '-qc', branch, 'clew-base')
             if branch == 'clew-live':
+                bundler.write_text(live_bundler)
                 (public / 'live.css').write_bytes(b'live style')
             else:
                 (public / 'index.html').write_bytes(b'piece page')

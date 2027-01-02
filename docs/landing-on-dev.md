@@ -71,14 +71,21 @@
 ### Ordinary carries with generated files
 
 Rebuild all 17 Clew bundles when one side changes `clew/` and another
-changes `clew/` or `web/`, even on a clean Git merge. Clew imports shared
-web modules. Compare the approved head and newer Live with their common
+changes `clew/`, `web/` or `tools/web-bundle/`, even on a clean Git merge.
+Clew uses shared web modules and the pinned web toolchain.
+Compare the approved head and newer Live with their common
 base, or each group member with Live. Only the 17 exact paths in `startup_archive_carry.CLEW`
 with the generation header qualify. A conflict in a stylesheet, `boot.js`,
 a source module or any other hand-written file still stops preparation.
 The startup archive is regenerated only on a conflict in
-`web/startup-modules.json.gz`. Changes to `clew/bundle.mjs` or
-`tools/web-bundle/` must ship separately.
+`web/startup-modules.json.gz`.
+
+A single Clew carry can use a newer Live bundler if the approved head
+kept both `clew/bundle.mjs` and `tools/web-bundle/` unchanged from the
+common base. The merged tree must match Live at both paths. A branch
+that changed either pin still needs separate review, even if Live made
+the same edit. Group members must already match Live. Archive-only
+regeneration still requires both parents to match the common base.
 
 The builder copies the exact Git blobs for `web/`, `tools/web-bundle/`,
 `clew/src/` and `clew/bundle.mjs` to an isolated directory. Both builds

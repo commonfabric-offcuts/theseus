@@ -353,20 +353,117 @@ if sorted(p.name for p in public.iterdir()) != ['index.html', 'theme.css']:
         self.assertEqual(set(packed["group_startup_archive"]["clew_sha256"]), CLEW_OUTPUTS)
         self.assertEqual(packed["tree"], self.group(first, last)["tree"])
 
-    def test_single_refuses_pins_on_either_side_and_source_conflict_before_build(self):
-        for rel in ("clew/bundle.mjs", "tools/web-bundle/package.json", "clew/public/boot.js", "clew/src/app.mjs"):
-            for side in ("live", "approved"):
-                with self.subTest(path=rel, side=side):
-                    pin = rel.startswith("tools/") or rel == "clew/bundle.mjs"
-                    live = self.branch("live", True, **({rel: "live"} if not pin or side == "live" else {}))
-                    approved = self.branch("approved", True, **({rel: "head"} if not pin or side == "approved" else {}))
-                    merge = subprocess.run(["git", "-C", self.repo, "merge", "--no-commit", live], capture_output=True)
-                    self.assertEqual(merge.returncode, 1)
+    def test_single_uses_live_bundlers_and_rechecks_generated_bytes(self):
+        script = _git(self.repo, "show", self.base + ":clew/bundle.mjs")
+        live = self.branch("live", True, **{
+            "clew/bundle.mjs": script.replace("raw = ", "raw = (root / 'tools/web-bundle/version').read_bytes() + "),
+            "tools/web-bundle/version": b"new tool\n",
+        })
+        approved = self.branch("approved", True)
+        merge = subprocess.run(["git", "-C", self.repo, "merge", "--no-commit", live], capture_output=True)
+        self.assertEqual(merge.returncode, 1)
+        proof = startup_archive_carry.prepare(self.repo, approved, live)
+        _git(self.repo, "commit", "-qm", "Carry with Live's bundlers")
+        carry = _git(self.repo, "rev-parse", "HEAD")
+        self.assertEqual(proof["bundler_tree"], _git(self.repo, "rev-parse", live + ":tools/web-bundle"))
+        self.assertEqual(set(proof["clew_sha256"]), CLEW_OUTPUTS)
+        name = "clew/public/app.mjs"
+        self.assertIn("new tool\nbase\napproved\nlive\n", _git(self.repo, "show", carry + ":" + name))
+        receipt = dict(proof, carry=carry)
+        self.assertEqual(startup_archive_carry.verify(self.repo, approved, live, carry, receipt), receipt)
+        forged = CLEW_HEADER + b"stale\n"
+        (self.repo / name).write_bytes(forged)
+        _git(self.repo, "commit", "-qa", "--amend", "--no-edit")
+        tampered = _git(self.repo, "rev-parse", "HEAD")
+        proof["clew_sha256"][name] = hashlib.sha256(forged).hexdigest()
+        with self.assertRaisesRegex(startup_archive_carry.Refused, "Rebuilt Clew bundle differs"):
+            startup_archive_carry.verify(self.repo, approved, live, tampered, dict(proof, carry=tampered))
+
+    def test_tool_only_change_needs_a_clew_receipt_and_must_be_on_live(self):
+        tools = _make_carry(self.repo, self.base, "tools", {"tools/web-bundle/version": "new"})
+        clew = self.branch("clew")
+        _git(self.repo, "merge", "--no-commit", tools)
+        proof = startup_archive_carry.prepare(self.repo, clew, tools)
+        self.assertEqual(set(proof["clew_sha256"]), CLEW_OUTPUTS)
+        _git(self.repo, "commit", "-qm", "Use Live's updated tools")
+        with self.assertRaisesRegex(startup_archive_carry.Refused, "receipt"):
+            startup_archive_carry.require_unsealed_allowed(self.repo, clew, tools, _git(self.repo, "rev-parse", "HEAD"))
+        _git(self.repo, "checkout", "-q", "--detach", tools)
+        _git(self.repo, "merge", "--no-commit", clew)
+        with self.assertRaisesRegex(startup_archive_carry.Refused, "bundler pinned"):
+            startup_archive_carry.prepare(self.repo, tools, clew)
+
+    def test_single_refuses_approved_pin_changes_even_if_live_made_the_same_change(self):
+        for rel in ("clew/bundle.mjs", "tools/web-bundle/package.json"):
+            for both in (False, True):
+                with self.subTest(path=rel, both=both):
+                    live = self.branch("live", **({rel: "changed"} if both else {}))
+                    approved = self.branch("approved", **{rel: "changed"})
+                    _git(self.repo, "merge", "--no-commit", live)
                     with patch.object(startup_archive_carry, "bundle") as build:
-                        with self.assertRaisesRegex(ValueError, "bundler pinned" if pin else "source conflict"):
+                        with self.assertRaisesRegex(startup_archive_carry.Refused, "bundler pinned"):
                             startup_archive_carry.prepare(self.repo, approved, live)
                         build.assert_not_called()
                     _git(self.repo, "merge", "--abort")
+
+    def test_single_refuses_source_conflicts_before_build(self):
+        for rel in ("clew/public/boot.js", "clew/src/app.mjs"):
+            with self.subTest(path=rel):
+                live = self.branch("live", True, **{rel: "live"})
+                approved = self.branch("approved", True, **{rel: "head"})
+                merge = subprocess.run(["git", "-C", self.repo, "merge", "--no-commit", live], capture_output=True)
+                self.assertEqual(merge.returncode, 1)
+                with patch.object(startup_archive_carry, "bundle") as build:
+                    with self.assertRaisesRegex(startup_archive_carry.Refused, "source conflict"):
+                        startup_archive_carry.prepare(self.repo, approved, live)
+                    build.assert_not_called()
+                _git(self.repo, "merge", "--abort")
+
+    def test_single_refuses_missing_or_failing_live_bundler(self):
+        for script, reason in (
+            (None, "Missing or invalid bundler input"),
+            ("raise SystemExit('failed regeneration')", "failed regeneration"),
+        ):
+            with self.subTest(script=script):
+                live = self.branch("live", **{"clew/bundle.mjs": script})
+                approved = self.branch("approved")
+                _git(self.repo, "merge", "--no-commit", live)
+                before = _git(self.repo, "write-tree")
+                with self.assertRaisesRegex(startup_archive_carry.Refused, reason):
+                    startup_archive_carry.prepare(self.repo, approved, live)
+                self.assertEqual(_git(self.repo, "write-tree"), before)
+                _git(self.repo, "merge", "--abort")
+
+    def test_single_needs_a_pin_on_the_original_branch(self):
+        script = _git(self.repo, "show", self.base + ":clew/bundle.mjs")
+        self.base = _make_carry(self.repo, self.base, "incomplete", {"clew/bundle.mjs": None})
+        live = self.branch("live", **{"clew/bundle.mjs": script})
+        approved = self.branch("approved")
+        _git(self.repo, "merge", "--no-commit", live)
+        with self.assertRaisesRegex(startup_archive_carry.Refused, "Missing or invalid bundler input"):
+            startup_archive_carry.prepare(self.repo, approved, live)
+
+    def test_single_refuses_merge_that_renames_an_edit_into_live_tools(self):
+        # The approved branch changed no pin, but Git follows Live's rename.
+        live = self.branch("live", **{"shared.txt": None, "tools/web-bundle/version": "base-line\n"})
+        approved = self.branch("approved", **{"shared.txt": "branch edit\n"})
+        _git(self.repo, "merge", "--no-commit", live)
+        self.assertEqual(_git(self.repo, "show", ":tools/web-bundle/version"), "branch edit")
+        with self.assertRaisesRegex(startup_archive_carry.Refused, "bundler pinned"):
+            startup_archive_carry.prepare(self.repo, approved, live)
+        _git(self.repo, "commit", "-qm", "Untrusted merge")
+        carry = _git(self.repo, "rev-parse", "HEAD")
+        with self.assertRaisesRegex(startup_archive_carry.Refused, "bundler pinned"):
+            startup_archive_carry.inspect(self.repo, approved, live, carry, check_bundle=False)
+
+    def test_archive_only_keeps_both_parent_pins(self):
+        archive = startup_archive_carry.ARCHIVE
+        live = _make_carry(self.repo, self.base, "live", {archive: b"live", "tools/web-bundle/version": "new"})
+        approved = _make_carry(self.repo, self.base, "approved", {archive: b"approved"})
+        merge = subprocess.run(["git", "-C", self.repo, "merge", "--no-commit", live], capture_output=True)
+        self.assertEqual(merge.returncode, 1)
+        with self.assertRaisesRegex(startup_archive_carry.Refused, "bundler pinned"):
+            startup_archive_carry.prepare(self.repo, approved, live)
 
     def test_shared_web_input_combines_with_clew_but_web_only_does_not_rebuild_clew(self):
         live = _make_carry(self.repo, self.base, "live", {"web/shared.mjs": "shared input\n"})
