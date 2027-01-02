@@ -141,7 +141,14 @@ async function exercise(browser, width, scenario) {
       if (scenario === 'blocked') {
         refresh.resolve();
         await until(released, 'The stalled reply route did not finish');
-        assert.equal((await (await savedDraft).json()).status, 'committed');
+        const response = await savedDraft;
+        const { args, operation_id } = response.request().postDataJSON();
+        assert.deepEqual(args.source_ref, { kind: 'topic', id: 'orchard' });
+        assert.equal(args.topic_id, 'orchard');
+        assert.equal(args.body, next);
+        const receipt = await response.json();
+        assert.equal(receipt.operation_id, operation_id);
+        assert.equal(receipt.status, 'committed');
         await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
         assert.equal(await field.inputValue(), next);
         return;
