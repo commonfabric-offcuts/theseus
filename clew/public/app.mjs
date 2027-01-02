@@ -18397,8 +18397,11 @@ function paint(host, item, session, showChanges) {
       frame.querySelector('.picture-slot').replaceChildren();
       const error = doc.createElement('span');
       error.className = 'picture-error';
-      error.textContent = 'Picture unavailable';
-      frame.setAttribute('aria-label', file.name + ' · Picture unavailable');
+      const name = doc.createElement('bdi'), notice = doc.createElement('span');
+      name.textContent = file.name;
+      notice.textContent = 'Picture unavailable';
+      error.append(name, ' ', notice);
+      frame.setAttribute('aria-label', file.name + ' · ' + notice.textContent);
       frame.append(error);
     }
   }
