@@ -59,7 +59,7 @@ class DossierSelection:
             item = {"message_id": mid, "through": through, "starred": bool(stars), "stars": stars}
             state = acts.get(mid, EMPTY)
             item["cover_revision"] = state["cover_revision"]
-            item["cover_refresh_pending"] = (state["cover_refresh"] or {}).get("state") == "pending"
+            item["cover_refresh_pending"] = (state["cover_refresh"] or {}).get("phase") in ("asked", "updating")
             item["cover_refresh_eligible"] = False
             if closed is None and not item["cover_refresh_pending"]:
                 try:

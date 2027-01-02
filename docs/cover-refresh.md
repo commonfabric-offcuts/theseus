@@ -3,11 +3,12 @@
 A request records an immutable act and typed agent delivery. Its timed line appears on the dossier and in Reader.
 
 Pressing the cover's refresh glyph asks its writer to rewrite it using the
-latest facts in that dossier. The existing cover stays whole. The glyph is an
-activity indicator until Core records a real, changed `stack.cover` revision
-after the revision observed by the request. A reply, delivery acknowledgement,
-owner's automatic Done revision, no-op write or elapsed time cannot complete it.
-The indicator means awaiting a cover, not that an agent is running.
+latest facts in that dossier. The existing cover stays whole. A changed agent `stack.cover` revision after the observed revision completes
+the request. The requested agent can also explicitly record that the cover is
+already up to date. A reply, delivery acknowledgement, owner's automatic Done
+revision, no-op write or elapsed time cannot complete it.
+The existing browser indicator reports that a cover was requested. Core also
+exposes live refresh status for clients that display it (2328).
 
 Right-click an open dossier or a kept dossier in the right rail and choose
 **Update cover** to make the same request. In the open dossier menu it starts
@@ -21,16 +22,20 @@ continue to request updates to that cover.
 `stack.cover_refresh` targets the dossier's first `message_id`, takes empty
 `args`, and requires `expected.cover_revision`. CLI `cover MESSAGE --refresh`
 uses the same command as HTTP `/api/command`; `dossier_cover`, message acts and
-stack positions carry the same Core-owned refresh state. The ordinary operation
-receipt deduplicates retries. Core additionally coalesces all pending requests
-for a root across actors and tabs. Once completed, an attempt on its older
-observed revision is refused rather than prompting again.
+stack positions carry the same Core-owned refresh state. Positions expose
+`cover_refresh` directly when there is a request without a written cover. The ordinary operation
+receipt deduplicates retries. Core additionally coalesces live or recently asked requests across actors and tabs. After a
+request has been quiet for 20 minutes, the same action on the current cover
+revision asks again. It also asks again following an explicit no-change result.
+Ask again settles a still-pending old delivery and closes its Health watch in
+the same transaction as the new request and wake. An older observed revision
+cannot start a new request.
 The pending operation identity, requester, observed revision, recipient and request
 identity are durable in append-only act history. Nothing schedules another prompt on a timer.
 
 For several covers, [the selection read and batch command](reply-stacks.md)
 use the same eligibility, revision and delivery rules. One operation covers
-up to 100 distinct roots in one topic. A pending root is skipped. Any
+up to 100 distinct roots in one topic. A coalesced root is skipped. Any
 refusal prevents all new requests.
 
 Core records one request in the existing delivery queue, addressed only to its
@@ -67,12 +72,39 @@ for a writer's response. A newer agent with existing cover-write access may take
 Clearing the cover while pending leaves only the request indicator, without
 restoring cleared content.
 
-No-op rewriting cannot prove an update and remains pending. There is no cancel,
-reassign or resend command in this preview: route repair uses existing delivery
-recovery; changing recipient after a durable request remains an unsettled
-product choice. A dossier joined elsewhere keeps its old request in history;
-it cannot be completed by a write to another root.
+Only a real hosted turn handoff of that exact typed delivery records `taken_ms`
+and `attempt_id`. The native handoff carries the listed refresh delivery IDs,
+so a quiet wake, a clipped notice, or unrelated work in the same cursor range
+never implies pickup. Releasing a held message can reset the aggregate cursor
+while a named refresh is still held by the live turn. If the start receipt is
+lost after a prompt or builder wake reserved the start, Core can recover the
+listed refreshes when native history confirms that reservation's client ID.
+When the turn ends, Core clears the pickup fields and records `last_turn_ms`
+if the same request and attempt are still active.
 
+For pending requests the read projection exposes `phase` of `asked`, `updating`,
+or `quiet`. `quiet_at_ms` is twenty minutes after the later of `at_ms` and
+`last_turn_ms`. It is null while updating. Time passing needs no write.
+Acknowledging or cancelling a delivery does not count as a handoff.
+
+The addressed agent can run `aim-next refresh-done REQUEST_ID`. This sends
+`refresh.complete` with `target: {request_id}`, empty args, and the ordinary authority and operation
+envelope. No content revision is required in `expected`. The current request must
+still be pending and readable by the addressed agent. For a cover, its
+message must still be the dossier root. The act records `state: completed`,
+`completion: unchanged`, completion time, and `expires_ms`. Its
+`phase: up_to_date` is visible for 24 hours or until the next content change.
+The content revision and unread marks are untouched. Both content edits and
+explicit completion retain the immutable request in history.
+
+Message and cover acts reach readers through the normal versioned topic
+changes feed, including readers viewing pins. Message, cover and dossier pin
+summaries expose `refresh` and `refresh_revision` for their current piece. A
+picture pin exposes the carrier's message refresh with its `update_message`.
+Each write advances the refresh act revision. Timeout-driven phase changes are derived from the same deadlines
+on each read, so clients can use the deadlines while their page is open.
+A dossier joined elsewhere keeps its old request in history. A write to the
+new root cannot complete the old request.
 
 The browser keeps an unconfirmed command under its instance, actor and root,
 with captured authority, before sending it. It retries that exact envelope; a
