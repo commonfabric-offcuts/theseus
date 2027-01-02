@@ -1,3 +1,4 @@
+import { toggleStar } from './message-stars.mjs';
 import { pinAttempt } from './pins-load.mjs';
 import { inlineWords } from '../../web/message-format.mjs';
 import { reactionsOf, thumbed } from '../../web/reactions.mjs';
@@ -26,7 +27,6 @@ export function menuActions({ bootstrap, api }, signal, current, tell, refresh, 
     if (!current() || flights.has(scope)) return;
     flights.add(scope);
     try {
-      // An updated view can reverse the action (Star becomes Unstar).
       // Only an identical intent can recover an earlier operation.
       const prior = attempts.get(scope);
       if (prior && prior.intent !== intent) attempts.delete(scope);
@@ -92,11 +92,10 @@ export function menuActions({ bootstrap, api }, signal, current, tell, refresh, 
     if (key === 'text') return item.preview ? tell('Open the full message before copying.') : copy(item.body);
     const target = { message_id: id };
     if (key === 'pin') return pin(item, !pinned, 'dossier');
-    const intent = key === 'star' ? !acts?.starred :
-      key === 'reopen' ? position?.aside_revision : undefined;
+    if (key === 'star') return toggleStar({ bootstrap, api }, item, signal, current, tell, refresh);
+    const intent = key === 'reopen' ? position?.aside_revision : undefined;
     return apply(key, id, async () => {
       switch (key) {
-        case 'star': return command('message.star', target, { starred: !acts.starred }, { star_revision: acts.star_revision });
         case 'update': return command('message.refresh', target, {}, { message_revision: item.revision });
         case 'cover': return command('stack.cover_refresh', target, {}, { cover_revision: acts.cover_revision });
         case 'unread': {

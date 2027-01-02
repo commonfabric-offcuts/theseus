@@ -46,6 +46,7 @@ html.reading-room { overflow: hidden; }
 .room-meta strong { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .room-meta time, .room-meta button, .room-meta .room-face { flex: none; }
 .room-meta .room-quote { margin-left: auto; min-height: 44px; }
+.room-when { display: inline-flex; align-items: center; white-space: nowrap; }
 .room-meta .room-star { font-size: 20px; width: 36px; min-height: 44px; }
 .room-meta .room-star[hidden] { display: none; }
 .room-meta .room-star[aria-pressed=true] { color: var(--ink); }
@@ -90,7 +91,7 @@ html.reading-room { overflow: hidden; }
 }
 .room-side h2 { font: 650 20px/26px var(--type); margin: 0 0 20px; }
 .room-slot, .room-notice { color: var(--read); overflow-wrap: anywhere; }
-.room-notice:empty { display: none; }
+.room-notice:empty, .room-star-notice:empty { display: none; }
 .room-side .room-slot :is(#reply, .room-writer) { margin: 0; color: var(--ink); }
 .room-side .room-slot :is(#reply, .room-writer) .reply-box { padding: 14px 16px 8px; background: var(--ground); }
 .room-side .room-slot :is(#reply, .room-writer) textarea {

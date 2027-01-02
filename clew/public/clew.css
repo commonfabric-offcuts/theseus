@@ -496,6 +496,7 @@ button:enabled, a[href] { cursor: pointer; }
     --bubble-inset: 15px;
   }
   #clew[data-thread-window] .message-link { position: absolute; width: 62px; font-size: 13.5px; }
+  #clew[data-thread-window] .message-star { position: absolute; margin-inline-end: 0; }
 }
 
 /* In the compact header keep the thread and its actions reachable. */

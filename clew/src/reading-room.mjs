@@ -1,3 +1,4 @@
+import { starState, toggleStar, watchStars } from './message-stars.mjs';
 import { pieceFailed } from './recovery.mjs';
 // Loaded on a Reader gesture. Use the same formatter, journal and sender
 // as the thread. A second writer never takes over the same destination.
@@ -21,59 +22,6 @@ function button(label, run, name) {
 }
 const time = new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit' });
 const text = item => (item.body ?? '').replace(/\s+/g, ' ').trim();
-
-// Retry an uncertain write with the same operation and exact fence.
-const stars = new Map();
-function starButton(room, target, signal, notice) {
-  const { id, topic_id, acts } = target;
-  const { instance_id, actor, authority: { authority_id, authority_epoch } } = room.bootstrap;
-  const authority = { authority_id, authority_epoch };
-  const scope = JSON.stringify([instance_id, actor, authority, id]);
-  const control = button('', toggle, 'room-star');
-  let state = acts;
-  function display(next) {
-    state = next;
-    control.textContent = state.starred ? '★' : '☆';
-    control.setAttribute('aria-pressed', String(state.starred));
-    control.setAttribute('aria-label', state.starred ? 'Unstar message' : 'Star message');
-  }
-  async function toggle() {
-    const live = room.views.messages.get(id);
-    if (signal.aborted || !live || live.removal || live.withheld || live.revision !== target.revision) return;
-    if (live.acts?.star_revision > state.star_revision) {
-      display(live.acts);
-      return notice('The star changed. Check it before pressing again.');
-    }
-    control.disabled = true;
-    const previous = stars.get(scope);
-    const request = previous?.expected.star_revision === state.star_revision ? previous :
-      { v: 1, instance_id, operation_id: crypto.randomUUID(), kind: 'message.star', target: { message_id: id },
-        args: { starred: !state.starred }, expected: { authority, star_revision: state.star_revision } };
-    stars.set(scope, request);
-    try {
-      const receipt = await room.api.command(request, { signal });
-      if (signal.aborted || stars.get(scope) !== request) return;
-      if (receipt?.operation_id !== request.operation_id || receipt.instance_id !== instance_id ||
-          receipt.kind !== request.kind || receipt.recorded !== true) throw Error();
-      const result = receipt.result;
-      if (receipt.status === 'committed' && !receipt.error && result?.message_id === id &&
-          result.topic_id === topic_id && result.starred === request.args.starred &&
-          result.star_revision === state.star_revision + 1) {
-        display(result);
-        notice('');
-      } else if (receipt.status === 'rejected' && receipt.error?.code && result === null) {
-        notice('Couldn’t save the star. Check the latest version.');
-      } else throw Error();
-      stars.delete(scope);
-      void room.refresh();
-    } catch {
-      if (!signal.aborted) notice('Star unconfirmed. Press again to check.');
-    } finally { control.disabled = false; }
-  }
-  if (Number.isSafeInteger(acts?.star_revision) && acts.star_revision >= 0 && typeof acts.starred === 'boolean') display(acts);
-  else control.hidden = true;
-  return control;
-}
 
 // Use offsets in the author's Markdown, not the rendered length of a
 // link or the displayed text of an image, change mark or Copy control.
@@ -148,7 +96,9 @@ export async function showReader(dialog, room, host, first, signal, track) {
   cite.onpointerdown = event => event.preventDefault();
   const editing = node('div', 'room-edit');
   editing.hidden = true;
-  pane.append(bar, meta, body, editing);
+  const starNotice = node('p', 'room-star-notice');
+  starNotice.setAttribute('role', 'status');
+  pane.append(bar, meta, starNotice, body, editing);
   dialog.replaceChildren(pane, splitter(dialog), side, neighbors);
   dialog.classList.add('room');
   document.documentElement.classList.add('reading-room');
@@ -159,6 +109,28 @@ export async function showReader(dialog, room, host, first, signal, track) {
   const author = m => m.author_id === room.bootstrap.actor ? 'You' :
     card(m.id)?.querySelector('.message-name')?.textContent || m.author_id;
   const same = () => !signal.aborted && dialog.open;
+  const star = button('', () => {
+    const live = room.views.messages.get(item.id);
+    if (!same() || !live || live.removal || live.withheld || live.withdrawal || live.revision !== item.revision) return;
+    const active = child.signal;
+    starNotice.textContent = '';
+    void toggleStar(room, live, active, () => !active.aborted && same(), value => {
+      starNotice.textContent = value === 'Saved' ? '' : value;
+    }, room.refresh);
+  }, 'room-star');
+  function paintStar(live) {
+    const state = starState(room.bootstrap, live);
+    star.hidden = !state?.pending && (!Number.isSafeInteger(state?.star_revision) ||
+      state.star_revision < 0 || typeof state.starred !== 'boolean');
+    if (star.hidden) return;
+    star.disabled = !!state.pending;
+    star.textContent = state.starred ? '★' : '☆';
+    star.setAttribute('aria-pressed', String(state.starred));
+    star.setAttribute('aria-label', state.starred ? 'Unstar message' : 'Star message');
+  }
+  watchStars(room.bootstrap, signal, id => {
+    if (same() && id === item?.id) paintStar(room.views.messages.get(id) ?? item);
+  });
   function retirePage() {
     stopEdit();
     retire?.();
@@ -285,7 +257,7 @@ export async function showReader(dialog, room, host, first, signal, track) {
     item = next;
     track(next.id);
     preview.textContent = text(item);
-    meta.querySelector('.room-star').replaceWith(starButton(room, item, child.signal, notice));
+    paintStar(item);
     retire?.();
     offerEdit();
     showBody(child.signal);
@@ -375,13 +347,15 @@ export async function showReader(dialog, room, host, first, signal, track) {
     control.disabled = Boolean(edit);
     const note = node('span');
     note.append(node('strong', '', author(m)), ' ' + text(m));
-    control.append(node('small', '', label + ', ' + time.format(m.sent_ms)), note);
+    const mark = starState(room.bootstrap, m)?.starred ? '★ ' : '';
+    control.append(node('small', '', label + ', ' + mark + time.format(m.sent_ms)), note);
     return control;
   }
   function navigation() {
     if (!same() || !item) return;
     const all = cards(), index = all.findIndex(m => m.id === item.id);
     if (index < 0) return;
+    paintStar(all[index]);
     up.disabled = Boolean(edit) || index <= 0 && !room.paging.gap(item.id, -1);
     down.disabled = Boolean(edit) || index >= all.length - 1 && !room.paging.gap(item.id, 1);
     position.hidden = room.paging.sparse;
@@ -417,8 +391,10 @@ export async function showReader(dialog, room, host, first, signal, track) {
       if (!dialog.open && target.isConnected) target.querySelector('.message-actions')?.click();
     }, 'room-more');
     more.setAttribute('aria-haspopup', 'menu');
-    meta.replaceChildren(face, node('strong', '', author(item)),
-      node('time', '', time.format(item.sent_ms)), cite, action, starButton(room, item, current, notice), more);
+    const when = node('span', 'room-when');
+    starNotice.textContent = '';
+    when.append(star, node('time', '', time.format(item.sent_ms)));
+    meta.replaceChildren(face, node('strong', '', author(item)), when, cite, action, more);
     offerEdit();
     slot.textContent = item.whisper ? 'Replies to private messages are unavailable here.' : 'Opening reply…';
     notice('');
@@ -436,7 +412,7 @@ export async function showReader(dialog, room, host, first, signal, track) {
       retire = undefined;
       body.textContent = 'Loading the complete message…';
       void complete(item, current);
-    } else retire = drawWords(body, item, room, () => choose(''), meta.querySelector('time'));
+    } else retire = drawWords(body, item, room, () => choose(''), meta.querySelector('.room-when'));
   }
   async function complete(target, current) {
     try {

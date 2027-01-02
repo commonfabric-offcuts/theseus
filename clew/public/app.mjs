@@ -16831,6 +16831,81 @@ function readingPlace(host, bootstrap, topic, signal, incoming) {
   };
 }
 
+// Reader and the message menu can both act on the same card. Keep a pending
+// choice out of the feed's confirmed acts (including its folding decisions).
+const sessions = new WeakMap();
+function session$1(bootstrap) {
+  if (!sessions.has(bootstrap)) sessions.set(bootstrap, { changes: new Map(), latest: new Map(), listeners: new Set() });
+  return sessions.get(bootstrap);
+}
+
+function watchStars(bootstrap, signal, paint) {
+  const { listeners } = session$1(bootstrap);
+  listeners.add(paint);
+  signal.addEventListener('abort', () => listeners.delete(paint), { once: true });
+}
+
+function starState(bootstrap, { id, acts }) {
+  const changes = sessions.get(bootstrap)?.changes;
+  const change = changes?.get(id);
+  if (!change) return acts;
+  // The live read can arrive before the receipt, including a newer choice
+  // from another tab. A late refusal must never roll that choice back.
+  if (acts?.star_revision > change.confirmed.star_revision ||
+      (!change.request && acts?.star_revision === change.confirmed.star_revision)) {
+    changes.delete(id);
+    return acts;
+  }
+  return change.preview ?? change.confirmed;
+}
+
+async function toggleStar({ bootstrap, api }, item, signal, current, tell, refresh) {
+  const { id, topic_id } = item;
+  const state = starState(bootstrap, item);
+  if (!current() || state?.pending) return;
+  if (!Number.isSafeInteger(state?.star_revision) || state.star_revision < 0 || typeof state.starred !== 'boolean') {
+    return tell('Couldn’t verify the star. Refresh the message.');
+  }
+  const { instance_id, authority: { authority_id, authority_epoch } } = bootstrap;
+  const { changes, latest, listeners } = session$1(bootstrap);
+  const prior = changes.get(id)?.request;
+  // Reuse the exact operation only on retry after an uncertain save.
+  const request = prior?.expected.star_revision === state.star_revision ? prior :
+    { v: 1, instance_id, operation_id: crypto.randomUUID(), kind: 'message.star', target: { message_id: id },
+      args: { starred: !state.starred }, expected: { authority: { authority_id, authority_epoch }, star_revision: state.star_revision } };
+  const change = { request, confirmed: state, preview: { starred: request.args.starred, pending: true } };
+  const paint = () => { for (const listener of listeners) listener(id); };
+  // A live read can settle the preview and enable another press before
+  // this receipt arrives. Only the latest press owns the status message.
+  latest.set(id, change);
+  changes.set(id, change);
+  paint();
+  try {
+    const receipt = await api.command(request, { signal, whileBusy: current });
+    if (receipt?.operation_id !== request.operation_id || receipt.instance_id !== instance_id ||
+        receipt.kind !== request.kind || receipt.recorded !== true) throw Error('No receipt');
+    const result = receipt.result;
+    if (receipt.status === 'committed' && !receipt.error && result?.message_id === id &&
+        result.topic_id === topic_id && result.starred === request.args.starred &&
+        result.star_revision === state.star_revision + 1) {
+      change.confirmed = result;
+    } else if (receipt.status !== 'rejected' || !receipt.error?.code || result !== null) {
+      throw Error('Wrong receipt');
+    }
+    change.request = null;
+    if (current() && latest.get(id) === change) {
+      tell(result ? 'Saved' : 'Couldn’t save the star. ' + (receipt.error.message || 'Check the latest version.'));
+      void refresh();
+    }
+  } catch {
+    if (current() && changes.get(id) === change) tell('Unconfirmed. Couldn’t verify the star. Try again to check.');
+  } finally {
+    if (latest.get(id) === change) latest.delete(id);
+    change.preview = null;
+    paint();
+  }
+}
+
 // Tells Core which messages a person has seen in each topic
 // (`topic.read_through` with `from_seq` and `seq`). The page decides what is
 // seen; this keeps the reports. A range already confirmed is never sent again,
@@ -18612,6 +18687,25 @@ function restoreByline(card, afterHidden, previous, priorMarker) {
   run.paint(afterHidden, previous, priorMarker);
 }
 
+function paintStar(entry, bootstrap) {
+  const { item, link, meta, time } = entry;
+  const starred = !item.removal && !item.withheld && !item.withdrawal && !!starState(bootstrap, item)?.starred;
+  const hide = entry.sameMinute && !starred;
+  if (meta.hidden !== hide) meta.hidden = hide;
+  if (starred === !!entry.star) return;
+  if (starred) {
+    const mark = entry.star = link.ownerDocument.createElement('span');
+    mark.className = 'message-star';
+    mark.setAttribute('role', 'img');
+    mark.setAttribute('aria-label', 'Starred');
+    mark.textContent = '★';
+    time.before(mark);
+  } else {
+    entry.star.remove();
+    entry.star = null;
+  }
+}
+
 function paintRow(entry, item, reader, nameOf, gap, session, onExpanded, handlers) {
   const { card, divider, day, wait, meta, link, time, face, name, words } = entry;
   const own = item.author_id === reader;
@@ -18632,10 +18726,10 @@ function paintRow(entry, item, reader, nameOf, gap, session, onExpanded, handler
   }
   const hideDivider = !gap.day && !gap.wait;
   const revised = !item.removal && !item.withheld && Boolean(item.edited_ms || item.struck || item.revision > 1);
-  const hideMeta = gap.sameMinute && !revised;
+  entry.sameMinute = gap.sameMinute && !revised;
   meta.classList.toggle('was-edited', revised);
   if (divider.hidden !== hideDivider) divider.hidden = hideDivider;
-  if (meta.hidden !== hideMeta) meta.hidden = hideMeta;
+  paintStar(entry, session.bootstrap);
   if (wait.textContent !== gap.wait) wait.textContent = gap.wait;
   if (day.textContent !== gap.day) day.textContent = gap.day;
   const sent = entry.placement?.at_ms ?? item.sent_ms;
@@ -18804,6 +18898,10 @@ function layoutMoveMarkers(host, breaks, folded) {
 // the byline without replacing selected text, a focused link or a code block.
 function mountCards(host, signal, session, onRead, handlers) {
   const cards = new Map();
+  watchStars(session.bootstrap, signal, id => {
+    const entry = cards.get(id);
+    if (entry) paintStar(entry, session.bootstrap);
+  });
   const choose = mountThreads(host, signal, session);
   const cover = mountCover(host.ownerDocument, signal, session);
   const doc = host.ownerDocument;
@@ -23997,4 +24095,4 @@ else connect({ timing: cold, token: document.querySelector('meta[name="aim-next-
   navigate(undefined, { transfer: session.windowView?.ticket });
 }).catch(expired);
 
-export { hasMessageActions as $, pinUpdateButton as A, glyph as B, tableSourceSpan as C, drawnText as D, drawnRevision as E, passageSpans as F, drawnDisplayRules as G, rangeOf as H, listItemSourceSpan as I, sourcePosition as J, copyDrawnPassage as K, attemptOf as L, mayReact as M, reactionChips as N, label as O, pieceFailed as P, rails as Q, reactionsOf as R, thumbed as S, orderOf as T, arrangeItems as U, moved as V, toSave as W, same$1 as X, rememberReturn as Y, openWindow as Z, pendingReturn as _, askWords as a, threadId as a0, pagedThreads as a1, readFailure as a2, menuRouteHash as a3, dossierMenuRoute as a4, dayStart as a5, nextDayStart as a6, spokenTime as a7, imageTypes as a8, fileAttachmentType as a9, cells as aA, paintEdges as aB, inheritSourceSpan as aC, markSourceDecoration as aD, caretPosition as aE, rejectedPaste as aF, WRITING_FIELDS as aG, RecoveryJournal as aH, imageBarrier as aI, editorKey as aJ, restoreEditor as aK, Editor as aL, EditorSession as aM, Uploads as aN, WaitingWrites as aO, isBusy as aP, SharedReadTiming as aQ, unconfirmed as aR, timingCall as aS, pngPicture as aT, shownSize as aU, fileSize as aV, fileGlyph as aW, afterPaint as aX, RuntimeAuthority as aY, actorId as aZ, nameForId as a_, fileDigest as aa, shownTime as ab, writtenLink as ac, actorName as ad, mountMentions as ae, messagePreview as af, watchDays as ag, initials as ah, faceTone as ai, actorChoice as aj, drawWords as ak, quoteText as al, mountReply as am, fenceOpen as an, fenceEnd as ao, opaquePersonId as ap, paintActorChoice as aq, appendOutside as ar, markSeatEnded as as, sourceSpan as at, atomicLinkSpan as au, inlineSpanAt as av, listIndentColumns as aw, hasBlockMarker as ax, parseBlocks as ay, caretRangeOf as az, mountAsk as b, laterMenu as c, checkedView as d, editMark as e, formatWords as f, routeHref as g, linkNode as h, inlineWords as i, literalTextAt as j, mayAskForUpdate as k, listLineParts as l, messageDetails as m, editCaption as n, markTableCells as o, handOffLinks as p, quoteLinePrefix as q, reloader as r, formatNodes as s, timeNode as t, literalHTMLNodes as u, sliceFormattedText as v, pinKey as w, syncPins as x, pinAttempt as y, pinHeading as z };
+export { pendingReturn as $, pinUpdateButton as A, glyph as B, tableSourceSpan as C, drawnText as D, drawnRevision as E, passageSpans as F, drawnDisplayRules as G, rangeOf as H, listItemSourceSpan as I, sourcePosition as J, copyDrawnPassage as K, attemptOf as L, mayReact as M, reactionChips as N, label as O, pieceFailed as P, rails as Q, reactionsOf as R, thumbed as S, orderOf as T, arrangeItems as U, moved as V, toSave as W, toggleStar as X, same$1 as Y, rememberReturn as Z, openWindow as _, askWords as a, RuntimeAuthority as a$, hasMessageActions as a0, threadId as a1, pagedThreads as a2, starState as a3, readFailure as a4, menuRouteHash as a5, dossierMenuRoute as a6, dayStart as a7, nextDayStart as a8, spokenTime as a9, hasBlockMarker as aA, parseBlocks as aB, caretRangeOf as aC, cells as aD, paintEdges as aE, inheritSourceSpan as aF, markSourceDecoration as aG, caretPosition as aH, rejectedPaste as aI, WRITING_FIELDS as aJ, RecoveryJournal as aK, imageBarrier as aL, editorKey as aM, restoreEditor as aN, Editor as aO, EditorSession as aP, Uploads as aQ, WaitingWrites as aR, isBusy as aS, SharedReadTiming as aT, unconfirmed as aU, timingCall as aV, pngPicture as aW, shownSize as aX, fileSize as aY, fileGlyph as aZ, afterPaint as a_, imageTypes as aa, fileAttachmentType as ab, fileDigest as ac, shownTime as ad, writtenLink as ae, actorName as af, mountMentions as ag, messagePreview as ah, watchDays as ai, initials as aj, faceTone as ak, actorChoice as al, watchStars as am, drawWords as an, quoteText as ao, mountReply as ap, fenceOpen as aq, fenceEnd as ar, opaquePersonId as as, paintActorChoice as at, appendOutside as au, markSeatEnded as av, sourceSpan as aw, atomicLinkSpan as ax, inlineSpanAt as ay, listIndentColumns as az, mountAsk as b, actorId as b0, nameForId as b1, laterMenu as c, checkedView as d, editMark as e, formatWords as f, routeHref as g, linkNode as h, inlineWords as i, literalTextAt as j, mayAskForUpdate as k, listLineParts as l, messageDetails as m, editCaption as n, markTableCells as o, handOffLinks as p, quoteLinePrefix as q, reloader as r, formatNodes as s, timeNode as t, literalHTMLNodes as u, sliceFormattedText as v, pinKey as w, syncPins as x, pinAttempt as y, pinHeading as z };
