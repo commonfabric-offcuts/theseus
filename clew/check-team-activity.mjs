@@ -12,7 +12,6 @@ export async function checkTeamActivity(page, origin, instance, agents, press, c
     await document.fonts.ready;
     await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
   });
-  await press(page.locator('.open-team:visible'));
   const cards = page.locator('#team-list a[href*="view=agents"]:visible');
   await cards.waitFor();
 

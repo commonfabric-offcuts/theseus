@@ -82,6 +82,8 @@ async function exercise(engine, browser, width, agents = 0) {
     assert.equal(requests.some(read => read.name === 'actors' || read.args.window_snapshot), false);
     assert.equal(await entry.count(), 1, 'Team entry must exist');
     if (agents) {
+      // Wait for the roster. Showing Add can move Cards during a click.
+      await open();
       await checkTeamActivity(page, origin, instance, agents, press, capture);
       assert.deepEqual(errors, []);
       return;
