@@ -566,9 +566,11 @@ in the piece topic. A newer Hold takes precedence. An older `Approved:`
 verdict without a base can use an unambiguous base already frozen for that
 exact head on the piece before that verdict.
 
-The CLI compares the exact Git changes in `web/`, `aim_next/` and
-product documentation under `docs/`. Tests, internal seat instructions and
-`web/startup-modules.json.gz` are outside the comparison. The bytes capture
+The CLI compares the exact Git changes in `web/`, `clew/`, `aim_next/` and
+product documentation under `docs/`. Clew source, styles, pages and generated
+public assets count. Its top-level browser checks, test fixtures and README
+are excluded, as are tests, internal seat instructions and
+`web/startup-modules.json.gz`. The bytes capture
 paths, modes and full old and new object IDs. A qualifying freeze keeps
 `design_approval` with the original verdict's message and revision, the
 approved base and head, and the candidate base and head. The original

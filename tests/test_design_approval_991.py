@@ -125,6 +125,42 @@ class DesignApproval991(Binder987):
         self.check(self.base, head)
         self.assertEqual(self.frozen_approval()['status'], 'approved')
 
+    def test_changed_clew_source_needs_new_review(self):
+        self.base = self.approved_head
+        self.change('clew/src/cover.mjs', 'export const lines = 3;\n')
+        self.change('clew/public/app.mjs', 'const lines = 3;\n')
+        self.approved_head = self.commit()
+        self.verdict()
+
+        self.change('clew/public/app.mjs', 'const lines = 4;\n')
+        self.check(self.base, self.commit(), reject='DESIGN_REVIEW_NEEDED')
+
+        self.git('checkout', '--detach', self.approved_head)
+        self.change('clew/src/cover.mjs', 'export const lines = 4;\n')
+        self.change('clew/check-cover.mjs', 'assert.equal(lines, 4);\n')
+        head = self.commit()
+        self.assertEqual(self.check(self.base, head, check_only=True)['design_approval']['status'], 'review_needed')
+        self.check(self.base, head, reject='DESIGN_REVIEW_NEEDED')
+        self.assertIsNone(self.shown(self.item_piece)['freeze'])
+        self.verdict(head=head)
+        self.check(self.base, head)
+        self.assertEqual(self.frozen_approval()['status'], 'approved')
+
+    def test_unchanged_clew_product_carries_across_check_and_fixture_edits(self):
+        self.base = self.approved_head
+        product = ['clew/src/check-session.mjs', 'clew/public/index.html', 'clew/public/clew.css',
+                   'clew/public/app.mjs', 'clew/public/fonts/face.woff2', 'clew/bundle.mjs']
+        for path in product:
+            self.change(path, 'approved')
+        self.approved_head = self.commit()
+        message = self.verdict()
+        changed = product_diff(self.repo, self.base, self.approved_head)
+        self.assertCountEqual(changed.split(b'\0')[1::2], [path.encode() for path in product])
+        for path in ('README.md', 'check-cover.mjs', 'check-settings.py', 'cover.test.mjs', 'tests/cover.mjs',
+                     'fixtures/ask.html', 'read-fixture.py', 'short-reply.py'):
+            self.change('clew/' + path, 'test material')
+        self.carried(message, self.base, self.commit())
+
     def test_product_paths_are_relative_to_the_repository_root(self):
         root_diff = product_diff(self.repo, self.base, self.approved_head)
         self.assertIn(b'web/card.mjs', root_diff)
