@@ -111,7 +111,9 @@ export function refreshLines(signal, session, views, tell) {
           button.disabled = true;
           try {
             await send(doc, row.target, current => button.isConnected && !button.closest('[hidden], [inert]') &&
-              current.refresh.request_id === row.target.refresh.request_id && mayRetry(current));
+              current.refresh.request_id === row.target.refresh.request_id &&
+              current.refresh_revision === row.target.refresh_revision &&
+              (row.target.revision == null || current.revision === row.target.revision) && mayRetry(current));
           }
           finally { button.disabled = false; }
         };
@@ -144,8 +146,20 @@ export function refreshLines(signal, session, views, tell) {
     pin: (host, pin) => draw(host, pinRequest(pin)),
     canAsk,
     recheck() { if (lines.size) tick(); },
-    menu(doc, item, choice) {
-      if (canAsk(item, choice)) return send(doc, menuTarget(item, choice));
+    menu(doc, item, choice, latest) {
+      if (!canAsk(item, choice)) return;
+      const target = menuTarget(item, choice);
+      // A live completion does not have to change the words. Check both
+      // the menu's original request and its revision after the access read.
+      const current = () => {
+        const next = latest();
+        if (!next || !canAsk(next, choice)) return false;
+        const candidate = menuTarget(next, choice);
+        return candidate.id === target.id && candidate.revision === target.revision &&
+          candidate.refresh_revision === target.refresh_revision &&
+          candidate.refresh?.request_id === target.refresh?.request_id && candidate.refresh?.state === target.refresh?.state;
+      };
+      if (current()) return send(doc, target, current);
     },
   };
 }

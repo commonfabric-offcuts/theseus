@@ -133,6 +133,27 @@ test('a busy pin read is bounded and a checked message menu cannot bypass revoca
   controller.abort();
 });
 
+test('a menu retry cannot follow a live completion during its permission read', async () => {
+  const controller = new AbortController(), notices = [];
+  const view = { topic: { id: 'garden' }, participants: [agent] };
+  const { promise, resolve } = Promise.withResolvers();
+  const api = { view: () => promise };
+  const lines = refreshLines(controller.signal, { api, bootstrap }, () => view, text => notices.push(text));
+  let latest = { id: 'message', revision: 2, acts: { message_refresh: { ...asked, phase: 'quiet' },
+    message_refresh_revision: 4 } };
+  let reads = 0;
+  const pending = lines.menu({}, latest, 'update', () => { reads++; return latest; });
+  assert.equal(reads, 1);
+  latest = { ...latest, acts: { message_refresh: { ...asked, state: 'completed', completion: 'unchanged',
+    completed_ms: Date.now(), expires_ms: Date.now() + 24 * hour }, message_refresh_revision: 5 } };
+  assert.equal(lines.canAsk(latest, 'update'), true);
+  resolve({ instance_id: bootstrap.instance_id, actors: [{ id: 'robin', kind: 'agent', reachable: true }] });
+  await pending;
+  assert.equal(reads, 2);
+  assert.deepEqual(notices, []);
+  controller.abort();
+});
+
 test('a reader cannot send a retry after the off-roster writer loses topic access', async () => {
   const controller = new AbortController();
   const notices = [], calls = [];

@@ -111,7 +111,7 @@ export function refreshActions(signal, { api, bootstrap }, views, tell, redraw) 
     }
     return entry.allowed;
   }
-  async function send(doc, target, stillQuiet) {
+  async function send(doc, target, stillCurrent) {
     if (!target || signal.aborted) return;
     try {
       if (target.type === 'cover' && target.revision == null) {
@@ -131,7 +131,7 @@ export function refreshActions(signal, { api, bootstrap }, views, tell, redraw) 
           return tell('The piece or its writer changed. Please check the latest version.');
         }
       }
-      if (signal.aborted || !openForRefresh(views()) || stillQuiet && !stillQuiet(target)) return;
+      if (signal.aborted || !openForRefresh(views()) || !stillCurrent(target)) return;
       const request = clewRequest(doc, target);
       if (!request) return tell('Read the current revision before asking for an update.');
       await request.send();

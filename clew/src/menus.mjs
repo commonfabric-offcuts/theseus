@@ -219,8 +219,7 @@ export function mountMenus(page, signal, session, { reply, refresh, list, room, 
       if (choice === 'fold') return tools.toggle(card);
       if (choice === 'reader') return tools.openReader(card);
       if (choice === 'update' || choice === 'cover') {
-        const latest = messages.get(id);
-        return room().statusLine.menu(doc, latest, choice);
+        return room().statusLine.menu(doc, item, choice, () => valid() && messages.get(id));
       }
       if (choice === 'wiki') return file(root, anchor);
       const address = new URLSearchParams({ topic: item.topic_id, message: id });

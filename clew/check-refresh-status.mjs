@@ -1,4 +1,5 @@
 // Functional checks on a disposable loopback board. No timings or speed verdict.
+import { watchPage } from './check-page-errors.mjs';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
@@ -26,8 +27,7 @@ async function exercise(engine, browser, width) {
   page.setDefaultTimeout(7000);
   const find = css => page.locator(css), gallery = find('#pins-gallery');
   const press = el => phone ? el.tap() : el.click();
-  const errors = [], sent = [];
-  page.on('pageerror', error => errors.push(error.message));
+  const visits = watchPage(page), sent = [];
   const remote = async action => {
     host.stdin.write(action + '\n');
     return JSON.parse((await lines.next()).value);
@@ -49,7 +49,7 @@ async function exercise(engine, browser, width) {
       if (['message.refresh', 'stack.cover_refresh'].includes(request.kind)) sent.push(request);
     });
     await page.clock.install({ time: new Date(now) });
-    await page.goto(origin + '/clew/?topic=orchard&message=' + mid);
+    await visits.goto(origin + '/clew/?topic=orchard&message=' + mid);
     const card = find('.message-card[data-id="' + mid + '"]');
     const bubble = card.locator('.message-bubble'), cover = find('#thread-cover');
     const rail = find('#pins-rail'), pins = find('#pins-list > div');
@@ -135,7 +135,7 @@ async function exercise(engine, browser, width) {
     for (const piece of await pieces.all()) await expect(piece, 'quiet', 'No answer from worker yet');
     assert.equal(await gallery.locator('.topic-pin-update:visible').count(), 0);
     await shot('3-pinned');
-    await page.goBack();
+    await visits.goBack();
     await gallery.waitFor({ state: 'hidden' });
     await surfaces('quiet', 'No answer from worker yet', '3-quiet');
     assert.equal(await line(bubble).locator('time').textContent(), '24 min');
@@ -184,7 +184,7 @@ async function exercise(engine, browser, width) {
       await expect(pieces.nth(1), 'quiet', 'No answer from worker yet');
       await press(line(pieces.nth(1)).getByRole('button', { name: 'Ask again' }));
       await expect(pieces.nth(1), 'asked', 'Asked worker');
-      await page.goBack();
+      await visits.goBack();
       await gallery.waitFor({ state: 'hidden' });
     } else {
       await press(line(pins.nth(1)).getByRole('button', { name: 'Ask again' }));
@@ -202,7 +202,7 @@ async function exercise(engine, browser, width) {
     await cover.getByText('The porch light is ready.').waitFor();
     await card.getByText('Pickup moved to Friday.', { exact: false }).waitFor();
     await surfaces(null, '', '5-edited');
-    assert.deepEqual(errors, []);
+    assert.deepEqual(visits.failures(), []);
     assert(await page.evaluate(() => document === window.initialDocument));
     // Interrupt an explicit menu retry before it reaches Core. A reload
     // followed by the inline action must send the exact saved envelope.
@@ -215,12 +215,14 @@ async function exercise(engine, browser, width) {
     const drop = route => route.request().postDataJSON().kind === 'message.refresh' ? route.abort() : route.continue();
     await page.route(origin + '/api/command', drop);
     await actions();
-    const dropped = page.waitForRequest(req => req.url() === origin + '/api/command' && req.postDataJSON().kind === 'message.refresh');
+    const dropped = page.waitForEvent('requestfailed', req => req.url() === origin + '/api/command' && req.postDataJSON().kind === 'message.refresh');
     await press(controls.locator('[data-command=update]'));
     const envelope = (await dropped).postDataJSON();
     assert.deepEqual(await page.evaluate(key => JSON.parse(localStorage.getItem(key)), journal), envelope);
-    await page.reload();
     await page.unroute(origin + '/api/command', drop);
+    // Let the journal's failure reconciliation finish before navigating.
+    await page.waitForLoadState('networkidle');
+    await visits.reload();
     await expect(bubble, 'quiet', 'No answer from worker yet');
     await press(line(bubble).getByRole('button', { name: 'Ask again' }));
     await expect(bubble, 'asked', 'Asked worker');
@@ -235,12 +237,12 @@ async function exercise(engine, browser, width) {
     assert.equal(await line(bubble).locator('button').count(), 0);
     await actions();
     assert.equal(await controls.locator('[data-command=update]').count(), 0);
-    assert.deepEqual(errors, []);
+    assert.deepEqual(visits.failures(), []);
     console.log(JSON.stringify({ engine: engine.name(), version: browser.version(), width,
       tap: phone, requests: sent.map(r => r.kind), unchangedUnread: false, editUnread: true,
-      revisionAfterNote: sent[3].expected.cover_revision, sameEnvelope: true, archivedRetry: false }));
+      revisionAfterNote: sent[3].expected.cover_revision, sameEnvelope: true, archivedRetry: false, cancelledOnNavigation: visits.trace().ignored.length }));
   } catch (error) {
-    console.error({ errors, status: await find('#reader-status').textContent(),
+    console.error({ errors: visits.failures(), status: await find('#reader-status').textContent(),
       lines: await find('.refresh-line').allTextContents(), url: page.url() });
     await shot('failure');
     throw error;

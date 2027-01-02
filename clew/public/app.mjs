@@ -15648,7 +15648,7 @@ function refreshActions(signal, { api, bootstrap }, views, tell, redraw) {
     }
     return entry.allowed;
   }
-  async function send(doc, target, stillQuiet) {
+  async function send(doc, target, stillCurrent) {
     if (!target || signal.aborted) return;
     try {
       if (target.type === 'cover' && target.revision == null) {
@@ -15668,7 +15668,7 @@ function refreshActions(signal, { api, bootstrap }, views, tell, redraw) {
           return tell('The piece or its writer changed. Please check the latest version.');
         }
       }
-      if (signal.aborted || !openForRefresh(views()) || stillQuiet && !stillQuiet(target)) return;
+      if (signal.aborted || !openForRefresh(views()) || !stillCurrent(target)) return;
       const request = clewRequest(doc, target);
       if (!request) return tell('Read the current revision before asking for an update.');
       await request.send();
@@ -18854,7 +18854,9 @@ function refreshLines(signal, session, views, tell) {
           button.disabled = true;
           try {
             await send(doc, row.target, current => button.isConnected && !button.closest('[hidden], [inert]') &&
-              current.refresh.request_id === row.target.refresh.request_id && mayRetry(current));
+              current.refresh.request_id === row.target.refresh.request_id &&
+              current.refresh_revision === row.target.refresh_revision &&
+              (row.target.revision == null || current.revision === row.target.revision) && mayRetry(current));
           }
           finally { button.disabled = false; }
         };
@@ -18887,8 +18889,20 @@ function refreshLines(signal, session, views, tell) {
     pin: (host, pin) => draw(host, pinRequest(pin)),
     canAsk,
     recheck() { if (lines.size) tick(); },
-    menu(doc, item, choice) {
-      if (canAsk(item, choice)) return send(doc, menuTarget(item, choice));
+    menu(doc, item, choice, latest) {
+      if (!canAsk(item, choice)) return;
+      const target = menuTarget(item, choice);
+      // A live completion does not have to change the words. Check both
+      // the menu's original request and its revision after the access read.
+      const current = () => {
+        const next = latest();
+        if (!next || !canAsk(next, choice)) return false;
+        const candidate = menuTarget(next, choice);
+        return candidate.id === target.id && candidate.revision === target.revision &&
+          candidate.refresh_revision === target.refresh_revision &&
+          candidate.refresh?.request_id === target.refresh?.request_id && candidate.refresh?.state === target.refresh?.state;
+      };
+      if (current()) return send(doc, target, current);
     },
   };
 }
