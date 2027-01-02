@@ -47,7 +47,8 @@ def clew_surfaces(result):
             raise ValueError('Unexpected or repeated Clew viewport case: %s' % (case,))
         remaining.remove(case)
         label = 'Clew %s at %d px' % (screen, width)
-        if not (row['innerWidth'] == width and abs(row['visualWidth'] - width) <= 0.5
+        height = 844 if width == 390 else 800
+        if not (row['innerWidth'] == width and row['innerHeight'] == height and abs(row['visualWidth'] - width) <= 0.5
                 and row['scale'] == 1 and 0 < row['documentWidth'] <= width):
             raise ValueError('%s does not fit the page' % label)
         required = {'row'} if screen == 'topic' else {'card', 'reply', 'field'}
@@ -55,8 +56,16 @@ def clew_surfaces(result):
             raise ValueError('%s needs all its measurements' % label)
         for name, box in row['boxes'].items():
             if not (-0.5 <= box['left'] < box['right'] <= width + 0.5
-                    and box['height'] > 0 and 0 <= box['overflow'] <= 1):
+                    and -0.5 <= box['top'] < box['bottom'] <= height + 0.5
+                    and 0 <= box['overflow'] <= 1):
                 raise ValueError('%s has a missing or overflowing %s' % (label, name))
+        if screen == 'thread':
+            card, reply, field = (row['boxes'][name] for name in ('card', 'reply', 'field'))
+            if reply['top'] < card['bottom']:
+                raise ValueError('%s has a card and reply box that overlap' % label)
+            if not (reply['left'] <= field['left'] and field['right'] <= reply['right']
+                    and reply['top'] <= field['top'] and field['bottom'] <= reply['bottom']):
+                raise ValueError('%s has a text field outside the reply box' % label)
         names.append(label)
     if remaining or result['fixtureExit']['code'] != 0:
         raise ValueError('Clew needs a topic and thread at both widths and a clean fixture exit')

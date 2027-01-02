@@ -62,6 +62,29 @@ def get_local(port, path, limit):
         connection.close()
 
 
+def released_builds(live):
+    # This verifier runs in its own process. The guard has already imported
+    # tools.landing, so changing sys.path alone cannot select the release's
+    # tools.steps_for. Restore the guard's imports even if a build fails.
+    def take_tools():
+        return {name: sys.modules.pop(name) for name in tuple(sys.modules)
+                if name == 'tools' or name.startswith('tools.')}
+
+    saved = take_tools()
+    sys.path.insert(0, str(live))
+    try:
+        # load_clew locates the companion page relative to the loader's own file.
+        loader = runpy.run_path(str(live / 'aim_next/web_build.py'))
+        require('load_clew' in loader, 'The released checkout has no Clew loader')
+        return loader['load'](live / 'web'), loader['load_clew'](live / 'web')
+    except ImportError as error:
+        raise Refused('The released web build could not import its helpers: %s' % error) from error
+    finally:
+        sys.path.pop(0)
+        take_tools()
+        sys.modules.update(saved)
+
+
 def check_clew_page(port, clew):
     # Only the listener's bearer varies. Neither the page nor its secret belongs in evidence.
     template = clew.index
@@ -101,16 +124,7 @@ def current_service(settings, recorder, record, live):
             and Path(deployment['instance']).resolve() == Path(settings['instance']).resolve(),
             'The local service must come from the selected landing instance')
     require(not git(live, 'status', '--porcelain'), 'The live checkout is dirty')
-    # The installed kit can already have imported a different aim_next package.
-    # load_clew locates the companion page relative to the loader's own file.
-    sys.path.insert(0, str(live))
-    try:
-        loader = runpy.run_path(str(live / 'aim_next/web_build.py'))
-        require('load_clew' in loader, 'The released checkout has no Clew loader')
-        expected = loader['load'](live / 'web')
-        clew = loader['load_clew'](live / 'web')
-    finally:
-        sys.path.pop(0)
+    expected, clew = released_builds(live)
     build = json.loads(get_local(port, '/api/build', 4096))['build']
     require(build == expected.stamp, 'The local server build stamp differs from the released checkout')
     page = get_local(port, '/', 2 * 1024 * 1024)

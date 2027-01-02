@@ -22,12 +22,12 @@ async function measure(page, width, screen, elements) {
   });
   for (const [name, element] of Object.entries(elements)) {
     boxes[name] = await element.evaluate(node => {
-      const { left, right, height } = node.getBoundingClientRect();
-      return { left, right, height, overflow: node.scrollWidth - node.clientWidth };
+      const { left, right, top, bottom } = node.getBoundingClientRect();
+      return { left, right, top, bottom, overflow: node.scrollWidth - node.clientWidth };
     });
   }
   const layout = await page.evaluate(() => ({
-    documentWidth: document.scrollingElement.scrollWidth, innerWidth,
+    documentWidth: document.scrollingElement.scrollWidth, innerWidth, innerHeight,
     visualWidth: visualViewport.width, scale: visualViewport.scale,
   }));
   const engine = page.context().browser().browserType().name();

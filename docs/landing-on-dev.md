@@ -27,7 +27,8 @@
    viewport checks on the exact clean carry before the final preflight. The
    viewport phase opens a Clew topic and follows a row into a thread in
    WebKit at 390 × 844 and Chrome for Testing at 1280 × 800. It measures
-   the page, topic row, message card, reply box and text field. The
+   the page, topic row, message card, reply box and text field. The reply
+   box must sit below the last card and contain its text field. The
    original page keeps its unguarded 390 × 844 phone-pan checks for
    Agents, Agent Day, Person, Team, Pipeline, Health, Notebook and the
    team sheet. The attempt keeps both native reports and logs, the

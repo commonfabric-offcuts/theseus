@@ -47,8 +47,12 @@ class ViewportReceipts(unittest.TestCase):
             clew = {'fixtureExit': {'code': 0}, 'results': []}
             for engine, width in [('webkit', 390), ('chromium', 1280)]:
                 for screen, names in [('topic', ['row']), ('thread', ['card', 'reply', 'field'])]:
-                    boxes = {name: {'left': 10, 'right': width - 10, 'height': 50, 'overflow': 0} for name in names}
+                    boxes = {}
+                    for name in names:
+                        top = 100 if name in ('reply', 'field') else 50
+                        boxes[name] = dict(left=10, right=width - 10, top=top, bottom=top + 50, overflow=0)
                     clew['results'].append(dict(engine=engine, width=width, screen=screen, boxes=boxes,
+                                                innerHeight=844 if width == 390 else 800,
                                                 documentWidth=width, innerWidth=width, visualWidth=width, scale=1))
             receipt = {'source': CARRY, 'tree': BASE, 'passed': True, 'checks': {}}
 
@@ -77,8 +81,18 @@ class ViewportReceipts(unittest.TestCase):
                         record('clew', clew, surfaces)
                         with self.assertRaisesRegex(ValueError, 'Clew'):
                             viewport_checks.require_receipt(attempt, CARRY, BASE)
+                if row['screen'] == 'thread':
+                    with patch.dict(row['boxes']['card'], bottom=125):
+                        record('clew', clew, surfaces)
+                        with self.assertRaisesRegex(ValueError, 'overlap'):
+                            viewport_checks.require_receipt(attempt, CARRY, BASE)
+                    with patch.dict(row['boxes']['field'], left=5):
+                        record('clew', clew, surfaces)
+                        with self.assertRaisesRegex(ValueError, 'outside the reply box'):
+                            viewport_checks.require_receipt(attempt, CARRY, BASE)
                 for name, box in row['boxes'].items():
-                    for bad in [dict(right=row['width'] + 3), dict(left=-2), dict(height=0), dict(overflow=8)]:
+                    for bad in [dict(right=row['width'] + 3), dict(left=-2), dict(bottom=0),
+                                dict(bottom=900), dict(overflow=8)]:
                         with self.subTest(name=name, bad=bad), patch.dict(box, bad):
                             record('clew', clew, surfaces)
                             with self.assertRaisesRegex(ValueError, 'Clew'):

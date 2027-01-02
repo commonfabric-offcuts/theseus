@@ -40,6 +40,10 @@ class VerifyPublishedRelease(unittest.TestCase):
         # The verifier can be installed outside the checkout that serves the two pages.
         (self.live / 'aim_next').mkdir()
         (self.live / 'aim_next/web_build.py').write_bytes(Path(web_build.__file__).read_bytes())
+        (self.live / 'tools').mkdir()
+        (self.live / 'tools/__init__.py').touch()
+        steps = Path(web_build.__file__).resolve().parents[1] / 'tools/steps_for.py'
+        (self.live / 'tools/steps_for.py').write_bytes(steps.read_bytes())
         self.public = self.live / 'clew/public'
         (self.public / 'fonts').mkdir(parents=True)
         (self.public / 'index.html').write_bytes(
@@ -212,6 +216,26 @@ class VerifyPublishedRelease(unittest.TestCase):
         responses['/clew/'] = responses['/clew/'].replace(b'local-test-value', b'new_value')
         self.assertEqual(self.verify(folder)['runtime']['clew'], clew)
 
+    def test_loader_uses_released_tools_and_restores_the_guard(self):
+        from tools import steps_for
+        with (self.live / 'tools/steps_for.py').open('a') as stream:
+            stream.write('\nRELEASE_ONLY = True\n')
+        with (self.live / 'aim_next/web_build.py').open('a') as stream:
+            stream.write('\nfrom tools.steps_for import RELEASE_ONLY\n')
+        self.base = self.commit('Released loader requires a new helper')
+        folder = self.source()
+        self.serve()
+        self.verify(folder)
+        self.assertIs(sys.modules['tools.steps_for'], steps_for)
+        self.assertFalse(hasattr(steps_for, 'RELEASE_ONLY'))
+
+    def test_broken_released_import_is_refused_and_restores_guard(self):
+        from tools import steps_for
+        (self.live / 'tools/steps_for.py').write_text('')
+        with self.assertRaisesRegex(verification.Refused, 'import its helpers'):
+            verification.released_builds(self.live)
+        self.assertIs(sys.modules['tools.steps_for'], steps_for)
+
     def test_clew_missing_or_changed_while_original_build_stays_healthy(self):
         folder = self.source()
         _, responses = self.serve()
@@ -237,8 +261,8 @@ class VerifyPublishedRelease(unittest.TestCase):
             self.verify(folder)
 
     def test_clew_requires_a_real_entry_even_when_the_stamp_matches(self):
-        (self.public / 'app.mjs').unlink()
-        self.base = self.commit('Missing Clew entry')
+        (self.public / 'app.mjs').write_bytes(b'')
+        self.base = self.commit('Empty Clew entry')
         folder = self.source()
         self.serve()
         with self.assertRaisesRegex(verification.Refused, 'Clew'):
