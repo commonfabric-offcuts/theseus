@@ -73,6 +73,10 @@ and personal records such as pins or a loss of access. Topic IDs are distinct.
 They carry no words or counts and grant no permission. The page still reads
 records through the usual authorized views.
 
+An outcome role change also sets the outcome flag for guests who can open
+a topic there. Their topic already shows who organises it. Team-only changes
+such as a new folder do not set that flag for guests.
+
 An absent `changed` means to refresh as before. It is different from an empty
 list with all flags false. The first frame on every connection, a missed save,
 more than 128 change rows, an unknown change, a content advance without rows

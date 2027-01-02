@@ -36,7 +36,7 @@ class LiveChanges:
                       and (self.through != after or content_unchanged))
         self.directory = self.recount = False
         self.touched, self.attention = set(), set()
-        self.topics, self.outcomes, self.knowledge = set(), set(), set()
+        self.topics, self.workspaces, self.outcomes, self.knowledge = set(), set(), set(), set()
         self.private, self.whispers = defaultdict(set), defaultdict(set)
         self.readers = set()
         self.edits = set()
@@ -65,7 +65,9 @@ class LiveChanges:
             self.topics.add(key)
         elif scope == 'topic_knowledge' and kind in ('topic_knowledge', 'topic_knowledge_uses'):
             self.knowledge.add(owner)
-        elif (scope == 'workspace' and kind in _WORKSPACE) or (scope == 'outcome' and kind == 'workspace'):
+        elif scope == 'workspace' and kind in _WORKSPACE:
+            self.workspaces.add(owner)
+        elif scope == 'outcome' and kind == 'workspace':
             self.outcomes.add(owner)
         elif scope == 'directory' and kind == 'actors':
             self.directory = True
@@ -135,8 +137,15 @@ class LiveChanges:
                 "SELECT t.id FROM topics t JOIN workspaces w ON w.id=t.workspace_id "
                 "WHERE t.id IN (SELECT value FROM json_each(:ids)) AND " + member,
                 dict(ids=_json(sorted(self.knowledge)), actor=actor)))
-        outcome = bool(self.outcomes) and db.execute(
+        outcome = bool(self.workspaces) and db.execute(
             "SELECT 1 FROM workspaces w WHERE w.id IN (SELECT value FROM json_each(:ids)) AND " + member + " LIMIT 1",
-            dict(ids=_json(sorted(self.outcomes)), actor=actor)).fetchone() is not None
+            dict(ids=_json(sorted(self.workspaces)), actor=actor)).fetchone() is not None
+        # Like Changes._change_access, include the outcome record for guests
+        # in a readable topic. Its workspace-only collections stay private.
+        if not outcome and self.outcomes:
+            outcome = db.execute(
+                "SELECT 1 FROM topics t JOIN workspaces w ON w.id=t.workspace_id "
+                "WHERE t.workspace_id IN (SELECT value FROM json_each(:ids)) AND " + READABLE + " LIMIT 1",
+                dict(ids=_json(sorted(self.outcomes)), actor=actor)).fetchone() is not None
         return {'from': self.previous, 'topic_ids': sorted(allowed), 'outcome': outcome,
                 'directory': self.directory, 'reader': actor in self.readers or not own <= allowed}

@@ -110,6 +110,27 @@ class LiveChangesCase(unittest.TestCase):
         self.change(alice, seq, result['conversation_id'], outcome=True)
         self.change(bob, seq)
 
+    def test_topic_guest_sees_outcome_roles_but_not_workspace_folder_changes(self):
+        self.case.store.register_actor('claire', 'human', 'Fixture Claire')
+        claire = self.case.signed('claire', 30)
+        self.commit('participation.set', {'actor_id': 'bob', 'present': True}, self.target)
+        member, seq = self.connect(self.alice)
+        guest, _ = self.connect(self.bob)
+        outsider, _ = self.connect(claire)
+        target = {'workspace_id': 'fixture'}
+        self.commit('folder.create', {'name': 'Team only'}, target)
+        self.change(guest, seq)
+        self.change(outsider, seq)
+        seq = self.change(member, seq, outcome=True)
+        for verb, key in [('workspace.coordinator_set', 'actor_id'), ('workspace.owner_set', 'owner_id')]:
+            version = self.case.sql("SELECT version FROM workspaces WHERE id='fixture'")[0][0]
+            self.commit(verb, {key: 'alice'}, target, {'workspace_revision': version})
+            with self.subTest(verb=verb):
+                self.change(guest, seq, outcome=True)
+            self.change(outsider, seq)
+            self.assertTrue(self.case.line(member)['changed']['outcome'])
+            seq += 1
+
     def test_runner_content_without_a_row_falls_back(self):
         alice, seq = self.connect(self.alice)
         with self.case.store.runner_guard('test-runner') as guard:
