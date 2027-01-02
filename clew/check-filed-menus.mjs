@@ -66,10 +66,12 @@ async function visit(browser, origin, width, scope, group, action, data, post) {
     await find('#topic-past .thread-pin').waitFor({ state: 'attached' });
     await find('#topic-past a').nth(3).waitFor();
     await page.evaluate(() => document.fonts.ready);
-    if (scope !== '#topic-past') {
+    async function expand() {
       if (phone) await press(find('[aria-controls=all-threads]:visible').first());
-      await press(find(scope + ' button[data-group="' + group + '"]'));
+      const toggle = find(scope + ' button[data-group="' + group + '"]');
+      if (await toggle.getAttribute('aria-expanded') !== 'true') await press(toggle);
     }
+    if (scope !== '#topic-past') await expand();
     const row = find(scope + ' a[data-thread-id="' + id + '"]');
     await row.waitFor();
     await unopened();
@@ -82,18 +84,30 @@ async function visit(browser, origin, width, scope, group, action, data, post) {
     assert.deepEqual(batches.flat().sort(), [...rows].sort());
     const opening = reads.map(q => q.name).sort();
     const useKey = keyboard && scope === '#topic-past';
-    if (useKey) await row.press('Shift+F10');
-    else {
+    async function openMenu() {
+      if (useKey) return row.press('Shift+F10');
       if (!phone) await row.hover();
       await press(row.locator('.rail-actions'));
     }
-    if (before || action === 'stale') {
+    // A hidden opener cannot be confirmed by retrying. Only replace the
+    // single lookup after the real rows and their pin summary have painted.
+    if (action === 'hidden') await page.route(origin + '/api/view', route => {
+      const { name, args } = route.request().postDataJSON();
+      if (name !== 'topic_messages' || args.message_ids?.[0] !== id) return route.continue();
+      const reason = group === 'Done' ? { withheld: true } : { removal: {} };
+      return route.fulfill({ json: { instance_id: data.earlier.instance_id, topic_id: topic,
+        items: [{ id, topic_id: topic, ...reason }] } });
+    });
+    await openMenu();
+    if (before || action === 'stale' || action === 'hidden') {
       await notice.waitFor();
-      assert.equal(await notice.innerText(), before ? 'Open the thread first to use its actions.' : 'Thread changed. Try again.');
+      assert.equal(await notice.innerText(), action === 'stale' ? 'Thread changed. Try again.' : 'Open the thread first to use its actions.');
       assert(await notice.evaluate(node => {
         const range = document.createRange();
         range.selectNodeContents(node);
-        return range.getClientRects().length === 1;
+        // WebKit may split one visible line into multiple text runs.
+        const rects = [...range.getClientRects()].filter(r => r.width && r.height);
+        return rects.length && rects.every(r => r.top < rects[0].bottom && r.bottom > rects[0].top);
       }));
       assert.equal(await menu.count(), 0);
       await picture(action);
@@ -127,8 +141,40 @@ async function visit(browser, origin, width, scope, group, action, data, post) {
       assert.equal(writes[0].args.through, null);
     }
     assert.deepEqual((await post('filed')).sort(), rows.filter(mid => action !== 'restore' || mid !== id).sort());
+    // Check both directions. After Mark done the topic can reload the
+    // opener, so this case alone does not prove the cached path.
+    if (action === 'restore' && scope === '#topic-past' && group === 'Done') {
+      await press(find('#topic-active a[data-thread-id="' + id + '"] span').first());
+      await find('#messages[data-thread-id="' + id + '"] ~ #reply[data-journal=ready] textarea').waitFor();
+      await find('#thread-title:visible, #held-more:visible').first().press('Shift+F10');
+      await press(command('mark-done'));
+      await find('.release-toast').getByText('Marked done').waitFor();
+      await row.waitFor();
+      await openMenu();
+      await command('reopen').waitFor();
+      assert.equal(await command('reopen').innerText(), 'Reopen');
+      assert.equal(await row.getAttribute('aria-expanded'), 'true');
+      assert.deepEqual(writes.filter(w => w.kind === 'stack.aside').map(w => w.target.message_id), [id, id]);
+      assert.deepEqual((await post('filed')).sort(), [...rows].sort());
+    }
+    // Now read the filed thread itself and use its row in the rail or
+    // Threads panel. The visible card proves the opener is in this visit.
+    let loadedReads;
+    if (action === 'copy' && scope !== '#topic-past') {
+      await press(row.locator('span').first());
+      await find('#messages .message-card[data-id="' + id + '"]').waitFor();
+      await expand();
+      await row.waitFor();
+      const start = calls('topic_messages').length;
+      await openMenu();
+      await command('reopen').waitFor();
+      assert.equal(await command('reopen').innerText(), group === 'Done' ? 'Reopen' : 'Bring back');
+      assert.equal(await row.getAttribute('aria-expanded'), 'true');
+      loadedReads = calls('topic_messages').length - start;
+      assert.equal(loadedReads, 0);
+    }
     assert.deepEqual(visits.failures(), []);
-    return { scope, group, action, useKey, opening, lookup: lookup.length, writes: writes.length };
+    return { scope, group, action, useKey, opening, lookup: lookup.length, loadedReads, writes: writes.length };
   } catch (error) {
     console.error({ width, scope, group, action, reads: reads.map(q => q.name), writes: writes.map(w => w.kind),
       errors: visits.failures(), body: (await find('body').innerText()).slice(-490) });
@@ -157,7 +203,9 @@ for (const engine of [chromium, webkit]) {
       for (const scope of ['#topic-past', width === 390 ? '#past-list' : '#threads']) {
         for (const group of ['Done', 'Archived']) {
           const data = await post(group);
-          for (const action of before ? ['refused'] : ['copy', 'stale', 'restore']) {
+          const actions = ['copy', 'stale', 'restore'];
+          if (scope === '#topic-past') actions.unshift('hidden');
+          for (const action of before ? ['refused'] : actions) {
             const result = await visit(browser, origin, width, scope, group, action, data, post);
             console.log(JSON.stringify({ engine: engine.name(), version: browser.version(), width, ...result }));
           }

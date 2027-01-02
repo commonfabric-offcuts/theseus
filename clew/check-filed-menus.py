@@ -29,9 +29,9 @@ def prepare(board, topic, done):
                   {"aside_revision": old["aside_revision"]}, actor="reader")
     current = board.command("stack.aside", {"through": old["latest"], **({"done": True} if done else {})},
                             {"message_id": mid}, {"aside_revision": 2}, actor="reader")
-    if done:
-        board.command("topic_pin.set", {"kind": "dossier", "pinned": True},
-                      {"topic_id": topic, "message_id": mid}, actor="reader")
+    # One known pin also tells the browser that the opening summary arrived.
+    board.command("topic_pin.set", {"kind": "dossier", "pinned": True},
+                  {"topic_id": topic, "message_id": rows[0]}, actor="reader")
     return dict(topic=topic, id=mid, rows=rows, earlier=earlier, revision=current["aside_revision"])
 
 

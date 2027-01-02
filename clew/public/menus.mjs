@@ -3238,10 +3238,11 @@ function mountMenus(page, signal, session, { reply, refresh, list, room, life, n
     const item = fetched ?? messages?.get(id);
     const row = pagedThreads.get(rail);
     const changed = 'Thread changed. Try again.';
+    const refusal = opener => opener?.removal || opener?.withheld ? 'Open the thread first to use its actions.' : changed;
     if (event.filedRow && !same(event.filedRow, row)) return explain(changed);
     if (row?.filed && !fetched && item && !checkedOpener({ items: [item] }, page.dataset.topic, row)) {
       event.preventDefault();
-      return explain(changed);
+      return explain(refusal(item));
     }
     if (!item && row && row.id === id && !row.blocked) {
       event.preventDefault();
@@ -3254,7 +3255,7 @@ function mountMenus(page, signal, session, { reply, refresh, list, room, life, n
             rail.closest('[hidden], [inert]') || !same(pagedThreads.get(rail), row) || threadId(rail) !== id ||
             page.dataset.topic !== topicId || messages?.has(id)) return explain(row.filed ? changed : 'The list changed. Open actions again.');
         const opener = checkedOpener(answer, topicId, row);
-        if (!opener) return explain(row.filed ? changed : 'Couldn’t confirm this thread. Open the thread to check.');
+        if (!opener) return explain(row.filed ? refusal(answer.items?.[0]) : 'Couldn’t confirm this thread. Open the thread to check.');
         open({ target: rail, type, clientX, clientY, preventDefault() {} }, key, null, opener);
       }, { point, retryable: !key, retried: event.retried, expires: event.expires,
         keyboard: type === 'keydown' ? rail : null,
