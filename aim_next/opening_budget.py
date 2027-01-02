@@ -24,6 +24,7 @@ class OpeningPage:
     """Page boundaries from the authorized scan, never sent on the wire."""
 
     def __init__(self):
+        self.recent = {}
         self.attention = {}
         self.exchanges = {}
         self.cursors = []
@@ -51,8 +52,24 @@ class OpeningPage:
                 size += extra
             else:
                 reply = None
-        if reply is not None and answer["editor"] is not None and size + _size({"reply_editor": reply}) - 1 <= limit:
-            answer["reply_editor"] = reply
+        if reply is not None and answer["editor"] is not None:
+            extra = _size({"reply_editor": reply}) - 1
+            if size + extra <= limit:
+                answer["reply_editor"] = reply
+                size += extra
+        # Even an empty list must not displace writing, an unread reply or
+        # a dossier. Keep the marks out of earlier preview calculations.
+        if self.recent:
+            recent = self.recent["done_recent"]
+            room = limit - size
+            extra = _size(self.recent) - 1
+            if extra > room and recent:
+                self.recent["done_recent_more"] = True
+                extra = _size(self.recent) - 1
+                while recent and extra > room:
+                    extra -= _size(recent.pop()) + bool(recent)
+            if extra <= room:
+                feed.update(self.recent)
         return answer
 
     def _trim(self, answer, size, limit):

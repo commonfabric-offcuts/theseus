@@ -1559,6 +1559,7 @@ class Conversation:
         cache_pass = begin_cache_pass() if opening_budget is not None else None
         roots, counts, _ = page_roots(db, actor, topic, limit, cursor_key(args.get("cursor")),
                                      cursor_key(args.get("through")), context=context, binding=self.binding,
+                                     collect_done=opening_page.recent if opening_page is not None else None,
                                      cache_pass=cache_pass)
         counts["knowledge_unread"] = data_subjects.knowledge_unread(db, actor, topic)
         dismissed = data_subjects.answer_dismissals(args)

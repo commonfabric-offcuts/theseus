@@ -1076,9 +1076,13 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, People, PeopleAdmin, Outs
         finally:
             message_edit.reading.reset(token)
         answer, pairs = message_edit.handed(db, current, answer)
-        removal.refuse_unsent_projection(db, removal.content_ids(answer, pairs, args))
-        # Topic openings already projected media before fitting the page.
-        if handler != self._view_topic_opening:
+        ids = removal.content_ids(answer, pairs, args)
+        removal.refuse_unsent_projection(db, ids)
+        if handler == self._view_topic_opening:
+            # Only this opening has already projected media and fitted the
+            # complete page. Reuse the checked IDs within this one read.
+            current.opening_ids = ids
+        else:
             media_removal.project(db, answer)
         if handler == self._view_workspace_opening and len(_json(answer).encode("utf-8")) > LIMITS["summary_utf8_bytes"]:
             raise Refusal("VIEW_TOO_LARGE", "The outcome opening cannot fit in the bounded response")
@@ -1091,7 +1095,9 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, People, PeopleAdmin, Outs
         # Empty image/attachment projections have no words marker. Their final
         # content identities cross this same boundary, including raw media.
         if current.agent and marks:
-            extra = set(removal.content_ids(answer, pairs, args)) - {identity for identity, _ in pairs} - current.held
+            if current.opening_ids is None:
+                ids = removal.content_ids(answer, pairs, args)
+            extra = set(ids) - {identity for identity, _ in pairs} - current.held
             if extra:
                 pairs.extend((row[0], row[1]) for row in db.execute(
                     "SELECT m.id," + message_edit.revision('m') + " FROM messages m WHERE m.id IN (SELECT value FROM json_each(?))",
@@ -1108,7 +1114,12 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, People, PeopleAdmin, Outs
         commit, changed hold or time-dependent answer requires another read. If nothing grows it rolls back."""
         current = _reading(db, kind, marks)
         answer, pairs, now = self._read_once(db, actor, kind, args, handler, marks, current=current)
-        first = removal.first_exposures(db, actor, removal.content_ids(answer, pairs, args)) if marks else []
+        first = []
+        if marks:
+            ids = current.opening_ids
+            if ids is None:
+                ids = removal.content_ids(answer, pairs, args)
+            first = removal.first_exposures(db, actor, ids)
         grows = message_edit.growing(db, actor, pairs) if kind == 'agent' and marks else []
         if not first and not grows:
             return answer

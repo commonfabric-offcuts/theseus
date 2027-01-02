@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from collections import defaultdict
 from heapq import nlargest
-from itertools import groupby
+from itertools import chain, groupby, islice
 from operator import itemgetter
 
 from .message_edit import reading
@@ -56,6 +56,9 @@ _PAGE_TIMELINES = GROUPED_MEMBERS + f"""
 """ + _EVENTS + " ORDER BY root,event_ms,operation_order,seq,revision"
 
 
+_SAVED_REPLY_ROWS = 64
+
+
 def reply_previews(db, actor, roots, context, limit, *, sends=None):
     """Share one visible reply walk across history paging, edit placement and hands."""
     tails = {root: [] for root in roots}
@@ -63,7 +66,22 @@ def reply_previews(db, actor, roots, context, limit, *, sends=None):
         return tails, {}
     edit = reading.get()
     held = list(edit.held) if edit is not None and edit.agent else []
-    rows = db.execute(_PAGE_TIMELINES, {"roots": json.dumps(roots), "actor": actor, "held": json.dumps(held)})
+    # For a human, the reply events have the same lifetime as root placement.
+    # A read-through can change attention and hands, which are rebuilt below.
+    # Agents have time-dependent edit holds, so always read their events.
+    saved = context.get("reply_page") if sends is not None and not (edit and edit.agent) else None
+    rows = saved.get(roots) if saved else None
+    if rows is None:
+        rows = db.execute(_PAGE_TIMELINES, {"roots": json.dumps(roots), "actor": actor, "held": json.dumps(held)})
+        if saved:
+            # These immutable rows carry IDs, positions and counts only. Stream
+            # long histories as usual without storing them in the front page.
+            prefix = tuple(islice(rows, _SAVED_REPLY_ROWS + 1))
+            if len(prefix) <= _SAVED_REPLY_ROWS:
+                rows = prefix
+                saved.keep(roots, rows)
+            else:
+                rows = chain(prefix, rows)
     summaries = {}
     timelines = context.setdefault("edit_placement", {})
     for root, events in groupby(rows, itemgetter("root")):

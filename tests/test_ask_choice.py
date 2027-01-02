@@ -332,6 +332,9 @@ class AskChoiceCase(fixtures.ReaderCase):
         archive = self.store.view("owner", "dossier_archive", {"topic_id": "t1"})
         self.assertTrue(archive["items"][0]["starred"])
         self.assertEqual(archive["items"][0]["aside_done"]["ask_id"], ask)
+        feed = self.store.view("owner", "topic_opening", {"topic_id": "t1"})["feed"]
+        self.assertEqual(feed["done_recent"], [
+            {"message_id": ask, "done_ms": archive["items"][0]["aside_done_ms"]}])
         self.assertEqual((dock["counts"]["archived"], dock["counts"]["done"]), (1, 1))
         for fold, expected in (("done", [ask]), ("archived", [])):
             page = self.store.view("owner", "dossier_archive", {"topic_id": "t1", "fold": fold})

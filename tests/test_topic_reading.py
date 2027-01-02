@@ -32,7 +32,7 @@ class TopicReadingCase(fixtures.ReaderCase):
         opening = view("topic_opening", args)
         self.assertNotIn("error", opening, opening)
         self.assertEqual(opening["header"], view("topic", args))
-        self.assertEqual(opening["feed"], view("topic_dossiers", args))
+        self.assertEqual(opening["feed"], dict(view("topic_dossiers", args), done_recent=[]))
         self.assertEqual(opening["editor"], view("editor_state", editor_args))
         self.assertEqual(opening["editor"]["draft"]["body"], "My topic draft")
         self.assertEqual(len(opening["feed"]["dossiers"]), 8)
@@ -57,7 +57,7 @@ class TopicReadingCase(fixtures.ReaderCase):
             expected={"draft_revision": 1}))
         bounded = view("topic_opening", args)
         self.assertIsNone(bounded["editor"])
-        self.assertEqual(bounded["feed"], view("topic_dossiers", args))
+        self.assertEqual(bounded["feed"], dict(view("topic_dossiers", args), done_recent=[]))
         self.assertGreater(len(view("editor_state", editor_args)["draft"]["body"].encode("utf-8")), LIMITS["summary_utf8_bytes"])
         self.assertLessEqual(len(_json(bounded).encode("utf-8")), LIMITS["summary_utf8_bytes"])
 

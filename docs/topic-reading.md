@@ -696,6 +696,19 @@ views at that snapshot. The result includes the instance and topic id. Both
 checkpoints bind the authenticated reader and authority. Core uses the same
 visibility, exposure and removal checks as the separate reads.
 
+The opening adds `feed.done_recent` beside `feed.counts`. It lists up to
+100 roots counted in this reader's Done total, newest completion first
+(with the newer root first on ties). Each entry gives `message_id` and
+`done_ms`, plus `operation_id` when present. An Ask answer can finish a
+thread without an operation ID. Undated marks still count but have no entry.
+Core keeps the last 25 hours, including the boundary, so the client can
+select today in its local time zone even on a 25-hour day. A saved front
+page checks expiry on every opening. When more entries qualify,
+`feed.done_recent_more` is true. Core fits these marks after all other opening
+content. When space is tight, it keeps the newest prefix with the same flag
+or omits both fields if even that cannot fit. The separate dossier list
+stays unchanged.
+
 `editor` is the topic composer's ordinary editor state with up to 20 unsent
 submissions, or null when it cannot fit. The bundled feed admits up to 32
 message rows. The complete projection has one 128 KiB JSON limit. Sparse replies
