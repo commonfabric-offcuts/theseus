@@ -1,4 +1,5 @@
 // Functional checks on a disposable loopback board. No timings or speed verdict.
+import { beforePreload } from './check-cold.mjs';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
@@ -261,6 +262,7 @@ for (const engine of [chromium, webkit]) {
       const page = await browser.newPage({viewport:{width,height}});
       try {
         const errors = [];
+        await beforePreload(page);
         page.setDefaultTimeout(8000);
         page.on('pageerror', e => errors.push(e.message));
         await checkOwnEdit(page, origin, width);

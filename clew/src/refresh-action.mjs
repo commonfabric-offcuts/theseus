@@ -90,6 +90,7 @@ export function refreshActions(signal, { api, bootstrap }, views, tell, redraw) 
       }
     }
   };
+  const coverKey = request => 'cover:' + request.request_id + ':' + request.state;
   function permitted(target, person) {
     const { topic } = views();
     if (!openForRefresh(views())) return false;
@@ -99,19 +100,20 @@ export function refreshActions(signal, { api, bootstrap }, views, tell, redraw) 
     // covers, Core resolves the writer and any coordinator fallback.
     const id = cover ? target.id : target.refresh.recipient;
     const batch = cover ? covers : authors;
-    const key = cover ? 'cover:' + target.refresh.request_id + ':' + target.refresh.state : 'agent:' + id;
+    const key = cover ? coverKey(target.refresh) : 'agent:' + id;
     const stamp = JSON.stringify([topic.coordinator_id, person?.enabled, person?.receiving, person?.seat_ended]);
     let entry = checked.get(key);
     if (entry?.stamp !== stamp || entry.until <= Date.now()) {
       const allowed = entry?.stamp === stamp && entry.allowed;
-      entry = { id, stamp, allowed, until: Infinity };
+      // Paged menus can await the same batched check as the visible status lines.
+      const ready = batch.values().next().value?.ready ?? Promise.resolve().then(() => check(batch, cover));
+      entry = { id, stamp, allowed, until: Infinity, ready };
       checked.set(key, entry);
-      if (!batch.size) queueMicrotask(() => check(batch, cover));
       batch.set(id, entry);
     }
     return entry.allowed;
   }
-  async function send(doc, target, stillCurrent) {
+  async function send(doc, target, stillCurrent, reload) {
     if (!target || signal.aborted) return;
     try {
       if (target.type === 'cover' && target.revision == null) {
@@ -131,6 +133,7 @@ export function refreshActions(signal, { api, bootstrap }, views, tell, redraw) 
           return tell('The piece or its writer changed. Please check the latest version.');
         }
       }
+      if (reload && !await reload()) return;
       if (signal.aborted || !openForRefresh(views()) || !stillCurrent(target)) return;
       const request = clewRequest(doc, target);
       if (!request) return tell('Read the current revision before asking for an update.');
@@ -141,5 +144,5 @@ export function refreshActions(signal, { api, bootstrap }, views, tell, redraw) 
       if (!signal.aborted) tell('Could not confirm the current request. Please try again.');
     }
   }
-  return { permitted, send };
+  return { permitted, send, coverCheck: request => request && checked.get(coverKey(request))?.ready };
 }

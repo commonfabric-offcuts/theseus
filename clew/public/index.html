@@ -42,9 +42,9 @@
         <div id="topic-scroll">
           <nav id="outline" aria-label="Topics"></nav>
           <button id="more-topics" type="button" hidden>More topics</button>
+          <button id="retry-outcomes" type="button" hidden>Directory unavailable. Retry</button>
           <button id="show-people" type="button" class="rail-heading" hidden aria-controls="people" aria-expanded="false">People</button>
           <nav id="people" aria-label="People" hidden></nav>
-          <button id="retry-outcomes" type="button" hidden>Directory unavailable. Retry</button>
         </div>
       </div>
       <div id="thread-panel">
@@ -87,6 +87,7 @@
       <div id="overview-path"></div>
       <h2 id="overview-title"></h2>
       <div id="overview-heading"><h3 id="thread-total"></h3></div>
+      <p class="hands-clear" hidden>Nothing here needs you.<small></small></p>
       <nav id="day-list" aria-label="Threads by day"></nav>
       <nav id="past-list" aria-label="Done, Archived and Trash"></nav>
     </section>
@@ -95,9 +96,9 @@
     <button id="retry" type="button" hidden>Retry</button>
     <div id="held" hidden>
       <div class="held-line">
-        <button type="button" class="held-back" aria-label="Topics">‹</button>
-        <strong class="held-topic"></strong>
-        <button type="button" class="held-title"><span></span></button>
+        <button type="button" class="held-back" aria-label="Topics"><span aria-hidden="true">‹</span><strong class="held-topic"></strong></button>
+        <button type="button" id="held-close-thread" class="thread-close" aria-label="Close thread" aria-keyshortcuts="Meta+ArrowRight" aria-controls="topic-list" hidden>‹</button>
+        <div role="button" tabindex="0" class="held-title thread-title-button" aria-keyshortcuts="Shift+F10"><span></span></div>
         <svg id="held-connector" aria-hidden="true"></svg>
         <button type="button" id="held-more" aria-label="Thread actions" aria-haspopup="menu">⋯</button>
         <button type="button" id="window-actions" aria-label="Thread actions" aria-haspopup="menu">⋯</button>
@@ -111,20 +112,33 @@
       </div>
     </div>
     <section id="topic-list" hidden aria-labelledby="topic-title">
+      <p class="hands-clear" hidden>Nothing here needs you.<small></small></p>
       <nav id="topic-active" aria-label="Active threads"></nav>
       <p id="topic-finished" hidden>Everything here is done</p>
       <button type="button" id="topic-new" aria-controls="reply">New thread</button>
       <div id="topic-past"></div>
     </section>
     <div id="thread-head">
-      <button type="button" id="close-thread" aria-label="Close thread" aria-keyshortcuts="Meta+ArrowRight" aria-controls="topic-list" hidden></button>
-      <h2 id="thread-title" tabindex="0" aria-haspopup="menu" aria-keyshortcuts="Shift+F10" hidden></h2>
+      <button type="button" id="close-thread" class="thread-close" aria-label="Close thread" aria-keyshortcuts="Meta+ArrowRight" aria-controls="topic-list" hidden>‹</button>
+      <h2 id="thread-title-heading" hidden><span role="button" tabindex="0" id="thread-title" class="thread-title-button" aria-keyshortcuts="Shift+F10"><span></span></span></h2>
+      <button type="button" id="thread-more" aria-label="Thread actions" aria-haspopup="menu" hidden>⋯</button>
     </div>
     <div id="thread-people" hidden></div>
     <div id="cover-home">
       <div id="cover-content">
         <section id="thread-asks" aria-label="Open questions"></section>
         <section id="thread-cover" aria-label="Cover" tabindex="-1" hidden></section>
+        <section id="thread-info" aria-label="Thread information" hidden>
+          <dl>
+            <dt>Started</dt><dd data-thread-started></dd>
+            <dt>People</dt><dd data-thread-people></dd>
+            <dt>Messages</dt><dd data-thread-count></dd>
+          </dl>
+          <div class="thread-info-actions">
+            <button type="button" data-thread-choice="rename">Rename</button>
+            <button type="button" data-thread-choice="link">Copy link</button>
+          </div>
+        </section>
       </div>
     </div>
     <aside id="cover-side" aria-label="Beside the chat" hidden>
@@ -134,8 +148,13 @@
       </div>
     </aside>
     <div id="reading-adjust" aria-hidden="true"></div>
-    <section id="messages" aria-labelledby="thread-title"></section>
+    <section id="messages" aria-labelledby="thread-title-heading"></section>
     <div class="new-line" id="thread-end" hidden></div>
+    <nav id="next-for-you" hidden aria-labelledby="next-label">
+      <strong id="next-label">Next for you</strong>
+      <span id="next-title"></span>
+      <a aria-describedby="next-title">Go to it</a>
+    </nav>
     <h2 id="new-thread-title">New thread</h2>
     <div id="reply"></div>
     <section id="clew-team-cards" hidden aria-labelledby="clew-team-cards-title">

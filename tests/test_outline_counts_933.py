@@ -8,7 +8,7 @@ import reader_fixture as fixtures
 from aim_next.contract import LIMITS
 
 
-FIELDS = {"id", "unread", "addressed", "needs_you", "build", "cover_waiting", "wait_counts", "light", "color", "color_revision"}
+FIELDS = {"id", "unread", "addressed", "needs_you", "build", "cover_waiting", "wait_counts", "light", "color", "color_revision", "rail_badges"}
 
 
 class OutlineCountsCase(fixtures.ReaderCase):
@@ -18,6 +18,11 @@ class OutlineCountsCase(fixtures.ReaderCase):
         self.assertEqual(set(answer), {"instance_id", "items"})
         for item in answer["items"]:
             self.assertEqual(set(item), FIELDS)
+            badges = item["rail_badges"]
+            self.assertEqual(set(badges), {"asks", "replies", "oldest_reply_id", "oldest_reply_topic_id"})
+            self.assertEqual(badges["asks"], sum(item["wait_counts"].values()))
+            self.assertEqual(badges["replies"] > 0, badges["oldest_reply_id"] is not None)
+            self.assertEqual(badges["replies"] > 0, badges["oldest_reply_topic_id"] is not None)
         return answer["items"]
 
     def test_delivery_waiting_ack_and_mark_follow_the_existing_count_rules(self):

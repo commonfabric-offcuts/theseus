@@ -114,6 +114,7 @@ button:enabled, a[href] { cursor: pointer; }
 }
 #reader-status { color: var(--read); font-size: 14px; }
 #reader-status:empty { margin: 0; }
+#clew[data-opening-retry] > #reader-status { display: inline-block; margin-inline-end: 12px; }
 
 /* Low specificity so richer rows can own their layout when mounted. */
 :where(.message-card) { margin-block: 0 25px; }
@@ -137,6 +138,8 @@ button:enabled, a[href] { cursor: pointer; }
 .md-block { display: block; }
 .md-table-wrap, .md-pre, pre { max-width: 100%; overflow-x: auto; }
 .md-table { border-collapse: collapse; }
+.md-table .short-cell { white-space: nowrap; }
+:is(.message-words, .pins-details) .md-table tr:last-child > td { border-bottom: 0; }
 .md-table :is(th, td) { padding: 4px 10px; border-bottom: 1px solid var(--ownEdge); text-align: start; }
 .md-quote { font-size: 14px; line-height: 1.4; color: var(--read); }
 .md-pre, pre { white-space: pre; }
@@ -148,7 +151,7 @@ button:enabled, a[href] { cursor: pointer; }
   color: var(--read);
 }
 #passkey-title { color: var(--ink); font-weight: 600; line-height: 1.12; }
-#passkey-action, #retry, #retry-topics {
+#passkey-action, #retry, #retry-topics, #retry-outcomes {
   padding: 12px 15px;
   background: var(--ink);
   border: 0;
@@ -188,44 +191,28 @@ button:enabled, a[href] { cursor: pointer; }
   background: var(--room);
   border-bottom: 1px solid var(--hair);
 }
-.held-line button, .cover-actions button, #thread-cover button {
+.held-line .held-back, .cover-actions button, #thread-cover button {
   padding: 0;
   border: 0;
   background: none;
   text-align: start;
 }
-.held-line button {
-  display: flex;
-  align-items: center;
-  min-width: 0;
-  min-height: 44px;
-  font-size: 15px;
-}
-.held-line strong, .held-title span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.held-topic { max-width: 46%; flex: none; font-size: 15px; font-weight: 650; }
 .held-line .held-back {
+  display: flex;
   flex: none;
-  justify-content: center;
-  width: 44px;
-  margin-inline: -12px -4px;
+  align-items: center;
+  gap: 6px;
+  min-width: 44px;
+  min-height: 44px;
+  max-width: 40%;
   font-size: 20px;
 }
-.held-title { color: var(--read); gap: 9px; }
-.held-title::after {
-  content: "";
-  flex: none;
-  width: 6px;
-  height: 6px;
-  border-right: 1px solid var(--read);
-  border-bottom: 1px solid var(--read);
-  transform: translateY(-2px) rotate(45deg);
-}
+.held-title { align-self: start; }
+.held-topic { font-size: 15px; font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#held-more { margin-left: auto; }
+#held-close-thread { flex: none; }
 #thread-title { scroll-margin-top: var(--held-top, 0px); }
-#held-connector, #held-more { display: none; }
+#held-connector { display: none; }
 @media (min-width: 1200px) and (min-height: 640px) {
   #clew > .held-header {
     position: sticky;
@@ -241,37 +228,30 @@ button:enabled, a[href] { cursor: pointer; }
      its controls when the desktop header takes over. */
   .held-header ~ #held:not([hidden]) ~ #thread-head > * { visibility: hidden; }
   .held-header ~ #held #held-connector { display: block; }
-  .held-header ~ #held #held-more,
-  :root[data-shrink] #held #held-more {
-    display: block;
-    position: relative;
-    flex: none;
-    width: 44px;
-    min-height: 28px;
-    margin-left: auto;
-    background: var(--room);
-    text-align: center;
-    font-size: 20px;
-    font-weight: 600;
-    line-height: 25px;
-    color: var(--read);
-  }
   .held-line { gap: 0; padding-block: 8px; border-bottom: none; }
-  .held-line .held-title {
-    color: var(--ink);
-    font-size: 20px;
-    font-weight: 600;
-    letter-spacing: -.018em;
-    line-height: 25px;
-    min-height: 28px;
+  .held-header ~ #held .held-line {
+    display: grid;
+    grid-template-columns: 0 minmax(0, 1fr) 44px;
+    box-shadow: 0 -1px var(--room);
   }
-  .held-title span {
-    display: -webkit-box;
-    -webkit-line-clamp: 3;
-    -webkit-box-orient: vertical;
-    white-space: normal;
+  .held-header ~ #held #held-close-thread {
+    grid-area: 1 / 1;
+    margin-inline-start: calc(-1 * var(--thread-close-gutter));
   }
-  .held-title::after { order: -1; align-self: start; margin: 10px 6px 0 -23px; }
+  .held-header ~ #held .held-title {
+    grid-area: 1 / 2;
+    justify-self: start;
+    width: fit-content;
+    max-width: calc(100% + 10px);
+    margin-inline-start: -10px;
+  }
+  .held-header ~ #held #held-more { grid-area: 1 / 3; margin-left: 0; }
+}
+@media (max-width: 760px) {
+  #held:not([hidden]) ~ #thread-head > * { visibility: hidden; }
+  #held #held-close-thread { display: none; }
+  .held-line .held-title { flex: 0 1 auto; align-self: center; }
+  .held-line .held-title span { display: block; text-overflow: ellipsis; white-space: nowrap; }
 }
 
 #thread-cover {
@@ -331,6 +311,35 @@ button:enabled, a[href] { cursor: pointer; }
 
 /* The open cover scrolls independently above a fixed set of actions. */
 #cover-home { display: flow-root; }
+#cover-home[data-cover-closed] #thread-cover { display: none; }
+#thread-info {
+  padding: 16px;
+  margin-bottom: 18px;
+  background: var(--ground);
+  border: 1px solid var(--ownEdge);
+  border-radius: 12px;
+  overflow-wrap: anywhere;
+}
+#thread-info dl {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 6px 14px;
+  margin: 0;
+}
+#thread-info dt { color: var(--read); }
+#thread-info dd { margin: 0; }
+.thread-info-actions {
+  display: flex;
+  gap: 12px;
+  margin-top: 12px;
+  padding-top: 4px;
+  border-top: 1px solid var(--hair);
+}
+.thread-info-actions button { min-height: 36px; padding-inline: 0; border: 0; background: none; font: inherit; font-weight: 650; color: var(--ink); }
+.thread-info-actions button:is(:hover, :focus-visible) { text-decoration: underline; }
+@media (max-width: 760px) {
+  .thread-info-actions button { min-height: 44px; }
+}
 #clew[data-new-thread] :is(#held, #cover-home, #cover-side) { display: none; }
 #cover-drop {
   display: flex;
@@ -346,7 +355,6 @@ button:enabled, a[href] { cursor: pointer; }
   overflow-y: auto;
   overscroll-behavior: contain;
 }
-.held-title[aria-expanded=true]::after { transform: translateY(2px) rotate(225deg); }
 .cover-actions, .cover-side-bar {
   display: flex;
   flex: none;
@@ -425,9 +433,9 @@ button:enabled, a[href] { cursor: pointer; }
 #clew[data-thread-window] { width: min(100%, 900px); padding-top: 20px; }
 #clew[data-thread-window] > header,
 #clew[data-thread-window] #held :is(#held-more, #held-connector),
-#clew[data-thread-window] :is(#phone-nav, .held-topic, .held-back, #close-thread, #cover-side, [data-keep]),
+#clew[data-thread-window] :is(#phone-nav, .held-topic, .held-back, .thread-close, #cover-side, [data-keep]),
 #clew[data-away] > :is(#thread-head, #thread-people, #cover-home, #cover-side, #held,
-  #messages, #thread-end, #reading-adjust, #reading-space, #reply) { display: none; }
+  #messages, #thread-end, #next-for-you, #reading-adjust, #reading-space, #reply) { display: none; }
 #clew[data-thread-window] #thread-title { min-height: 25px; margin: 0 100px 0 0; padding: 0 44px 0 0; }
 #clew[data-thread-window] #thread-title::after { top: 12px; }
 #clew[data-thread-window] .held-line { min-height: 62px; padding-right: 136px; }
@@ -444,7 +452,7 @@ button:enabled, a[href] { cursor: pointer; }
 #clew[data-thread-window] .cover-bar { justify-content: end; }
 #clew[data-thread-window] .cover-credit { order: 0; flex-basis: auto; }
 #clew[data-thread-window] .cover-bar button { min-height: 32px; }
-#clew[data-thread-window] .held-title { font-weight: 600; color: var(--ink); }
+#clew[data-thread-window] :is(.held-title, #window-actions) { align-self: center; }
 #bring-back, #show-window, .window-note button {
   border: 0;
   color: var(--read);
@@ -493,5 +501,42 @@ button:enabled, a[href] { cursor: pointer; }
 /* In the compact header keep the thread and its actions reachable. */
 :root[data-shrink] #held .held-topic { display: none; }
 @media (min-width: 1200px) and (min-height: 640px) {
+  :root[data-shrink] #held .held-back { display: flex; }
   :root[data-shrink] #held .held-topic { display: block; }
 }
+
+/* Release recovery sits above the current view, including Reader. */
+.piece-failure {
+  box-sizing: border-box;
+  position: fixed;
+  inset: max(12px, env(safe-area-inset-top)) auto auto 50%;
+  transform: translateX(-50%);
+  z-index: 200;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: max-content;
+  max-width: calc(100vw - 24px);
+  padding: 8px 8px 8px 16px;
+  border: 1px solid var(--ownEdge);
+  border-radius: 12px;
+  color: var(--ink);
+  background: var(--room);
+  box-shadow: 0 6px 24px #0005;
+  font-size: 15px;
+  line-height: 1.35;
+  text-align: left;
+}
+.piece-failure span { min-width: 0; overflow-wrap: anywhere; }
+.piece-failure button {
+  flex: none;
+  white-space: nowrap;
+  min-height: 44px;
+  padding: 0 14px;
+  border: none;
+  border-radius: 7px;
+  background: var(--ink);
+  color: var(--room);
+  font-weight: 600;
+}
+.piece-failure .dismiss { padding: 0; min-width: 44px; color: var(--read); background: none; font-size: 23px; }

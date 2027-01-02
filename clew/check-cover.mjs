@@ -42,6 +42,29 @@ async function exercise(browser, origin, engine, width, update) {
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     if (CLEW_CAPTURE_DIR) await page.screenshot({ path: join(CLEW_CAPTURE_DIR, engine + '-p' + n + '-' + width + '.png') });
   };
+  // Keep native observation and capture the title crossing in each direction.
+  // A fast Rename exit can deliver both positions in one callback.
+  if (width === 1280) await page.addInitScript(() => {
+    let inline, away;
+    window.IntersectionObserver = class extends IntersectionObserver {
+      constructor(callback, options) {
+        super((entries, source) => {
+          callback(entries, source);
+          const entry = entries.at(-1);
+          if (entry.target.id !== 'thread-head') return;
+          if (entry.intersectionRatio === 1) inline = entry;
+          if (entry.boundingClientRect.bottom < 0) away = entry;
+          window.replayTitle = () => {
+            const held = document.getElementById('held');
+            callback([away, inline], source);
+            const atTop = held.hidden;
+            callback([inline, away], source);
+            return [atTop, held.hidden];
+          };
+        }, options);
+      }
+    };
+  });
   const visits = watchPage(page);
   let long = false, structured = false, available = true, destination;
   await page.route(origin + '/api/view', async route => {
@@ -198,13 +221,17 @@ async function exercise(browser, origin, engine, width, update) {
     await page.locator('.message-card').last().evaluate(el => el.scrollIntoView({ block: 'center' }));
     await held.waitFor();
     assert.equal(await held.textContent(), 'While the garden bed waits');
+    if (width === 1280) {
+      const hidden = await page.evaluate(() => window.replayTitle());
+      assert.deepEqual(hidden, [true, false], 'The last title position in each batch controls the held menu');
+    }
     const line = await held.boundingBox();
     assert(line.y >= 0 && line.y < 200);
     if (width === 390) {
       const back = await page.locator('.held-back').boundingBox();
-      assert.equal(back.width, 44);
+      assert(back.width >= 44);
       assert(back.height >= 44);
-      assert.equal(await page.locator('.held-topic').evaluate(el => el.closest('button')), null);
+      assert(await page.locator('.held-back .held-topic').isVisible());
     }
     await capture(8);
     // Put a real timestamp under the sticky title, including its left gutter.

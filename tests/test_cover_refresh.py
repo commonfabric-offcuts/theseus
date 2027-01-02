@@ -188,7 +188,10 @@ class CoverRefreshCase(ReaderCase):
         self.assertEqual((done["refresh"]["state"], done["refresh"]["completed_by"], done["refresh"]["completed_revision"]), ("completed", "agent-a", result["cover_revision"]))
         self.assertEqual(done["refresh"]["request_id"], pending["request_id"])
         self.assertEqual(done["cover"]["waiting"], prior["waiting"])
-        self.assertEqual({k: v for k, v in done["cover"]["payload"].items() if k != "done"}, {k: v for k, v in prior["payload"].items() if k != "done"})
+        # The choice is available only while this delivery is open.
+        payload = dict(prior["payload"])
+        self.assertEqual(payload.pop("choice_context"), {"body": "The lake opens in May", "revision": 1, "truncated": False})
+        self.assertEqual(done["cover"]["payload"], dict(payload, done=done["cover"]["payload"]["done"]))
         self.assertEqual(done["cover"]["payload"]["done"]["how"], "thumb")
         self.assertEqual([row[0] for row in self.sql("SELECT revision FROM message_acts WHERE message_id=? AND kind='cover_refresh' ORDER BY id", (self.root,))], [1, 2])
         self.rejected(self.refresh(revision=1), "REVISION_CONFLICT")

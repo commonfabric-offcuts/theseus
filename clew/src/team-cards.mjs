@@ -17,7 +17,7 @@ function loadStyle(doc, href, signal) {
 // owns the visit, scroll position, actions and palette around those cards.
 export async function openTeamCards(host, options) {
   const { api, bootstrap, topicId, workspace, signal, checkedView, showForYou,
-    openMessage, close, backFocus, actionCurrent } = options;
+    openMessage, close, backFocus, actionCurrent, fullAppPath } = options;
   const doc = host.ownerDocument;
   const current = () => !signal.aborted && !api.signedOut && !api.peopleChecking && actionCurrent();
   if (!/^[a-f0-9]+$/.test(bootstrap.build)) throw new Error('Team build could not be confirmed.');
@@ -38,19 +38,24 @@ export async function openTeamCards(host, options) {
   signal.throwIfAborted();
   if (!current()) throw new Error('Team is no longer open.');
 
-  const request = async (name, args, readClass) => {
+  const request = async (name, args, readClass, initial = false) => {
     signal.throwIfAborted();
-    const result = checkedView(await api.view(name, args, { signal, readClass }), bootstrap.instance_id);
+    const result = checkedView(await api.view(name, args, { signal, readClass,
+      ...(initial && options.openingReadOptions) }), bootstrap.instance_id);
     signal.throwIfAborted();
     if (!current()) throw new Error('Team is no longer open.');
     return result;
   };
   async function read(name, args) {
     if (name !== 'workspace_team') return request(name, args, 'foreground');
-    const [header, answer] = await Promise.all([
-      request('topic', { topic_id: topicId }, 'foreground'),
-      request(name, { ...args, topic_id: topicId }, 'foreground'),
-    ]);
+    const roster = initial => request(name, { ...args, topic_id: topicId }, 'foreground', initial);
+    const topic = initial => request('topic', { topic_id: topicId }, 'foreground', initial);
+    const [header, answer] = !painted && opening
+      ? await opening.read(async () => {
+          const answer = await roster(true);
+          return [await topic(true), answer];
+        })
+      : await Promise.all([topic(false), roster(false)]);
     if (header.topic.id !== topicId || answer.topic_id !== topicId ||
         header.topic.workspace_id !== workspace || answer.workspace_id !== workspace)
       throw new Error('Team topic could not be confirmed.');
@@ -73,7 +78,28 @@ export async function openTeamCards(host, options) {
   pencilSource.innerHTML = '<svg data-pencil-glyph viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" d="M4 20h4L19 9a2.1 2.1 0 0 0-4-4L4 16z M13.5 6.5l4 4"/></svg>';
   const cardHost = doc.createElement('div');
   cardHost.className = 'clew-agent-cards topic-agents-page';
-  host.replaceChildren(pencilSource, cardHost);
+  const status = doc.createElement('p'), retry = doc.createElement('button');
+  const retryLine = doc.createElement('div');
+  retryLine.className = 'clew-team-opening-retry';
+  status.setAttribute('role', 'status');
+  retryLine.hidden = true;
+  retry.type = 'button';
+  retry.textContent = 'Retry';
+  retry.onclick = () => {
+    if (opening?.retry()) return;
+    stopped = false;
+    retryLine.hidden = true;
+    void update();
+  };
+  retryLine.append(status, retry);
+  host.replaceChildren(pencilSource, retryLine, cardHost);
+  const opening = options.openingRetries?.(signal, value => {
+    if (signal.aborted) return;
+    status.textContent = value ? options.openingTeamWords : '';
+    retryLine.hidden = !value;
+    page.note.hidden = Boolean(value);
+  });
+  let painted = false, stopped = false;
   function openOriginal(target) {
     if (current()) doc.defaultView.open('/' + routeHref(target), '_blank', 'noopener,noreferrer');
   }
@@ -204,11 +230,12 @@ export async function openTeamCards(host, options) {
 
   let loading = false, waiting = false;
   async function update() {
-    if (!current()) return;
+    if (stopped || !current()) return;
     if (loading) { waiting = true; return; }
     loading = true;
     try {
       if (await page.load()) {
+        painted = true;
         for (const { card, name, view, buttons, header, status } of cards.mounts.values()) {
           if (header.lastElementChild !== status && !status.contains(doc.activeElement)) header.append(status);
           const latest = card.querySelector('.agent-card-messages');
@@ -219,6 +246,11 @@ export async function openTeamCards(host, options) {
           if (pill) pill.dataset.initials = name.trim().split(/\s+/u).slice(0, 2)
             .map(word => Array.from(word)[0]).join('').toLocaleUpperCase();
         }
+      } else if (!painted && opening && current()) {
+        stopped = true;
+        status.textContent = page.note.textContent;
+        page.note.hidden = true;
+        retryLine.hidden = false;
       }
     } finally {
       loading = false;
@@ -229,11 +261,13 @@ export async function openTeamCards(host, options) {
   // links in Clew, and leave other destinations available beside the draft.
   cardHost.addEventListener('click', event => {
     const link = event.target.closest('a[href]');
-    if (!link) return;
+    // File tiles with a preview own their click, even though their href is a source message.
+    if (!link || link.target || link.onclick || event.defaultPrevented) return;
     const url = new URL(link.getAttribute('href'), doc.location.origin);
-    if (url.origin !== doc.location.origin || !['/', '/clew/'].includes(url.pathname)) return;
+    if (url.origin !== doc.location.origin || !['/', '/clew/', '/clew'].includes(url.pathname)) return;
     const linkedTopic = url.searchParams.get('topic'), message = url.searchParams.get('message');
-    if (linkedTopic && !url.searchParams.has('view')) {
+    const path = fullAppPath(url);
+    if (linkedTopic && !path && !url.searchParams.has('view')) {
       if (url.pathname === '/') {
         const href = new URL('/clew/', doc.location.origin);
         href.searchParams.set('topic', linkedTopic);
@@ -243,12 +277,12 @@ export async function openTeamCards(host, options) {
       if (event.button || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
       event.preventDefault();
       if (current()) openMessage(linkedTopic, message, false);
-    } else if (url.pathname === '/') {
-      link.href = url.href;
+    } else if (path || url.pathname === '/') {
+      link.href = path || url.href;
       link.target = '_blank';
       link.rel = 'noopener noreferrer';
     }
-  }, { signal });
+  }, { signal, capture: true });
   signal.addEventListener('abort', () => {
     configureAskChoices(null);
     configureCoverAnswers(null);

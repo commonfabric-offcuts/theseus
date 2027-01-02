@@ -7,6 +7,12 @@ scripts and styles use `/b/<Clew stamp>/`. The default entry and `/api/build`
 keep the original page’s stamp. Both listeners use the same session checks and
 cache rules as the default entry.
 
+Messages, Reader, covers and pins open Notebook pages, wikis, images and
+other full-app destinations in a new tab. Pasting their address under
+`/clew/` replaces that entry with the full app before Clew opens a topic.
+The query keeps the selected revision. Ordinary topic, message and thread
+links stay in Clew.
+
 ## Build
 
 Use the pinned Rollup installation from the repository root.
@@ -131,6 +137,27 @@ cover and question fields from Core. A new key requires a Clew consumer
 or a documented reason to omit it. The regular Clew Node tests include
 this check. Review new projection helpers alongside their callers.
 
+## For you
+
+The drawer loads the open outcome first, then walks the global waiting
+pages in the background of the open card. It shows one row per waiting
+thread. The open outcome comes first, then the other outcomes in sidebar
+order. Within each outcome the oldest item comes first. Press a line or
+use Return to open it. The previous reply stays available when you return
+to its line. Completed rows stay until the drawer closes.
+
+The header and sidebar count Asks and Ready items. New messages and
+Coming up appear below the waiting list. Only Show older messages fetches
+another page of older deliveries. If a read fails, Retry keeps the cards
+that already loaded. A changed total or duplicate thread causes one fresh
+walk before the drawer publishes the global result.
+
+Run `node clew/check-for-you.mjs "$FIXTURE" "$SCRATCH"` for reader actions
+and `node clew/check-for-you-groups.mjs "$FIXTURE" "$SCRATCH"` for paging,
+counts, focus, drafts, two Asks in one thread, compact dates and a repeat
+press over a link or answer. Set `CLEW_PICTURES` to
+an existing directory to save the phone and desktop states.
+
 ## Outcomes, topics and folders
 
 A folder opens or closes immediately. Opening a missing level or pressing
@@ -179,9 +206,41 @@ positions and phone taps through eight levels of nesting.
 After the draft guard succeeds, `outline.select()` highlights the pressed
 link and sets the title before the opening answers. The reader owns the
 opening receipt. Keep topic links in `#outline`, person and conversation
-links, and thread links in `#threads`, `#topic-list` and `#all-threads` on that same path.
+links, and thread links in `#threads`, `#topic-list`, `#next-for-you` and `#all-threads` on that same path.
 
-## Threads by day
+## Who has each thread
+
+Clew reads [ownership](../docs/topic-reading.md#who-has-the-thread) with the
+existing dossier pages. Active rows retain saved order within In your hands,
+In their hands, Answered and Other threads. The last group includes threads
+where the reader has never written. A missing or inconsistent ownership
+record restores the calendar list for the entire page. Empty groups have
+no heading. A mouse over a row or keyboard navigation holds the row
+in place. A tap and the selection restored on opening do not. The words
+and marks update in place. Arrivals appear under Additional threads until
+the reader moves away. The plain topic page appends arrivals after its
+own saved rows without a heading. A switch to or from calendar headings waits for
+the same release. Counts update immediately, but new preview lines wait.
+A cleared preview leaves its space until then. During a refill, matching
+rows take the new opening’s ownership immediately. Other loaded rows
+keep their last confirmed places and labels while the page loads. If
+the refill fails, they keep only their links under Additional threads
+until a successful read, including during Retry.
+
+While an Open page remains unread, a missing row can have moved
+to the next page. A hover or keyboard hold keeps its place and link,
+clearing its old holder, Ask, unread count and preview. A successful
+last page removes filed rows even during a hold. Leaving the row restores
+the most recent page order without an extra read.
+
+A delivery shows Sent. A real pickup adds the first agent’s mark and
+name, and a line on the matching message by this reader. A timed read
+can confirm pickup or a quiet return without a topic change. Hidden tabs
+defer these checks until the reader returns. If the read fails, Retry or
+the next check still confirms the opening. Core decides whether an agent
+is still active. Next for you advances through
+the loaded reader-owned threads in saved order, wrapping past the end
+and excluding the current thread. More extends the same list.
 
 The **Threads** button opens the full list over the reader.
 The phone also accepts a left swipe. Back or Escape restores the thread,
@@ -194,9 +253,18 @@ A plus on the unread count means the visible messages give a lower bound.
 
 The reader's sparse opening supplies the first page and group totals.
 More threads follows the dossier cursor independently of message history.
-Done, Archived and Trash expand in the desktop column or below the days on
+Done, Archived and Trash expand in the desktop column or below the active groups on
 the phone. Opening a group requests its rows, then resolves missing dates
 from the visible root messages. These dates describe the original post.
+
+Double-click a desktop thread title or choose Rename in its menu to edit the
+title in place. The field wraps up to four lines. Return saves a nonempty
+title and Escape cancels. On phones, use the menu and the Save or Cancel
+buttons. If the title changes elsewhere, the editor shows the current title
+alongside the typed words and offers Save mine. If the current title cannot
+be read, Check again retries the read and keeps the typed words. A confirmed
+save updates the heading immediately. Editing from the held title returns
+to the same reading position when the editor closes.
 
 ## Closing a thread
 
@@ -221,9 +289,9 @@ the row's observed sequence.
 
 With no active threads the page offers New thread and ten rows each of
 Done and Archived, with More for each list. All three lists follow the rail’s
-saved order. A reply you wrote can change the latest message without moving a
-thread, so loading the next page keeps the first ten in place.
-Only active rows show activity times on the topic page. Done and Archived
+saved order within each group. An older page can add threads to any group
+without changing the order of the threads already shown.
+Only the calendar fallback shows activity times on active rows. Done and Archived
 give the title the full row unless the thread is open in another window.
 Run `check-topic-page.mjs`
 with the same fixture and scratch arguments as `check-outcomes.mjs`.
@@ -238,7 +306,11 @@ to expand it. Text wraps and grows from two lines, including restored text.
 Enter inserts a line break and Command-Enter sends. Paste images or pick files.
 Pictures appear above their names while uploading and when a draft reopens.
 Each selection has its own preview and Remove button, even for identical names.
-Use Check confirmation and Continue upload to recover interrupted attachments.
+Send or Command-Enter while pictures upload queues one send in the open
+writer, even for a picture alone. Edits, changes to recipients or pictures,
+and leaving the writer cancel it. An interrupted upload is checked when the
+draft reopens. Try again continues an unconfirmed upload only after checking
+the original operation. Reopening or retrying never sends the message.
 Close or Escape keeps the draft. Check send looks up an interrupted submission.
 
 If this browser cannot open its draft store, the box shows a notice and
@@ -369,6 +441,16 @@ Code and tables reset the extra word spacing used for prose.
 
 ## Check in a disposable checkout
 
+The Node suite checks each JavaScript module under `clew/src/` and follows
+its imports into `web/`, including the lazy Team cards. It reports unbound
+names by file, line and column. Qualify ambiguous globals such as `window.focus()`
+so a missing local helper cannot silently call the browser.
+
+The test imports a checked-in, test-only parser. No install is needed to
+run the tests. To update the parser, install the pinned packages as in Build,
+run `node tools/web-bundle/build-clew-parser.mjs`, and commit the result.
+Use `node tools/web-bundle/build-clew-parser.mjs --check` to verify the bytes.
+
 Use the normal machine admission tool for checks. From the checkout root, run
 
 ```sh
@@ -378,12 +460,15 @@ node clew/check-webkit-reload.mjs
 node clew/check-for-you.mjs "$FIXTURE" "$SCRATCH"
 node clew/check-for-you-paging.mjs "$FIXTURE" "$SCRATCH"
 node clew/check-reply.mjs "$FIXTURE" "$SCRATCH"
+node clew/check-picture-recovery.mjs "$FIXTURE" "$SCRATCH"
+node clew/check-queued-send.mjs "$FIXTURE" "$SCRATCH"
 node clew/check-fold-reply.mjs "$FIXTURE" "$SCRATCH"
 node clew/check-reply-drafts.mjs "$FIXTURE" "$SCRATCH"
 node clew/check-short-reply.mjs "$SCRATCH"
 node clew/check-draft-retry.mjs "$SCRATCH"
 node clew/check-new-thread.mjs "$FIXTURE" "$SCRATCH"
 node clew/check-keys.mjs "$FIXTURE" "$SCRATCH"
+node clew/check-thread-rename.mjs "$FIXTURE" "$SCRATCH"
 node clew/check-settings.mjs "$FIXTURE" "$SCRATCH"
 node clew/check-topics.mjs "$FIXTURE" "$SCRATCH"
 node clew/check-hover.mjs "$FIXTURE" "$SCRATCH"
@@ -391,9 +476,12 @@ node clew/check-restart.mjs "$FIXTURE" "$SCRATCH"
 node clew/check-list-retry.mjs "$FIXTURE" "$SCRATCH"
 node clew/check-quiet-refresh.mjs "$FIXTURE" "$SCRATCH"
 node clew/check-folder-refresh.mjs "$FIXTURE" "$SCRATCH"
+node clew/check-folder-keys.mjs "$FIXTURE" "$SCRATCH"
 node clew/check-cover.mjs "$FIXTURE" "$SCRATCH"
+node clew/check-notebook-links.mjs "$FIXTURE" "$SCRATCH"
 node clew/check-outcomes.mjs "$FIXTURE" "$SCRATCH"
 node clew/check-topic-page.mjs "$FIXTURE" "$SCRATCH"
+node clew/check-hands.mjs "$FIXTURE" "$SCRATCH"
 CLEW_PROBE="$(dirname "$FIXTURE")/clew_probe.mjs" node clew/check-entry.mjs "$FIXTURE" "$SCRATCH" --shapes "$SHAPES" --sample-only
 ```
 
@@ -493,6 +581,20 @@ styles and capture all three widths. Set `CLEW_PASTE_CAPTURES` to an existing
 directory for picture previews at those widths and 320px. The reduced viewport represents
 keyboard space. Hardware keyboard tests and speed comparisons run separately.
 
+The queued Send check holds uploads in each writing surface and checks
+the first button change, cancellation, retry and a lost receipt on reload.
+Set `CLEW_PICTURES` for the 390 and 1280 px waiting and recovery states.
+On a combined build with mention choices, set `CLEW_ROSTER=1` for both
+completion orders and a changed and restored name.
+
+The picture recovery check uses a second page to hold the writer’s Web Lock
+while a reply reloads. It compares the selected image with the frozen and
+published references, including after refusal and retry. Other cases lose
+the local bytes, the draft reference, or the upload receipt. A thread opened
+in a separate window must respect the same lock. The clipboard events use
+synthetic files and text. Set `CLEW_PICTURES` to an existing directory for
+390 and 1440 px previews.
+
 The new-thread check exercises separate reply and topic drafts, the picture
 preview, refusal, delayed confirmation, Back and Forward, a lost receipt
 across reload and a late receipt after leaving. Set `CLEW_CAPTURE_DIR`
@@ -546,6 +648,22 @@ The output records foreground behavior and list warnings separately.
 A warning on either surface fails the full run, including a list warning
 from a background retry unrelated to the saved action.
 
+Use `node clew/check-send-timing.mjs "$FIXTURE" "$SCRATCH" "$CHECKOUT"`
+on the same disposable fixture for private Send timings. A press starts
+one clock for a new draft. Any remaining mention verification,
+preparation, publication and the foreground read share that clock. Lookup
+time before the press is excluded. Editing during the wait cancels the
+send and records an incomplete attempt. Only confirmed message content
+still visible in the reading column through two frames earns
+`send_canonical_dom`. A covered card or a For you answer in another topic
+can be published successfully with incomplete display timing. A refresh of
+an unrelated topic stays outside the record. It counts requests made with
+this timer, including the For you source check. To fit 32 phases and 4 KB
+it keeps the latest attempt for preparation, publication, opening and up
+to two other calls. All pages contribute to total time and read failures.
+The check holds one report across the next Send and verifies that Core
+accepts the records without draft text, message IDs or command IDs.
+
 Run `check-unread.mjs` with the same fixture and scratch arguments as
 `check-reply.mjs`. It checks a send after six messages, a refresh marking
 eight read, and sparse openings with 14 and 60 unread messages. The send
@@ -575,7 +693,18 @@ they are off screen and scrolling has stopped for 250 ms.
 
 The session listens once for the shared pane keys. Left and Right move among
 visible topics, messages and other threads. Up, Down, Home and End stay in
-the focused list. The outline returns to the current topic. The feed returns
+the focused list, including folders and More topics at every level.
+Right opens a folder, then moves to its first child. Left closes an open
+folder or moves to the parent. Return and Space toggle a folder. Left from
+messages returns to the current topic or the closed folder containing it.
+More topics keeps focus while loading. When the last page arrives, focus
+moves to its first new topic if the button still had focus.
+
+Run `node clew/check-folder-keys.mjs "$FIXTURE" "$SCRATCH"` to check the
+keyboard path and a live arrival at 1280 pixels in Chromium and WebKit.
+Set `CLEW_PICTURES` to save the closed, open and nested focus rings.
+
+The feed returns
 to the lit message, the last focused one, the oldest unread or a visible row.
 Up and Down move from the message lit by a click or tap. The light and
 keyboard ring follow the same bubble. X folds or reopens that message.
@@ -687,10 +816,21 @@ on a disposable board. Set `CLEW_PICTURES` to an existing directory to save
 the top, middle and end of each desktop case at 1280 and 1440 px.
 
 Use the dots on a message, thread or topic, right-click it, or press
-Shift-F10 while it has focus. On a phone, press and hold a thread or
-topic row to open its menu. A single menu is built on demand. Arrows,
+Shift-F10 while it has focus. On a phone, tap the dots or press and hold
+a thread or topic row. A single menu is built on demand. Arrows,
 Home and End move between actions. Escape returns focus to the opener.
 The phone sheet has a caption for the selected item and omits Window.
+
+If the actions are slow to load, Clew shows “Opening the menu…” after
+one second. After five seconds, or if startup fails, Try again retries
+the same menu and Reload reopens the page. A late download cannot open
+a menu by itself. Escape or a press elsewhere cancels the request.
+
+Unread counts can change while the menu stays open. A topic change that
+affects available actions closes it. While Clew checks the topic, only
+Topic settings and Copy link work. They remain available if the check
+times out or the service is busy. A refused or mismatched read closes
+the menu. To retry after a failed check, open the menu again.
 
 With focus on a message, Return or R starts a reply, Space opens Reader
 and Option-K opens filing for the message's public thread. Command-Return
@@ -713,6 +853,17 @@ The driver changes reader preferences and records in a fresh instance per
 width and engine. Set `CLEW_PICTURES` to an existing directory to capture
 the bar, reactions, rows and menus. The optional checkout serves the base to the same driver.
 
+Run `node clew/check-nested-menus.mjs FIXTURE SCRATCH [CHECKOUT]` in the
+same environment for live arrivals, edge taps, startup recovery, refused
+replies and access checks. The driver holds the first download past the
+retry, throws after listeners attach and rejects two successive downloads.
+It uses the local synthetic board only.
+
+More threads loads display rows without changing the reader's message
+set. To open an active row's menu in either list, Clew reads that one
+opener and keeps the filing boundary shown in the list. Escape, scrolling
+the row away and a change of topic cancel a pending lookup.
+
 ## Pinned pieces
 
 Pinned shares the topic tabs with Feed, Team and Knowledge. It keeps the
@@ -734,6 +885,13 @@ Run `node clew/check-pins.mjs "$FIXTURE" "$TMPDIR" "$CHECKOUT"` using the
 loopback helper and browser settings below. The check exercises both
 browsers at 390, 1280 and 1728 px. Set `CLEW_CONTROL=1` with the previous
 checkout to reproduce the modal and missing home and read-only summaries.
+
+Run `node clew/check-tables.mjs "$FIXTURE" "$TMPDIR" "$CHECKOUT"` for
+message and pinned tables in Chromium and WebKit at 390, 1280 and 1728 px.
+The disposable board includes long code and prose beside a compact table,
+a four-column table and a word wider than the reply box. The check covers
+fold counts, focus, selection, Reader, menus, pinned edits, quoted tables,
+quote-only pins and side scrolling. Set `CLEW_PICTURES` to a directory for screenshots.
 
 Clew asks for pin hits on the private change cursor. Topic reloads also
 invalidate the summary because they can skip the rest of the window.

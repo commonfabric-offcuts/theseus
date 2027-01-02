@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { folderState, folderTree, outlineRows } from './src/folders.mjs';
-import { byDay, shelfTotals } from './src/thread-list.mjs';
+import { byDay, shelfTotals, threadPinCounts } from './src/thread-list.mjs';
 import { listPage } from './src/thread-overview.mjs';
 
 test('folder disclosure shares the existing reader and tab key, including old marks and blocked storage', () => {
@@ -68,6 +68,7 @@ test('inclusive active list uses its own bounded cursor and carries Keep rows wi
   const page = await listPage(read, 't', 'Open', [9, 5], null, 24, true);
   assert.deepEqual(calls, [{ name: 'topic_open_dossiers', args: { topic_id: 't', limit: 24, cursor: [9, 5] } }]);
   assert.equal(page.rows[0].newest, 7);
+  assert.deepEqual(page.rows[0].menuTarget, { id: 'm', through: 7, aside: undefined, kept: true, blocked: false });
   assert.equal(page.rows[0].title, 'Still active');
   assert.equal(page.rows[0].count, 2);
   assert.deepEqual(page.next, [7, 4]);
@@ -85,4 +86,12 @@ test('finished topic pages request ten rows per fold and reject overlong respons
     };
     await assert.rejects(listPage(read, 't', group, null, null, 10), /confirm/);
   }
+});
+
+test('thread marks count only live pins with a thread on this page', () => {
+  const pins = ['message', 'dossier', 'cover', 'file', 'picture'].map(kind => ({ kind, root_id: 'one' }));
+  pins.push({ root_id: 'two', kind: 'message' }, { kind: 'page' }, { root_id: 'one', gone: true },
+    { root_id: 'two', moved: true }, { root_id: 'three', trashed: true });
+  assert.deepEqual([...threadPinCounts(pins)], [['one', 5], ['two', 1]]);
+  assert.equal(threadPinCounts([]).size, 0);
 });

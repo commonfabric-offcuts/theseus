@@ -211,7 +211,8 @@ action, reading does not form part of positional Undo.
 Mark done requires literal `done: true` and the same observed boundary on
 each target. It records a personal manual completion with the batch operation
 ID, including on a previously archived dossier. A manual completion at the
-same boundary keeps its earlier operation. A dossier in Trash refuses the set.
+same boundary keeps its earlier operation and its [original completion
+time](archived-dossier-shelf.md) if recorded. A dossier in Trash refuses the set.
 One Undo restores the changed dossiers together. For each eligible public
 dossier, the receipt maps its root ID to its [Wiki filing offer](knowledge.md)
 in `wiki_offers`. Roots without an offer are omitted.
@@ -741,8 +742,13 @@ Right-click offers Unpin on a single pin, or Unpin dossier and Unpin message
 for the pair. Each uses its own saved kind and ID and supports Undo.
 
 An actor `changes` read or actor window may include `pin_topic` for this
-reader's open topic. Core can then attach a boolean `pin_hit` to message,
-delivery and act changes. It checks current topic access and visible roots
+reader's open topic. When `topic_pin.set` changes the list, only that
+reader gets a `topic_pins` change naming the topic. Its `pin_hit` is true
+when the topic matches, even after removing the last pin. Repeating the
+same state adds no change. Pinning and unpinning send no wakes.
+
+Core can also attach a boolean `pin_hit` to message, delivery and act
+changes. It checks current topic access and visible roots
 without adding message IDs to delivery keys. This includes acknowledgements
 from `topic.read_through`, even for unloaded replies. Reactions carry the
 same signal because adding or removing a thumb can answer or reopen an Ask.

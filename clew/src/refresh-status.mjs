@@ -36,7 +36,7 @@ function label(name, phase) {
 // the words, selection, reply field, or a focused retry to advance the time.
 export function refreshLines(signal, session, views, tell) {
   const { actor } = session.bootstrap;
-  const { permitted, send } = refreshActions(signal, session, views, tell, tick);
+  const { permitted, send, coverCheck } = refreshActions(signal, session, views, tell, tick);
   const personFor = id => views().participants.find(p => actorId(p) === id);
   const phaseOf = target => refreshState(target.refresh,
     target.type === 'cover' ? target.refresh?.observed_revision : target.revision, actor, Date.now());
@@ -145,21 +145,25 @@ export function refreshLines(signal, session, views, tell) {
     cover: (host, id, cover, expired) => draw(host, cover && { ...cover, type: 'cover', id }, expired),
     pin: (host, pin) => draw(host, pinRequest(pin)),
     canAsk,
+    prepareCoverMenu(item) {
+      if (!canAsk(item, 'cover')) return coverCheck(menuTarget(item, 'cover').refresh);
+    },
     recheck() { if (lines.size) tick(); },
-    menu(doc, item, choice, latest) {
+    menu(doc, item, choice, latest, reload) {
       if (!canAsk(item, choice)) return;
       const target = menuTarget(item, choice);
       // A live completion does not have to change the words. Check both
       // the menu's original request and its revision after the access read.
       const current = () => {
         const next = latest();
-        if (!next || !canAsk(next, choice)) return false;
+        if (!next) return false;
         const candidate = menuTarget(next, choice);
-        return candidate.id === target.id && candidate.revision === target.revision &&
+        return candidate?.id === target.id && candidate.revision === target.revision &&
           candidate.refresh_revision === target.refresh_revision &&
-          candidate.refresh?.request_id === target.refresh?.request_id && candidate.refresh?.state === target.refresh?.state;
+          candidate.refresh?.request_id === target.refresh?.request_id && candidate.refresh?.state === target.refresh?.state &&
+          canAsk(next, choice);
       };
-      if (current()) return send(doc, target, current);
+      if (current()) return send(doc, target, current, reload);
     },
   };
 }

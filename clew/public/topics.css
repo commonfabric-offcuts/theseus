@@ -2,6 +2,7 @@
    Keep the reading width and insets shared with the message column. */
 #clew {
   --edge: calc((100% - clamp(656px, 100% - 624px, 900px)) / 2 + 34px);
+  --thread-close-gutter: 40px;
 }
 .clew-phone-nav, .panel-back { display: none; }
 #topic-panel, #thread-panel {
@@ -114,6 +115,12 @@
 #people { color: var(--read); }
 #people:not([hidden]) { padding-block: 2px; }
 #topic-scroll > button:not(.rail-heading) { margin-left: 86px; }
+#topic-scroll > #retry-outcomes {
+  margin-inline: var(--topic-inset) 12px;
+  max-width: calc(100% - var(--topic-inset) - 12px);
+  min-height: 44px;
+  text-align: left;
+}
 #topic-scroll, #threads {
   min-height: 0;
   overflow-y: auto;
@@ -225,7 +232,8 @@
   padding: 6px 10px;
   font-size: 14.5px;
 }
-#current-thread:empty, #threads strong:empty, #topic-list strong:empty { display: none; }
+#current-thread:empty, #current-thread .thread-flags strong:empty,
+#threads strong:empty, #topic-list strong:empty { display: none; }
 #threads strong, #topic-list strong {
   grid-column: 1;
   font-size: 13px;
@@ -300,7 +308,7 @@
 }
 
 /* The overview scrolls separately. Both rails stay reachable on desktop. */
-#thread-heading button, #back-to-thread, #close-thread, #all-threads :where(#day-list, #past-list) button {
+#thread-heading button, #back-to-thread, .thread-close, #all-threads :where(#day-list, #past-list) button {
   color: inherit;
   font-weight: 650;
   border: 0;
@@ -308,7 +316,6 @@
   background: none;
 }
 #thread-heading button:hover, #back-to-thread:hover { text-decoration: underline; }
-#thread-head { display: contents; }
 #topic-list { padding-bottom: 80px; }
 #topic-list a {
   color: var(--read);
@@ -344,22 +351,24 @@
   padding: 14px 16px;
 }
 #topic-list .rail-more { font-size: 14px; }
-#close-thread {
-  float: left;
-  margin-left: -34px;
+#thread-head {
+  display: grid;
+  grid-template-columns: 0 minmax(0, 1fr) 44px;
+  align-items: start;
+}
+#thread-head > .thread-rename { grid-column: 2 / -1; }
+.thread-close {
+  position: relative;
+  z-index: 4;
+  align-self: start;
+  justify-self: start;
   width: 30px;
-  height: 25px;
+  height: 36px;
+  font-size: 24px;
+  line-height: 1;
   color: var(--read);
 }
-#close-thread::before {
-  content: '';
-  display: inline-block;
-  width: 7px;
-  height: 7px;
-  border: solid currentColor;
-  border-width: 0 1.5px 1.5px 0;
-  transform: translateY(-3px) rotate(45deg);
-}
+#close-thread { margin-inline-start: calc(-1 * var(--thread-close-gutter)); }
 #thread-panel .rail-heading, #topic-scroll .rail-heading {
   color: var(--struct);
   font-size: 11.5px;
@@ -372,6 +381,8 @@
 .show-threads { overflow: hidden; }
 .show-threads #topic-connector { z-index: 3; }
 .show-threads :is(#thread-line, #held, #topic-title, #topic-path) { visibility: hidden; }
+/* Keep the row measured while Threads covers the reader. */
+.show-threads #thread-head { opacity: 0; }
 .show-threads #clew > .held-header { background: transparent; pointer-events: none; }
 .show-threads :is(#thread-panel, #topic-panel) { pointer-events: auto; }
 #all-threads {
@@ -404,6 +415,7 @@
 #day-list h4 { margin: 28px 0 5px; font-size: 16px; font-weight: 650; }
 #day-list h4:first-child { margin-top: 14px; }
 #all-threads :where(#day-list, #past-list) a {
+  box-sizing: border-box;
   text-decoration: none;
   display: grid;
   grid-template-columns: 60px minmax(0, 1fr) auto;
@@ -426,6 +438,28 @@
 #all-threads span { grid-row: 1; }
 #all-threads strong { grid-column: 3; grid-row: 1; font-size: 13px; font-weight: 600; }
 #all-threads strong:empty { display: none; }
+.thread-flags {
+  grid-column: 1 / -1;
+  grid-row: 2;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  line-height: 18px;
+}
+#all-threads .thread-flags { display: contents; }
+#all-threads .thread-pin { grid-column: 2; grid-row: 2; justify-self: start; }
+/* Align the stroke inside the pin glyph with the title above it. */
+.thread-flags strong:empty + .thread-pin, #all-threads .thread-pin { margin-inline-start: -4px; }
+.thread-pin {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  color: var(--read);
+  font-size: 13.5px;
+  font-weight: 400;
+  font-style: normal;
+  white-space: nowrap;
+}
 #all-threads p { margin: 0 0 5px; grid-column-end: -1; font-size: 15px; }
 #all-threads .fresh span, #all-threads [aria-current] span, #all-threads strong { color: var(--ink); font-weight: 650; }
 #all-threads .rail-more { margin-block: 16px; min-height: 44px; color: var(--read); }
@@ -443,7 +477,7 @@
     font-size: 11.5px;
   }
   #past-list .rail-heading small { font: inherit; }
-  #all-threads :where(#day-list, #past-list) a { min-height: 44px; box-sizing: border-box; }
+  #all-threads :where(#day-list, #past-list) a { min-height: 44px; }
   #all-threads #back-to-thread { min-height: 44px; }
 }
 @media (max-width: 760px) {
@@ -454,20 +488,13 @@
   #all-threads :where(#day-list, #past-list) a { margin-left: 0; grid-template-columns: 64px minmax(0, 1fr) auto; column-gap: 10px; }
   #all-threads small { text-align: left; }
   #all-threads p { grid-column-start: 1; }
-  /* Both 44px controls share the first 25px line's center. The arrow
-     occupies the reserved space immediately before the menu. */
-  #thread-head { display: block; position: relative; }
+  #clew { --phone-title-indent: 40px; }
+  #thread-head { grid-template-columns: var(--phone-title-indent) minmax(0, 1fr) 44px; }
   #close-thread {
-    position: absolute;
-    top: 0;
-    right: 44px;
-    z-index: 1;
     width: 44px;
     height: 44px;
-    margin: 0;
+    margin-inline-start: -14px;
   }
-  #thread-title { margin-top: -9.5px; padding: 9.5px 88px 0 0; }
-  #thread-title::after { top: 22px; line-height: 44px; }
 }
 
 #outline a:focus-visible, #threads a:focus-visible { outline-offset: -2px; }
@@ -706,3 +733,64 @@
     margin-inline: -14px;
   }
 }
+
+/* The title and state share one column. Only a confirmed pickup gets a mark. */
+#clew :is(#threads, #topic-active, #day-list) > [data-hands] {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 10px;
+  row-gap: 0;
+  min-height: 44px;
+  box-sizing: border-box;
+}
+#clew #day-list a[data-hands] { margin-left: 0; }
+#clew :is(#threads, #topic-active, #day-list) [data-hands] > span { grid-area: 1 / 1; }
+#clew :is(#threads, #topic-active, #day-list) [data-hands] > small {
+  grid-area: 1 / 2 / 3;
+  align-self: center;
+}
+#clew :is(#threads, #topic-active, #day-list) [data-hands] > small.message-face {
+  text-align: center;
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 22px;
+  color: var(--faceInk);
+}
+#clew :is(#threads, #topic-active, #day-list) [data-hands] > :is(strong, .thread-flags) { grid-area: 2 / 1; }
+#clew #day-list [data-hands] > .thread-flags { display: flex; }
+#clew :is(#threads, #topic-active, #day-list) [data-hands] :is(strong, .thread-flags) { overflow-wrap: anywhere; }
+#clew :is(#threads, #topic-active, #day-list) [data-hands]:not([data-hands="none"]) strong {
+  color: var(--read);
+  font-weight: 400;
+  line-height: 18px;
+}
+/* A held Ask can be read before it is answered. Its label waits for release. */
+#clew :is(#threads, #topic-active, #day-list) [data-hands="yours"] > span { color: var(--ink); }
+#clew :is(#threads, #topic-active, #day-list) [data-held="ask"] > span {
+  font-weight: 650;
+  color: var(--ink);
+}
+#clew :is(#threads, #topic-active, #day-list) [data-hands][data-away] small {
+  grid-area: 3 / 1 / auto / -1;
+  text-align: left;
+}
+#clew :is(#threads, #topic-active, #day-list) [data-held] strong {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#day-list [data-hands] p { grid-column: 1 / -1; }
+#threads [data-hands] + .rail-heading { margin-top: 18px; }
+#topic-active h2:first-child { margin-top: 0; }
+
+.hands-clear { margin: 20px 0; color: var(--ink); font-size: 20px; font-weight: 650; }
+#clew .hands-clear small {
+  display: block;
+  margin-top: 5px;
+  color: var(--read);
+  font-size: 15px;
+  font-weight: 400;
+  text-align: left;
+  white-space: normal;
+}
+#clew .hands-clear small:empty { display: none; }

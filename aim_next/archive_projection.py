@@ -82,6 +82,7 @@ def archive_page(db, actor, topic, instance, args, *, keep_starred):
         " CASE WHEN json_type(a.value,'$.done_undo_request') IS NULL"
         " THEN json_extract(a.value,'$.request.agent_id') END AS archived_by,"
         " json_extract(a.value,'$.done') AS aside_done,"
+        " json_extract(a.value,'$.done_ms') AS aside_done_ms,"
         " m.seq, m.author_id, author.kind AS author_kind,"
         " coalesce(o.key,m.seq) AS rank, coalesce(o.tie,m.seq) AS tie, coalesce(o.entry_key,m.seq) AS entry_key,"
         " " + starred + " AS starred"
@@ -128,6 +129,7 @@ def archive_page(db, actor, topic, instance, args, *, keep_starred):
             "unread": dossier_unread(db, actor, root, groups),
             **({"archived_by": row["archived_by"]} if row["archived_by"] else {}),
             **({"aside_done": json.loads(row["aside_done"])} if row["aside_done"] else {}),
+            **({"aside_done_ms": row["aside_done_ms"]} if row["aside_done_ms"] is not None else {}),
         })
         last = row
     remaining = following if at == len(candidates) and following <= 8 else None

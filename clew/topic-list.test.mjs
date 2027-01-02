@@ -17,7 +17,7 @@ function windowPage({ scope, cursor }, items = [], through = 10, more = false) {
       after_seq: items.at(-1).seq } : null };
 }
 
-function setup({ changes, page, busy = () => {} } = {}) {
+function setup({ changes, page, selected, busy = () => {} } = {}) {
   const calls = [], paints = [], errors = [];
   const api = { async view(name, args, options) {
     calls.push({ name, args, options });
@@ -29,7 +29,7 @@ function setup({ changes, page, busy = () => {} } = {}) {
     if (args.project && changes) return reply(await changes(args.windows));
     return reply({ windows: args.windows.map(w => windowPage(w)), topics: [] });
   } };
-  const list = topicList({ api, bootstrap, busy, paint: (...args) => paints.push(args),
+  const list = topicList({ api, bootstrap, busy, selected, paint: (...args) => paints.push(args),
     failed(error) { if (error) errors.push(error); } });
   return { list, calls, paints, errors, reads: () => calls.filter(call => call.name === 'workspace_topics').length };
 }
@@ -100,6 +100,56 @@ test('an actor continuation keeps the workspace for projections without advancin
   assert.equal(paints.length, 2);
   assert.equal(paints.at(-1)[0][0].unread, 4);
   assert.equal(reads(), 1);
+});
+
+test('a fresh list size refusal does not reissue the same read', async () => {
+  const { list, errors, reads } = setup({ page: () => ({ error: { code: 'VIEW_TOO_LARGE' } }) });
+  await list.show('w');
+  assert.equal(reads(), 1);
+  assert.equal(errors[0].details.error.code, 'VIEW_TOO_LARGE');
+});
+
+test('a size refusal on saved change cursors reopens from a fresh baseline', async () => {
+  const { list, calls, errors, reads } = setup({ changes: () => ({ error: { code: 'VIEW_TOO_LARGE' } }) });
+  await list.show('w');
+  await list.refresh();
+  assert.deepEqual(calls.filter(call => call.name === 'changes').map(call => Boolean(call.args.project)),
+    [false, true, false]);
+  assert.equal(reads(), 2);
+  assert.deepEqual(errors, []);
+});
+
+test('restoring a topic menu re-reads only the pages already shown at its level', async () => {
+  const page = ({ cursor }) => cursor ? { items: [row('b')], next_cursor: 'more' } :
+    { items: [row('a')], next_cursor: 'next' };
+  const previous = setup({ page });
+  await previous.list.show('w');
+  await previous.list.more();
+  const pages = previous.list.loaded();
+  assert.equal(pages, 2);
+  const { list, paints, reads, errors } = setup({ page });
+  await list.show('w', { pages });
+  assert.equal(reads(), 2);
+  assert.deepEqual(paints, [[[row('a'), row('b')], 'w', true]]);
+  assert.deepEqual(errors, []);
+  const otherLevel = setup({ page });
+  await otherLevel.list.show('w', { pages, parentFolder: 'another' });
+  assert.equal(otherLevel.reads(), 1);
+});
+
+test('a menu restores its nested level even without tab storage, then respects a collapse', async () => {
+  const folders = [{ id: 'outer', parent_id: null, name: 'Outer' },
+    { id: 'inner', parent_id: 'outer', name: 'Inner' },
+    { id: 'other', parent_id: null, name: 'Other' }];
+  const { list, paints, reads, errors } = setup({ page: ({ folder_id }) => folder_id ?
+    { items: folder_id === 'inner' ? [row('b')] : [] } : { folders, items: [] } });
+  await list.show('w', { topic: 'b', parentFolder: 'inner' });
+  assert.equal(reads(), 3);
+  assert.deepEqual(paints.at(-1)[0].find(item => item.id === 'b'),
+    { ...row('b'), parentFolder: 'inner', depth: 2 });
+  await list.toggle('outer');
+  assert.equal(paints.at(-1)[0].some(item => item.id === 'b'), false);
+  assert.deepEqual(errors, []);
 });
 
 test('a failed next page leaves both changes and page cursor available for retry', async () => {
@@ -189,6 +239,33 @@ test('a truncated tree uses a flat list from the first page through the last cur
     { workspace_id: 'w', limit: 20, cursor: 'older' },
   ]);
   assert.deepEqual(paints.at(-1)[0].map(row => row.id), ['a','b','c']);
+});
+
+test('discovery reads one combined baseline and reconciles only on the next refresh', async () => {
+  const calls = [], errors = [], rechecks = [];
+  const api = { async view(name, args) {
+    if (name === 'workspace_topics') return { instance_id: 'board', items: [row('a', 0, args.workspace_id)] };
+    assert.equal(name, 'changes');
+    calls.push(args.windows.map(w => [w.scope.kind, w.cursor?.after_seq]));
+    // A follow committed at 11 is already in the baseline. No key remains.
+    return { instance_id: 'board', windows: args.windows.map(w => windowPage(w, [], 11)), topics: [] };
+  } };
+  const list = topicList({ api, bootstrap, busy() {}, paint() {},
+    first() { calls.push('list'); return { id: 'w' }; },
+    lookup(id, fromFirst) { assert.equal(fromFirst, id === 'w'); return { id, title: id }; },
+    changes(keys, recheckCounts) { assert.deepEqual(keys, []); rechecks.push(recheckCounts); },
+    failed(error) { if (error) errors.push(error); },
+  });
+  await list.show();
+  assert.deepEqual(calls, ['list', [['workspace', undefined], ['actor', undefined]]]);
+  assert.deepEqual(rechecks, [false]);
+  await list.refresh();
+  assert.deepEqual(calls[2], [['workspace', 11], ['actor', 11]]);
+  await list.refresh();
+  await list.show('east');
+  await list.refresh();
+  assert.deepEqual(errors, []);
+  assert.deepEqual(rechecks, [false, true, false, false, false]);
 });
 
 test('folder presses supersede quiet retries, close immediately and ignore a late page', async () => {
@@ -363,4 +440,69 @@ test('a receipt during a refused first load does not restart the exhausted read 
   assert.equal(reads(), 2);
   assert.equal(paints[0][0][0].unread, 2);
   assert.equal(errors.length, 1);
+});
+
+test('closed folders can be found from a deep link or a previously loaded topic without another read', async () => {
+  const { list, reads } = setup({
+    page({ folder_id }) {
+      if (folder_id) return { items: folder_id === 'inner' ? [{ ...row('b'), home: 'inner' }] : [] };
+      return { items: [row()], selected_home: { topic_id: 'deep', home: 'inner' },
+        folders: [{ id: 'outer', parent_id: null, name: 'Garden' },
+          { id: 'inner', parent_id: 'outer', name: 'Notes' }] };
+    },
+  });
+  await list.show('w');
+  assert.deepEqual(list.ancestors('deep').map(folder => folder.id), ['inner', 'outer']);
+  assert.equal(list.path('deep'), 'w / Garden / Notes');
+  assert.deepEqual(list.ancestors('a'), []);
+  assert.equal(reads(), 1);
+  await list.toggle('outer');
+  await list.toggle('inner');
+  list.toggle('outer');
+  assert.deepEqual(list.ancestors('b').map(folder => folder.id), ['inner', 'outer']);
+  assert.equal(reads(), 3);
+  list.clear();
+  assert.deepEqual(list.ancestors('deep'), []);
+});
+
+test('same-outcome Search finds an unopened home without replacing loaded pages or accepting a late selection', async () => {
+  let selected = 'harbor';
+  const held = Promise.withResolvers();
+  const { list, calls, errors, reads, paints } = setup({
+    selected: () => selected,
+    async page({ selected_topic_id: id, cursor }) {
+      if (cursor) return { items: [row('last')] };
+      if (id === 'late') await held.promise;
+      return { items: [row('harbor')], next_cursor: 'next',
+        selected_home: { topic_id: id, home: id === 'harbor' ? null : 'garden' },
+        folders: [{ id: 'garden', parent_id: null, name: 'Garden' }] };
+    },
+  });
+  await list.show('w');
+  await list.more();
+  selected = 'last';
+  await list.show('w');
+  assert.equal(reads(), 2, 'a loaded row needs no read');
+  selected = 'trail';
+  await list.show('w');
+  assert.equal(list.path('trail'), 'w / Garden');
+  assert.equal(reads(), 3);
+  const read = calls.at(-1);
+  assert.equal(read.options.readClass, 'background');
+  assert.deepEqual(read.args, { workspace_id: 'w', limit: 1, scope: 'root',
+    order_scope: 'level', selected_topic_id: 'trail' });
+  await list.show('w');
+  assert.equal(reads(), 3);
+  selected = 'late';
+  const pending = list.show('w');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(reads(), 4);
+  selected = 'trail';
+  await list.show('w');
+  held.resolve();
+  await pending;
+  assert.equal(list.path('trail'), 'w / Garden');
+  assert.deepEqual(list.ancestors('late'), []);
+  assert.deepEqual(paints.at(-1)[0].filter(item => item.id).map(item => item.id), ['harbor', 'last']);
+  assert.deepEqual(errors, []);
 });

@@ -154,6 +154,54 @@ test('a menu retry cannot follow a live completion during its permission read', 
   controller.abort();
 });
 
+test('cover menus recheck a quiet act after permission, including an opener outside the live map', async () => {
+  for (const paged of [false, true]) for (const completed of [false, true]) {
+    const controller = new AbortController();
+    const view = { topic: { id: 'garden' }, participants: [agent] };
+    const id = 'root-' + paged + '-' + completed, calls = [], writes = [];
+    const item = { id, acts: { cover_revision: 2, cover_refresh_revision: 4,
+      cover_refresh: { ...asked, phase: 'quiet' } } };
+    const result = { instance_id: bootstrap.instance_id, topic_id: 'garden',
+      items: [{ message_id: id, cover_refresh_eligible: true, cover_revision: 2 }] };
+    const { promise, resolve } = Promise.withResolvers();
+    const api = {
+      view(name, args, options) {
+        calls.push([name, args.message_ids, options.readClass]);
+        return options.readClass === 'background' ? result : promise;
+      },
+      async command(envelope) {
+        writes.push(envelope);
+        return { ...envelope, recorded: true, status: 'committed', result: { refresh_revision: 5, refresh: asked } };
+      },
+    };
+    const storage = new Map();
+    const doc = { defaultView: { localStorage: { getItem: k => storage.get(k),
+      removeItem: k => storage.delete(k), setItem: (k, v) => storage.set(k, v) } }, querySelectorAll: () => [] };
+    configureCoverRefresh(() => ({ bootstrap, api, changed() {} }));
+    const lines = refreshLines(controller.signal, { api, bootstrap }, () => view, assert.fail);
+    if (paged) await lines.prepareCoverMenu(item);
+    else {
+      assert.equal(lines.canAsk(item, 'cover'), false);
+      await new Promise(done => setImmediate(done));
+    }
+    assert.equal(lines.canAsk(item, 'cover'), true);
+    let live = item, opener = item, reads = 0;
+    const reload = paged && (async () => { reads++; opener = live; return true; });
+    const pending = lines.menu(doc, item, 'cover', () => paged ? opener : live, reload);
+    assert.deepEqual(calls, ['background', 'foreground'].map(kind => ['dossier_selection', [id], kind]));
+    assert.equal(reads, 0);
+    if (completed) live = { id, acts: { cover_revision: 2, cover_refresh_revision: 5,
+      cover_refresh: { ...asked, state: 'completed', completion: 'unchanged',
+        completed_ms: Date.now(), expires_ms: Date.now() + 24 * hour } } };
+    resolve(result);
+    await pending;
+    assert.equal(reads, Number(paged));
+    assert.deepEqual(writes.map(request => [request.kind, request.target.message_id, request.expected.cover_revision]),
+      completed ? [] : [['stack.cover_refresh', id, 2]]);
+    controller.abort();
+  }
+});
+
 test('a reader cannot send a retry after the off-roster writer loses topic access', async () => {
   const controller = new AbortController();
   const notices = [], calls = [];

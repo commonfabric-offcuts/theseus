@@ -131,6 +131,9 @@ async function exercise(engine, browser, width) {
     await shot('2-lit');
     await page.keyboard.press('Tab');
     await card.focus();
+    // Exercise keyboard navigation. WebKit can keep pointer modality on focus().
+    await page.keyboard.press('Home');
+    assert(await card.evaluate(el => document.activeElement === el));
     await outline(true);
     await shot('2-focus');
     const ring = line(bubble).locator('.message-face');
@@ -182,7 +185,12 @@ async function exercise(engine, browser, width) {
     const retry = line(bubble).locator('button');
     await retry.evaluate(button => { button.focus(); window.quietButton = button; window.quietCover = document.querySelector('.cover-stands'); });
     await remote('note');
-    await page.waitForFunction(() => !window.quietCover.isConnected);
+    // Older Playwright versions compile waitForFunction predicates with eval,
+    // which the served page's content security policy disallows.
+    for (const end = Date.now() + 7000; await page.evaluate(() => window.quietCover.isConnected);) {
+      assert(Date.now() < end, 'quiet cover still connected');
+      await new Promise(done => setTimeout(done, 50));
+    }
     await frames();
     assert(await retry.evaluate(button => button === window.quietButton && document.activeElement === button));
     await actions();
@@ -258,6 +266,8 @@ async function exercise(engine, browser, width) {
     await remote('advance 21');
     await page.clock.fastForward(21 * 60_000);
     await expect(bubble, 'quiet', 'No answer from worker yet');
+    // Let outstanding visit writes settle before the fixture reads the workspace revision.
+    await page.waitForLoadState('networkidle');
     await remote('close');
     await line(bubble).locator('button').waitFor({ state: 'detached' });
     await bubble.locator('.refresh-line[data-phase=quiet]').waitFor();
