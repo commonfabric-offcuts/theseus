@@ -1,3 +1,4 @@
+import { pieceFailed } from './recovery.mjs';
 import { fileDossierKey } from '../../web/pane-keys.mjs';
 import { rails, threadId } from './menu-targets.mjs';
 import { menuNote } from './menu-recovery.mjs';
@@ -59,10 +60,10 @@ export function mountMenus(page, signal, session, actions) {
       loading = live = null;
     }
     if (!press || signal.aborted || page.hidden || doc.hidden) return;
-    const { anchor, point, invoke, retryable, retried, read, keyboard } = press;
+    const { anchor, point, invoke, retryable, retried, read, keyboard, intended } = press;
     const retry = retryable && !retried ? () => {
       returnFocus?.focus({ preventScroll: true });
-      request(anchor, invoke, { point, retryable, retried: true, read, keyboard });
+      request(anchor, invoke, { point, retryable, retried: true, read, keyboard, intended });
     } : null;
     note = menuNote(anchor, point, true, retry, actions.keepDraft);
     if (retry && keyboard && keyboard === doc.activeElement) {
@@ -70,11 +71,11 @@ export function mountMenus(page, signal, session, actions) {
       note.querySelector('button').focus({ preventScroll: true });
     }
   }
-  function request(anchor, invoke, { point, retryable, retried, read, keyboard, expires = win.performance.now() + 5000 } = {}) {
+  function request(anchor, invoke, { point, retryable, retried, read, keyboard, intended, expires = win.performance.now() + 5000 } = {}) {
     forget();
     if (!current()) return explain('Checking your access. Try again shortly.');
     if (!anchor.isConnected) return explain('The list changed. Open actions again.');
-    const press = pending = { anchor, invoke, point, retryable, retried, read, keyboard, expires };
+    const press = pending = { anchor, invoke, point, retryable, retried, read, keyboard, intended, expires };
     press.origin = anchor.getBoundingClientRect();
     const left = expires - win.performance.now();
     opening = win.setTimeout(() => { note = menuNote(anchor, point, false); }, Math.max(0, left - 4000));
@@ -124,7 +125,21 @@ export function mountMenus(page, signal, session, actions) {
       lit = messages = topics = tools = null;
     }
     if (ready) mount(ready);
-    else void loadMenus().then(mount, () => { if (loading === attempt) failed(); });
+    else void loadMenus().then(mount, async () => {
+      if (loading !== attempt) return;
+      // Keep the original deadline and cancellation while checking the build.
+      // Only a confirmed change can replace Retry with a return to this view.
+      const press = pending;
+      const updated = press?.intended && await session.updated().catch(() => false);
+      if (loading !== attempt) return;
+      if (!updated || pending !== press || !current() || doc.hidden ||
+          win.performance.now() >= press.expires) return failed();
+      forget();
+      retryNumber++;
+      attempt.abort();
+      loading = null;
+      pieceFailed('Menu', signal, press.intended);
+    });
   }
   function open(event, key) {
     if (signal.aborted || page.hidden || event.defaultPrevented) return;
@@ -148,6 +163,9 @@ export function mountMenus(page, signal, session, actions) {
     const id = identity(), revision = messages?.get(id)?.revision;
     event.preventDefault();
     if (!id) return explain('Open the thread first to use its actions.');
+    const intended = { id, rail: rail?.id, topic: rail?.dataset.topicId, thread: rail?.dataset.threadId };
+    if (intended.topic) Object.assign(intended, actions.topicPlace(rail));
+    if (key === 'reader' && card) intended.name = 'Reader';
     request(rail ?? card, ({ retried, expires }) => {
       if (!retried && type === 'keydown' && target !== doc.activeElement) return;
       if (!target.isConnected || !page.contains(target) || target.closest('[hidden], [inert]') ||
@@ -157,7 +175,7 @@ export function mountMenus(page, signal, session, actions) {
       }
       live.invoke({ target, type, clientX, clientY, expires, retried, preventDefault() {} }, key);
     }, { point: type === 'contextmenu' ? { x: clientX, y: clientY } : null,
-      keyboard: type === 'keydown' ? target : null, retryable: !key });
+      keyboard: type === 'keydown' ? target : null, retryable: !key, intended });
   }
   function dismiss() {
     cancelHold();
@@ -174,7 +192,7 @@ export function mountMenus(page, signal, session, actions) {
     const focus = selected();
     request(source ?? doc.getElementById('messages'), () => {
       if (selected() === focus && (key === 'close-thread' || messages?.get(id) === prior)) live.finish(id, key, source, row);
-    });
+    }, { intended: { id } });
   }
   const selected = () => doc.getElementById('messages').dataset.threadId;
   for (const id of ['close-thread', 'held-close-thread']) {
@@ -251,7 +269,7 @@ export function mountMenus(page, signal, session, actions) {
       if (next?.revision === item.revision && next.reactions?.version === item.reactions?.version &&
           chip.isConnected && page.contains(chip) && card.dataset.id === id && chip.dataset.emoji === emoji &&
           chip.getAttribute('aria-pressed') === pressed && !chip.closest('[hidden], [inert]')) chip.click();
-    });
+    }, { intended: { id } });
   }, { signal });
   const narrow = win.matchMedia('(max-width: 760px)');
   let hold, held;
@@ -326,11 +344,25 @@ export function mountMenus(page, signal, session, actions) {
       if (doc.activeElement !== card || card.dataset.id !== id) return;
       live.light(card);
       card.querySelector('.message-bar button:enabled')?.focus();
-    });
+    }, { intended: { id } });
   }, { signal });
   if (ready) start();
   return {
     start, dismiss,
+    resume(piece, row) {
+      const target = piece.rail || piece.thread ? [...doc.querySelectorAll(rails)].find(node =>
+        piece.rail ? node.id === piece.rail : node.dataset.threadId === piece.thread) : row;
+      if (!target) return;
+      const show = () => {
+        if (!current() || !target.isConnected) return;
+        if (piece.name === 'Reactions') {
+          live.light(target);
+          target.querySelector('[data-action=react]:enabled')?.click();
+        } else live.invoke({ target, type: 'keydown', preventDefault() {} });
+      };
+      if (live) show();
+      else request(target, show, { intended: piece, retryable: true });
+    },
     more(event, card) {
       if (live) return live.more(event, card);
       if (!current() || event.defaultPrevented) return;
@@ -342,7 +374,7 @@ export function mountMenus(page, signal, session, actions) {
             messages?.get(id)?.revision === revision) {
           live.more({ target, currentTarget, type, clientX, clientY, preventDefault() {} }, card);
         }
-      }, { retryable: true });
+      }, { retryable: true, intended: { id } });
     },
     get open() { return !!pending || !!live?.open; },
     light(card, tapped) {
@@ -352,7 +384,7 @@ export function mountMenus(page, signal, session, actions) {
         const id = card.dataset.id, revision = messages?.get(id)?.revision;
         request(card, () => {
           if (card.dataset.id === id && messages?.get(id)?.revision === revision) live.light(card);
-        }, { retryable: true });
+        }, { retryable: true, intended: { id } });
       }
     },
     controls(card, item) {

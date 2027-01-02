@@ -415,12 +415,32 @@ export function mountOutline(session, signal, openTopic, expired, listFailed) {
       if (!current) get('messages').removeAttribute('aria-busy');
     },
   });
+  async function showRail(id, returning) {
+    // The selected outcome can differ from the topic in the reading column.
+    const workspace = returning?.piece.workspace ?? id;
+    if (workspace) directory.select(workspace);
+    await list.show(workspace, returning?.piece);
+    if (!returning?.current() || workspace !== list.id) return;
+    const { piece } = returning;
+    if (piece.name === 'New topic') return creation.restore(piece);
+    // Wait for the original level and its links before opening the menu.
+    // A missing row must not substitute the current topic or another alias.
+    const link = links.get(key({ id: piece.topic, parentFolder: piece.parentFolder }));
+    if (!link || link.hasAttribute('data-conversation')) return;
+    reveal(link);
+    link.scrollIntoView({ block: 'nearest' });
+    menus?.resume(piece, link);
+  }
   retry.addEventListener('click', () => {
     if (retry.getAttribute('aria-disabled') !== 'true') void list.retry();
   }, { signal });
   more.addEventListener('click', () => loadMore(more), { signal });
   return {
     get workspace() { return list.id; },
+    topicPlace(link) {
+      const row = choices.find(item => links.get(key(item)) === link);
+      if (row) return { workspace: row.workspace_id, parentFolder: row.parentFolder, pages: list.loaded(row.parentFolder) };
+    },
     summaryCounts(id, collect) {
       summary = collect ? { id, collect } : null;
       paintCounts();
@@ -430,7 +450,7 @@ export function mountOutline(session, signal, openTopic, expired, listFailed) {
       menus.topics(choices);
       visit.addEventListener('abort', () => { if (menus === next) menus = null; }, { once: true });
     },
-    select(id, summary) {
+    select(id, summary, returning) {
       returnAfterHome = null;
       creation.dismiss();
       close();
@@ -439,8 +459,7 @@ export function mountOutline(session, signal, openTopic, expired, listFailed) {
       mark(id);
       if (summary) {
         reading = summary;
-        directory.select(summary);
-        return list.show(summary);
+        return showRail(summary, returning);
       }
       if (selected) {
         const name = selected.firstChild.textContent;
@@ -450,7 +469,7 @@ export function mountOutline(session, signal, openTopic, expired, listFailed) {
       if (!id) {
         get('messages').removeAttribute('aria-busy');
         text(get('reader-status'), links.size ? 'Choose a topic.' : '');
-        return list.show();
+        return showRail(null, returning);
       }
     },
     clear() {
@@ -478,11 +497,10 @@ export function mountOutline(session, signal, openTopic, expired, listFailed) {
         if (button?.getAttribute('aria-expanded') === 'false') return button;
       }
     },
-    show(id) {
+    show(id, returning) {
       reading = id;
-      directory.select(id);
       if (list.id === id) breadcrumb();
-      return list.show(id);
+      return showRail(id, returning);
     },
     refresh: list.refresh,
   };

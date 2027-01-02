@@ -1,3 +1,4 @@
+import { beforePreload } from './check-cold.mjs';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
@@ -60,6 +61,7 @@ async function check(browser, width, { origin, instance, ask, second, preview, a
   assert.match(instance, /^synthetic-/);
   const page = await browser.newPage({ viewport: { width, height: width === 390 ? 844 : 900 }, colorScheme: 'dark' });
   const requests = [], assets = [], errors = [];
+  await beforePreload(page);
   page.setDefaultTimeout(6500);
   page.on('pageerror', error => errors.push(error.message));
   page.on('request', request => {

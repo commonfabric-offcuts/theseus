@@ -1,3 +1,5 @@
+import { warmPieces } from './pieces.mjs';
+import { latestPress, pieceFailed, reopen, takeReturn, watchPieces } from './recovery.mjs';
 import { offerPins } from './pins-load.mjs';
 import { afterPaint } from '../../web/after-paint.mjs';
 import { mountOutline } from './outline.mjs';
@@ -103,19 +105,20 @@ async function openForYou() {
   if (forYouButton.getAttribute('aria-busy') === 'true' || forYouButton.hidden ||
       session.api.peopleChecking || !visit) return;
   const { signal } = visit;
+  const requested = latestPress(signal, forYouButton);
   forYouButton.setAttribute('aria-busy', 'true');
   try {
     const module = await import('./for-you.mjs');
-    signal.throwIfAborted();
+    if (!requested()) return;
     forYou = await module.openForYou({
-      parent: page, opener: forYouButton, session, workspace: forYouWorkspace, visit: signal,
+      requested, parent: page, opener: forYouButton, session, workspace: forYouWorkspace, visit: signal,
       navigate: href => navigate(new URL(href, location.href).href), replyTo: writeForYouReply,
       usable: () => !session.api.peopleChecking && !page.hidden,
       panelRead: waiting.panelRead, answered: answeredForYou, loaded: id => forYouMessages?.get(id),
       snoozed: () => readWaitingCount('foreground'),
     });
   } catch {
-    if (!signal.aborted) status.textContent = 'Couldn’t open For you. Try again.';
+    if (requested()) pieceFailed('For you', signal);
   } finally {
     forYouButton.removeAttribute('aria-busy');
   }
@@ -241,7 +244,7 @@ function requestSearch(origin, button, { dialog, signal }) {
   }).catch(() => {
     if (search !== pending) return;
     cancel();
-    status.textContent = "Some results couldn't load";
+    pieceFailed('Search', signal);
     if (available()) button.focus({ preventScroll: true });
   });
 }
@@ -338,14 +341,23 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed, sent
     get('load-error').hidden = true;
     page.hidden = Boolean(api.peopleChecking);
   }
+  const returning = takeReturn(bootstrap);
+  if (returning?.writing) write = true;
+  const sidebar = returning?.piece.name === 'New topic' || returning?.piece.name === 'Menu' && returning.piece.topic
+    ? { piece: returning.piece, current: latestPress(signal) } : null;
+  watchPieces(page, session, signal, async () => {
+    if (teamCards?.canClose() === false || forYou && !await forYou.keep() || keepReply && !await keepReply()) return false;
+    rememberPlace?.();
+    return !signal.aborted && location.href === visitURL;
+  });
   const query = new URLSearchParams(location.search);
-  const topicId = query.get('topic'), messageId = query.get('message');
+  const topicId = query.get('topic'), messageId = query.get('message') || returning?.thread;
   const topicOnly = !!topicId && !messageId && history.state?.clewTopic === topicId;
   messages.setAttribute('aria-busy', 'true');
   status.textContent = '';
   const summary = !topicId && query.get('outcome');
   if (summary) page.dataset.summary = summary;
-  outline.select(topicId, summary);
+  outline.select(topicId, summary, sidebar);
   window.scrollTo(0, 0);
   const failed = error => {
     if (signal.aborted) return;
@@ -369,7 +381,7 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed, sent
         readFailure(error).code === 'VIEW_TOO_LARGE') outline.show();
   };
   const threadRows = new WeakMap();
-  const menus = mountMenus(page, signal, session, { threadRows,
+  const menus = mountMenus(page, signal, session, { threadRows, topicPlace: outline.topicPlace,
     async keepDraft() {
       if (teamCards?.canClose() === false || forYou && !await forYou.keep()) return false;
       if (signal.aborted || !topicWriter) return !signal.aborted;
@@ -388,9 +400,13 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed, sent
   if (!topicId) {
     offerForYou(summary || null, signal);
     menus.start();
+    if (returning && !sidebar) afterPaint(window, () => { if (!signal.aborted) void reopen(returning.piece, null, menus, signal); });
     if (!summary) return;
     const start = async () => {
-      const { mountSummary } = await import('./summary.mjs');
+      const { mountSummary } = await import('./summary.mjs').catch(error => {
+        pieceFailed('Summary', signal);
+        throw error;
+      });
       if (signal.aborted) return;
       reload = mountSummary(session, summary, signal, failed, outline.summaryCounts, notice.clear);
       return reload();
@@ -401,7 +417,7 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed, sent
   }
   const place = readingPlace(messages, bootstrap, topicId, signal, transfer?.place);
   rememberPlace = place.remember;
-  const selection = replyTarget(bootstrap, topicId, messageId || place.replyId);
+  const selection = replyTarget(bootstrap, topicId, returning && place.replyId || messageId || place.replyId);
   if (topicOnly) selection.id = null;
   let writer;
   if (!session.windowView) knowledge = knowledgePage(page, signal, session, {
@@ -410,6 +426,7 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed, sent
   if (!session.windowView) team = teamPage(page, signal, session, {
     topicId, refresh, dismissMenus: menus.dismiss, mountPhoneNav, cancelPendingSearch,
     message: actor => writer?.message(actor), navigate: href => navigate(href),
+    restoreCards: returning?.piece.name === 'Team cards' && history.state?.clewTeam,
   });
   const paint = mountCards(messages, signal, { ...session, refresh, place, topicOnly, closed, threadRows,
     away: (topic, root) => session.windows?.away(topic, root) }, outline.refresh, {
@@ -491,8 +508,13 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed, sent
       // On reload restore only the top page. Otherwise a tab and Settings
       // each make the other inert, leaving the reading column blank.
       if (!history.state?.clewSettings) restoreTab();
-      menus.start();
-      if (!session.windowView) outline.show(views.topic.workspace_id);
+      if (closed?.result || session.windowView) menus.start();
+      const restore = returning && (!returning.thread || returning.thread === thread?.id);
+      if (!session.windowView) outline.show(views.topic.workspace_id, restore ? sidebar : null);
+      if (restore && !sidebar) {
+        if (returning.piece.name === 'Pinned' && pins) void pins.open(returning.piece.key, { focusTitle: true });
+        else void reopen(returning.piece, room, menus, signal);
+      }
     });
     signal.addEventListener('abort', cancel, { once: true });
     if (session.windows?.away(topicId, thread?.id)) {
@@ -539,6 +561,23 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed, sent
     });
     keepReply = async () => (!room.keep || await room.keep()) && writer.keep();
     session.windowView?.bind(room);
+    // A writer can recover through Retry after its initial promise failed.
+    // Queue the first hint only after a painted, writable thread exists.
+    if (thread?.messages.length && !session.windowView) {
+      const ready = new MutationObserver(schedule);
+      function schedule() {
+        if (reply.dataset.journal !== 'ready') return;
+        ready.disconnect();
+        const cancel = afterPaint(window, () => {
+          if (!signal.aborted && !page.hidden && reply.dataset.journal === 'ready' &&
+              messages.querySelector('.message-card')) void warmPieces(document, life.signal);
+        });
+        signal.addEventListener('abort', cancel, { once: true });
+      }
+      ready.observe(reply, { attributeFilter: ['data-journal'] });
+      signal.addEventListener('abort', () => ready.disconnect(), { once: true });
+      schedule();
+    }
     writer.ready.then(() => {
       if (replyTo && !signal.aborted) get('inline-writing-body')?.focus();
       timing?.report(session, signal, opening);

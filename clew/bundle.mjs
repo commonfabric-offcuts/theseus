@@ -1,7 +1,8 @@
 // Use the pinned tools/web-bundle installation. Resolve only source files,
 // never the startup archive or the stamped facades on the running server.
 import { createRequire } from 'node:module';
-import { readFile, writeFile } from 'node:fs/promises';
+import { pieces } from './src/pieces.mjs';
+import { readFile, readdir, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 
 const { rollup } = createRequire(new URL('../tools/web-bundle/package.json', import.meta.url))('rollup');
@@ -107,6 +108,15 @@ for (const name of ['app.mjs', 'sign-in.mjs']) {
           originalUI.test(path) || (path.endsWith('?edit') && chunk !== edit)))) {
       console.error(result.output.map(chunk => [chunk.fileName, chunk.imports, chunk.dynamicImports]));
       throw new Error('Unexpected Clew module graph for ' + name);
+    }
+    if (app) {
+      const assets = new URL('./public/', import.meta.url);
+      const html = await readFile(new URL('index.html', assets), 'utf8');
+      const styles = (await readdir(assets)).filter(file => file.endsWith('.css') && !html.includes('href="/' + file + '"'));
+      const modules = result.output.filter(chunk => chunk !== entry).map(chunk => chunk.fileName);
+      if (pieces.slice().sort().join() !== [...modules, ...styles].sort().join()) {
+        throw new Error('Update the Clew preload list to match the lazy modules and styles');
+      }
     }
     for (const chunk of result.output) {
       const output = new URL('./public/' + chunk.fileName, import.meta.url);
