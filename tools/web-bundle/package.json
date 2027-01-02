@@ -6,6 +6,10 @@
     "check": "node bundle.mjs --check"
   },
   "devDependencies": {
+    "acorn": "8.15.0",
+    "acorn-walk": "8.3.4",
+    "eslint-scope": "8.4.0",
+    "globals": "16.3.0",
     "rollup": "4.68.9"
   }
 }
