@@ -70,8 +70,13 @@ class OpeningReads(PipelineCase):
         for expected in (required, dict(required, marks=full["marks"]), previous, full):
             with self.subTest(fields=list(expected)):
                 self.assert_fits(expected)
-        self.assert_fits(previous, len(_json(full).encode()) - 1)
-        self.assert_fits(dict(required, marks=full["marks"]), len(_json(previous).encode()) - 1)
+        # The empty recent list yields before any existing field. Check
+        # each old byte boundary separately with the list removed.
+        feed = dict(full["feed"])
+        self.assertEqual(feed.pop("done_recent"), [])
+        self.assert_fits(dict(full, feed=feed), len(_json(full).encode()) - 1)
+        self.assert_fits(previous, len(_json(dict(full, feed=feed)).encode()) - 1)
+        self.assert_fits(dict(required, marks=full["marks"]), len(_json(dict(previous, feed=feed)).encode()) - 1)
 
     def test_marks_continue_after_the_first_page_and_can_be_omitted_alone(self):
         self.committed(self.save_draft("draft", {"kind": "topic", "id": "t1"}, "t1", "x" * 96000))

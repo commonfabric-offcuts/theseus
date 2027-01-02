@@ -251,17 +251,25 @@ def _value(kind, args):
     return {"into": into}
 
 
+def _new_done(through, done):
+    # The identity is compared exactly on a choice acknowledgement. The act's
+    # own time can advance later as that acknowledgement moves the boundary.
+    return {"through": through, "done": done, "done_ms": _now_ms()}
+
+
 def _manual_done(prior, through, operation_id):
     """Keep a repeated mark's identity and a delegated archive's original attribution."""
     existing = prior.get("done") or {}
     if existing.get("manual") and prior["through"] == through:
         # An acknowledgement can advance the revision of this same action.
-        done, undo_request = existing, prior.get("done_undo_request")
+        value = {"through": through, "done": existing}
+        if "done_ms" in prior:
+            value["done_ms"] = prior["done_ms"]
+        undo_request = prior.get("done_undo_request")
     else:
-        done = {"manual": True, "operation_id": operation_id}
+        value = _new_done(through, {"manual": True, "operation_id": operation_id})
         undo_request = ({"through": prior["through"], "request": prior["request"]}
                         if "request" in prior else None)
-    value = {"through": through, "done": done}
     if prior["through"] == through and "request" in prior:
         value["request"] = prior["request"]
     return value, undo_request
@@ -301,6 +309,8 @@ def _shown(kind, row):
             shown["aside_keep"] = True
         if value.get("done"):
             shown["aside_done"] = value["done"]
+            if "done_ms" in value:
+                shown["aside_done_ms"] = value["done_ms"]
         # A reader can mark an agent archive Done. Its request then credits
         # the archive Undo will restore, not the current Done.
         if by and not value.get("done_undo_request"):
@@ -1184,7 +1194,8 @@ def stack_positions(db, actor, items, *, context=None):
                                **({"member_count": member_count} if below and member_count is not None else {}),
                                **({"joined_source_id": source} if source else {}),
                                **{field: acts[field] for field in
-                                  ("answered_choices", "answered_choices_at_ms", "archived_by", "aside_keep", "aside_done", "aside_until_ms") if field in acts},
+                                  ("answered_choices", "answered_choices_at_ms", "archived_by", "aside_keep",
+                                   "aside_done", "aside_done_ms", "aside_until_ms") if field in acts},
                                "root_id": root, "through": through, "aside_revision": acts["aside_revision"],
                                "name": acts["name"], "name_revision": acts["name_revision"], "join_revision": acts["join_revision"],
                                "placed": acts["placed"], "place_revision": acts["place_revision"],
@@ -1441,10 +1452,12 @@ class Stacks:
         revision = (latest["revision"] if latest else 0) + 1
         proof = {"id": request, "revision": current_revision, "authorized_revision": grant_revision, "quote": body, "agent_id": actor}
         cleared_new = self._clear_archive_new(db, reader, message, through, receipt_actor=actor)
-        value = {"through": through, "request": proof}
+        value = {"through": through}
         if args.get("done"):
-            value["done"] = {"manual": True, "operation_id": envelope["operation_id"]}
-        version = self._record_act(db, "aside", message, reader, actor, value, revision, tell=False)
+            value = _new_done(through, {"manual": True, "operation_id": envelope["operation_id"]})
+        value["request"] = proof
+        version = self._record_act(db, "aside", message, reader, actor, value, revision, tell=False,
+                                   at_ms=value.get("done_ms"))
         self._change(db, "actor", reader, "acts", topic["id"], version)
         self._change(db, "actor", reader, "waiting", topic["id"], version)
         result = {"message_id": root, "topic_id": topic["id"], "reader_id": reader, "archived_by": actor,
@@ -1585,7 +1598,8 @@ class Stacks:
             track_audience = message["private_to"] is None and dossier_wakes.enabled(db, topic["workspace_id"])
             if track_audience:
                 former_root = dossier_wakes.public_root(db, message["id"])
-        version = self._record_act(db, kind, message, owner, actor, recorded, revision, order=update_order)
+        version = self._record_act(db, kind, message, owner, actor, recorded, revision, order=update_order,
+                                   at_ms=value.get("done_ms"))
         affected = [{"kind": "acts", "id": message["topic_id"], "version": version}]
         if track_audience:
             current_root = dossier_wakes.public_root(db, message["id"])

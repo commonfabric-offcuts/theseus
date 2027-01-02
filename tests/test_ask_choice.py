@@ -188,20 +188,67 @@ class AskChoiceCase(fixtures.ReaderCase):
         self.assertEqual(self.archive_roots(), [])
 
     def test_manual_done_uses_the_existing_choice_acknowledgement_rule(self):
+        self.check_done_across_midnight(legacy=False)
+
+    def test_first_acknowledgement_of_an_undated_done_keeps_it_undated(self):
+        self.check_done_across_midnight(legacy=True)
+
+    def check_done_across_midnight(self, *, legacy):
+        midnight = 1_798_848_000_000  # 2027-01-02 UTC
         ask = self.ask()
         chosen = self.committed(self.choose(ask, 0))
         self.assertNotIn("archived", chosen)
         reply = chosen["choice"]["reply_id"]
         through = self.sql("SELECT seq FROM messages WHERE id=?", (reply,))[0][0]
-        self.committed(self.command("stack.aside", {"through": through, "done": True}, {"message_id": ask},
-                                    {"aside_revision": 0}, op="manual-after-choice"))
-        self.committed(self.command("message.post", {"body": "Thank you for checking.", "reply_to": reply,
-                                     "intent": "tell", "addressees": ["owner"],
-                                     "reply_without_quote": "A short acknowledgement."}, {"topic_id": "t1"}, actor="agent-a"))
-        archived = self.store.view("owner", "dossier_archive", {"topic_id": "t1"})["items"][0]
+        target = {"message_id": ask}
+        done = {"manual": True, "operation_id": "manual-after-choice"}
+
+        def mark(boundary, revision, op):
+            return self.command("stack.aside", {"through": boundary, "done": True}, target,
+                                {"aside_revision": revision}, op=op)
+
+        with mock.patch("aim_next.stacks._now_ms", return_value=midnight - 1):
+            first = mark(through, 0, done["operation_id"])
+        self.assertEqual(self.committed(first)["done"], done)
+        if legacy:
+            # Reconstruct a pre-upgrade aside before the first acknowledgement.
+            self.sql("UPDATE message_acts SET value=json_remove(value,'$.done_ms') "
+                     "WHERE message_id=? AND kind='aside' AND owner='owner'", (ask,))
+        else:
+            self.assertEqual(first["result"].get("done_ms"), midnight - 1)
+        with mock.patch("aim_next.stacks._now_ms", return_value=midnight + 1):
+            self.committed(self.command("message.post", {"body": "Thank you for checking.", "reply_to": reply,
+                                         "intent": "tell", "addressees": ["owner"],
+                                         "reply_without_quote": "A short acknowledgement."}, {"topic_id": "t1"}, actor="agent-a"))
+        archived = self.store.view("owner", "dossier_archive", {"topic_id": "t1", "fold": "done"})["items"][0]
         self.assertEqual(archived["message_id"], ask)
         self.assertEqual(archived["aside_revision"], 2)
-        self.assertEqual(archived["aside_done"], {"manual": True, "operation_id": "manual-after-choice"})
+        rows = self.sql("SELECT value,at_ms FROM message_acts WHERE message_id=? AND kind='aside' "
+                        "AND owner='owner' ORDER BY revision", (ask,))
+        self.assertEqual([at for _, at in rows], [midnight - 1, midnight + 1])
+        with mock.patch("aim_next.stacks._now_ms", return_value=midnight + 2):
+            again = self.committed(mark(archived["through"], 2, "repeat"))
+        self.assertFalse(again["changed"])
+        for value in [json.loads(raw) for raw, _ in rows] + [again]:
+            self.assertEqual(value["done"], done)
+            if legacy:
+                self.assertNotIn("done_ms", value)
+            else:
+                self.assertEqual(value.get("done_ms"), midnight - 1)
+        for view in (archived, self.position(ask)):
+            self.assertEqual(view["aside_done"], done)
+            if legacy:
+                self.assertNotIn("aside_done_ms", view)
+            else:
+                self.assertEqual(view.get("aside_done_ms"), midnight - 1)
+        self.committed(self.command("stack.aside", {"through": None}, target, {"aside_revision": 2}))
+        self.assertNotIn("aside_done_ms", self.position(ask))
+        with mock.patch("aim_next.stacks._now_ms", return_value=midnight + 3):
+            fresh = self.committed(mark(archived["through"], 3, "done-again"))
+        self.assertEqual(fresh["done"], {"manual": True, "operation_id": "done-again"})
+        self.assertEqual(fresh.get("done_ms"), midnight + 3)
+        self.assertEqual(self.position(ask).get("aside_done_ms"), midnight + 3)
+        self.assertEqual(mark(through, 0, done["operation_id"]), first)
 
     def test_manual_done_undo_keeps_the_reset_position_and_fences_trash(self):
         root = self.ask()
@@ -285,6 +332,9 @@ class AskChoiceCase(fixtures.ReaderCase):
         archive = self.store.view("owner", "dossier_archive", {"topic_id": "t1"})
         self.assertTrue(archive["items"][0]["starred"])
         self.assertEqual(archive["items"][0]["aside_done"]["ask_id"], ask)
+        feed = self.store.view("owner", "topic_opening", {"topic_id": "t1"})["feed"]
+        self.assertEqual(feed["done_recent"], [
+            {"message_id": ask, "done_ms": archive["items"][0]["aside_done_ms"]}])
         self.assertEqual((dock["counts"]["archived"], dock["counts"]["done"]), (1, 1))
         for fold, expected in (("done", [ask]), ("archived", [])):
             page = self.store.view("owner", "dossier_archive", {"topic_id": "t1", "fold": fold})

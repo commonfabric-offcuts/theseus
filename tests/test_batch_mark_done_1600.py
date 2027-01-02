@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from unittest.mock import patch
+
 from test_stacks import StackCase
 
 
@@ -26,9 +28,11 @@ class BatchDoneCase(StackCase):
         self.committed(self.star(kept))
         self.aside(kept, keep=True)
         self.aside(archived)
-        original = self.aside(done, done=True)["done"]
+        with patch("aim_next.stacks._now_ms", return_value=1000):
+            original = self.aside(done, done=True)["done"]
         targets = self.targets(*roots)
-        batch = self.mark(targets, op="done-set")
+        with patch("aim_next.stacks._now_ms", return_value=2000):
+            batch = self.mark(targets, op="done-set")
         result = self.committed(batch)
         self.assertEqual(self.mark(targets, op="done-set"), batch)
         self.assertEqual(result["unchanged"], [done])
@@ -37,12 +41,17 @@ class BatchDoneCase(StackCase):
         self.assertEqual(len(batch["affected"]), 1)
         for root in roots[:-1]:
             self.assertEqual(self.acts(root)["aside_done"], {"manual": True, "operation_id": "done-set"})
+            self.assertEqual(self.acts(root).get("aside_done_ms"), 2000)
             self.assertNotIn("aside_done", self.acts(root, actor="agent-a"))
         self.assertNotIn("aside_keep", self.acts(kept))
         self.assertEqual(self.acts(done)["aside_done"], original)
         again = self.committed(self.mark(self.targets(*roots)))
         self.assertEqual(again["unchanged"], roots)
         self.assertFalse(again["changed"])
+        self.assertEqual(self.acts(done).get("aside_done_ms"), 1000)
+        self.assertEqual(self.sql("SELECT json_extract(value,'$.done_ms'),at_ms FROM message_acts "
+                                  "WHERE kind='aside' AND json_extract(value,'$.done.operation_id')='done-set'"),
+                         [(2000, 2000)] * 3)
         undo = self.undo(batch, op="restore-set")
         self.assertEqual(self.committed(undo)["undo_of"], "done-set")
         self.assertEqual(self.undo(batch, op="restore-set"), undo)

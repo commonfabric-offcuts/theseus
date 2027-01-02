@@ -43,16 +43,29 @@ class RequestedArchive(StackCase):
         self.assertIn(ask, self.shelf("owner"))
         return ask, chosen["choice"]["reply_id"]
 
+    def assert_done_record(self, root, identity, timestamp):
+        (raw, at), = self.sql("SELECT value,at_ms FROM message_acts WHERE message_id=? "
+                              "AND kind='aside' AND owner='owner' AND revision=1", (root,))
+        value = json.loads(raw)
+        self.assertEqual(value["done"], identity)
+        self.assertEqual(value.get("done_ms"), timestamp)
+        self.assertEqual(at, timestamp)
+
     def test_askers_tell_to_mark_done_choice_stays_archived_and_reads_only_its_delivery(self):
         self.participation("other-reader", True)
-        ask, choice = self.mark_done()
+        with patch("aim_next.stacks._now_ms", return_value=1000):
+            ask, choice = self.mark_done()
         old = self.shelf("owner")[ask]
+        self.assertEqual(old.get("aside_done_ms"), 1000)
+        self.assertEqual(old["aside_done"], {"ask_id": ask, "reply_id": choice})
+        self.assert_done_record(ask, old["aside_done"], 1000)
         outside = self.post("A different dossier stays unread", addressees=["owner"], intent="tell")
         for words in ("Settled.", "Recorded in our notes."):
             tell = self.post(words, reply_to=choice, addressees=["owner", "other-reader"], intent="tell")
             shelf = self.shelf("owner")
             self.assertIn(ask, shelf, "an acknowledgement of the choice must leave the dossier on the shelf")
             archived = shelf[ask]
+            self.assertEqual(archived.get("aside_done_ms"), 1000)
             self.assertEqual(archived["through"], self.source({"kind": "message", "id": tell})["seq"])
             self.assertEqual(archived["aside_revision"], old["aside_revision"] + 1)
             self.assertEqual(archived["order_key"], old["order_key"])
@@ -128,11 +141,16 @@ class RequestedArchive(StackCase):
     def test_personal_archive_replaces_agent_done_attribution(self):
         root = self.post("Filed")
         request = self.request("Mark done")
-        before = self.committed(self.archive(root, request, done=True, op="agent-done"))
+        with patch("aim_next.stacks._now_ms", return_value=2000):
+            before = self.committed(self.archive(root, request, done=True, op="agent-done"))
         self.assert_placement(root, by="agent-a", done="agent-done")
+        self.assert_done_record(root, {"manual": True, "operation_id": "agent-done"}, 2000)
+        self.assertEqual(self.shelf("owner")[root].get("aside_done_ms"), 2000)
+        self.assertEqual(self.acts(root).get("aside_done_ms"), 2000)
         self.committed(self.command("stack.aside", {"through": before["through"]}, {"message_id": root},
                                     {"aside_revision": before["aside_revision"]}))
         self.assert_placement(root)
+        self.assertNotIn("aside_done_ms", self.shelf("owner")[root])
 
     def test_manual_mark_done_after_a_return_keeps_the_new_archive_personal(self):
         root = self.post("Dossier with a delegated archive.")
@@ -296,12 +314,13 @@ class RequestedArchive(StackCase):
         self.committed(self.command("message.edit", {"body": words}, {"message_id": request}, {"message_revision": 1}))
         self.rejected(self.archive(root, request, done=True), "REVISION_CONFLICT")
         self.rejected(self.archive(newer, request, revision=2, done=True), "ARCHIVE_REQUEST_REQUIRED")
-        result = self.committed(self.archive(root, request, revision=2, done=True, op="done-before-edit"))
+        with patch("aim_next.stacks._now_ms", return_value=3000):
+            result = self.committed(self.archive(root, request, revision=2, done=True, op="done-before-edit"))
         self.assertEqual(result["through"], self.source({"kind": "message", "id": before})["seq"])
         recorded = json.loads(self.rows("aside")[0][3])
         self.assertIn("order_after", recorded)  # Positional Undo records the resulting rank separately.
         self.assertEqual({key: value for key, value in recorded.items() if key != "order_after"}, {
-            "through": result["through"], "done": {"manual": True, "operation_id": "done-before-edit"},
+            "through": result["through"], "done": {"manual": True, "operation_id": "done-before-edit"}, "done_ms": 3000,
             "request": {"id": request, "revision": 2, "authorized_revision": 1, "quote": words, "agent_id": "agent-a"},
         })
         self.assertIn(root, self.open_ids("owner"))
