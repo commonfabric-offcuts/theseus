@@ -137,7 +137,8 @@ walk before the drawer publishes the global result.
 
 Run `node clew/check-for-you.mjs "$FIXTURE" "$SCRATCH"` for reader actions
 and `node clew/check-for-you-groups.mjs "$FIXTURE" "$SCRATCH"` for paging,
-counts, focus, drafts and two Asks in one thread. Set `CLEW_PICTURES` to
+counts, focus, drafts, two Asks in one thread, compact dates and a repeat
+press over a link or answer. Set `CLEW_PICTURES` to
 an existing directory to save the phone and desktop states.
 
 ## Outcomes, topics and folders

@@ -25,6 +25,113 @@ async function until(page, predicate, value, { timeout = 6500 } = {}) {
   }
 }
 
+// Use the original screen coordinates for the entire gesture. The card's
+// topic link can end up under the second press when its line disappears.
+async function gestures(browser, width, { origin, ask, followup, gate }) {
+  assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/);
+  const phone = width === 390, engine = browser.browserType().name();
+  const page = await browser.newPage({ viewport: { width, height: phone ? 844 : 900 },
+    isMobile: phone, hasTouch: true, colorScheme: 'dark', timezoneId: 'UTC' });
+  const dialog = page.locator('#for-you-dialog');
+  const actions = [], errors = [], positions = [];
+  page.setDefaultTimeout(6500);
+  page.on('pageerror', error => errors.push(error.message));
+  page.on('request', request => {
+    if (request.url() === origin + '/api/command') {
+      const { kind } = request.postDataJSON();
+      if (['message.choose', 'message.answer', 'message.send', 'ask.snooze', 'message.thumb'].includes(kind)) actions.push(kind);
+    }
+  });
+  const today = Date.parse('2027-01-01T19:04:00Z');
+  try {
+    await page.clock.setFixedTime(today);
+    await page.route(origin + '/api/view', async route => {
+      const { name, args } = route.request().postDataJSON();
+      if (name !== 'for_you' || !args.window) return route.continue();
+      const response = await route.fetch(), result = await response.json();
+      for (const { wait } of result.items) {
+        const age = wait.message_id === gate ? 3 : wait.message_id === followup ? 14 : 0;
+        wait.sent_ms = today - age * 86400000;
+      }
+      return route.fulfill({ response, json: result });
+    });
+    await page.goto(origin + '/clew/?topic=orchard&message=' + ask);
+    await page.locator('#reply[data-journal=ready] textarea').waitFor();
+    const url = page.url();
+    for (const gesture of ['double click', 'double tap', 'held Return']) {
+      await page.locator('#for-you').click();
+      await dialog.locator('.for-you-content:not([aria-busy])').waitFor();
+      const line = dialog.locator('[data-outcome-id="w-reef"] .for-you-line-button').first();
+      await line.evaluate(el => {
+        el.closest('dialog').scrollTop += el.getBoundingClientRect().top - 160;
+        window.presses = [];
+      });
+      assert(await dialog.evaluate(el => el.scrollTop > 100));
+      const { x, y } = await line.boundingBox();
+      const id = await line.locator('..').locator('article').getAttribute('data-message');
+      const opened = dialog.locator('article[data-message="' + id + '"]');
+      if (gesture === 'held Return') {
+        await line.focus();
+        await page.keyboard.down('Enter');
+        await page.keyboard.down('Enter');
+        await page.keyboard.up('Enter');
+      } else {
+        await page.evaluate(() => {
+          document.addEventListener('click', function record(event) {
+            window.presses.push(event.target.closest('a, button')?.tagName);
+            if (window.presses.length === 2) document.removeEventListener('click', record, true);
+          }, true);
+        });
+        if (gesture === 'double click') await page.mouse.dblclick(x + 14, y + 10, { delay: 35 });
+        else {
+          await page.touchscreen.tap(x + 14, y + 10);
+          await page.touchscreen.tap(x + 14, y + 10);
+        }
+        assert.deepEqual(await page.evaluate(() => window.presses), ['BUTTON', 'A']);
+      }
+      await opened.waitFor();
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      assert.equal(page.url(), url);
+      assert.equal(page.context().pages().length, 1);
+      assert.deepEqual(actions, []);
+      assert.equal(await dialog.locator('.for-you-waiting article[data-message]:visible').count(), 1);
+      const top = (await opened.boundingBox()).y;
+      positions.push({ gesture, before: y, after: top });
+      assert(Math.abs(top - y) <= 1, JSON.stringify(positions));
+      if (gesture === 'held Return') break;
+      await dialog.locator('.for-you-close').click();
+      await dialog.waitFor({ state: 'detached' });
+    }
+    await dialog.evaluate(el => { el.scrollTop = 0; });
+    const stamps = await dialog.locator('[data-outcome-id="w"] .for-you-line-button time:visible').allTextContents();
+    assert.deepEqual(stamps, ['Dec 18', 'Tue', '7:04 PM']);
+    if (CLEW_PICTURES) await page.screenshot({ path: join(CLEW_PICTURES, engine + '-' + width + '-dates.png') });
+    // At the top limit, closing the first card can put the next card's
+    // Yes button directly under the original line. Measure that location.
+    const card = id => dialog.locator('article[data-message="' + id + '"]');
+    const line = id => card(id).locator('..').locator('.for-you-line-button');
+    await line(gate).press('Enter');
+    await dialog.evaluate(el => { el.scrollTop = 0; });
+    const yes = card(gate).getByRole('button', { name: 'Yes', exact: true });
+    const box = await yes.boundingBox();
+    const x = box.x + box.width / 2, y = box.y + box.height / 2;
+    await line(followup).press('Enter');
+    await line(gate).evaluate((el, y) => {
+      const rect = el.getBoundingClientRect();
+      el.closest('dialog').scrollTop += rect.top + rect.height / 2 - y;
+    }, y);
+    await page.touchscreen.tap(x, y);
+    assert(await yes.evaluate((el, [x, y]) => el.contains(document.elementFromPoint(x, y)), [x, y]));
+    await page.touchscreen.tap(x, y);
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    assert(await yes.isVisible());
+    assert.equal(page.url(), url);
+    assert.deepEqual(actions, []);
+    assert.deepEqual(errors, []);
+    console.log(JSON.stringify({ engine, width, positions, actions, stamps }));
+  } finally { await page.close(); }
+}
+
 async function check(browser, width, { origin, instance, ask, second: original, preview, followup, gate: second }) {
   assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/);
   assert.match(instance, /^synthetic-/);
@@ -276,6 +383,7 @@ try {
         first = false;
         const { done, value } = await lines.next();
         assert(!done, 'Disposable fixture did not start');
+        await gestures(browser, width, JSON.parse(value));
         await check(browser, width, JSON.parse(value));
       }
     } finally { await browser.close(); }

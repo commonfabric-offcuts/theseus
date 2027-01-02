@@ -223,6 +223,7 @@ function visibleDetails({ overlay, signal, loaded, session, read, usable, clock 
 
 const clock = new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit' });
 const day = new Intl.DateTimeFormat('en-US', { weekday: 'short' });
+const monthDay = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric' });
 
 function style(name) {
   const href = new URL(name, import.meta.url).href;
@@ -253,11 +254,17 @@ function action(parent, label, click, className = '') {
   return button;
 }
 
-function time(parent, ms) {
+function time(parent, ms, compact = false) {
   if (!Number.isSafeInteger(ms) || ms < 0 || ms > 8.64e15) return;
   const date = new Date(ms);
-  const when = date.toDateString() === new Date().toDateString() ? '' : day.format(date) + ' ';
-  const node = element(parent, 'time', '', when + clock.format(date));
+  const today = new Date();
+  let text = clock.format(date);
+  if (date.toDateString() !== today.toDateString()) {
+    // Count local dates even when a daylight saving change shifts midnight.
+    const earliest = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 6);
+    text = compact ? (date < earliest ? monthDay : day).format(date) : day.format(date) + ' ' + text;
+  }
+  const node = element(parent, 'time', '', text);
   node.dateTime = date.toISOString();
 }
 
@@ -387,8 +394,38 @@ async function openForYou({ parent, opener, session, workspace, waitingRail, sho
     for (const [id, group] of outcomes) group.count.textContent = String(counts.get(id) ?? 0);
   }
 
-  function expand(entry, pressed = false) {
+  // Opening replaces a button under the pointer. Do not let the rest of
+  // the gesture navigate, choose an answer or open a different line.
+  let openingPress, heldReturn = false;
+  overlay.addEventListener('click', event => {
+    const prior = openingPress;
+    if (!prior) return;
+    // Touch clicks can both report detail 1. Keep quick taps at the same
+    // position together without delaying a press on another control.
+    if (!event.detail || (event.detail === 1 && event.timeStamp - prior.at > 500) ||
+        Math.hypot(event.clientX - prior.x, event.clientY - prior.y) > 16) {
+      openingPress = null;
+      return;
+    }
+    prior.at = event.timeStamp;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }, { capture: true, signal });
+  overlay.addEventListener('keydown', event => {
+    if (event.key !== 'Enter') return;
+    if (!event.repeat) heldReturn = Boolean(event.target.closest('.for-you-line-button'));
+    else if (heldReturn) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    }
+  }, { capture: true, signal });
+  overlay.addEventListener('keyup', event => {
+    if (event.key === 'Enter') heldReturn = false;
+  }, { signal });
+
+  function expand(entry, press) {
     if (expanded === entry || writing || closing || entry.signal.aborted) return;
+    const top = press && entry.line.getBoundingClientRect().top;
     if (expanded) {
       expanded.line.hidden = false;
       expanded.node.hidden = true;
@@ -399,10 +436,13 @@ async function openForYou({ parent, opener, session, workspace, waitingRail, sho
     entry.node.hidden = false;
     if (!entry.status) fill(entry.row, entry);
     details.observe(entry.row, entry, entry.lane);
-    if (pressed) {
+    if (press) {
+      if (press.detail) openingPress = { at: press.timeStamp, x: press.clientX, y: press.clientY };
       const field = reply?.entry === entry && reply.keep.field;
       (field || entry.node.querySelector('button:not([hidden]), a[href]') || entry.node).focus({ preventScroll: true });
-      entry.slot.scrollIntoView({ block: 'nearest' });
+      // Closing a taller card above can move this row by hundreds of
+      // pixels. The scroll range clamps the correction at either end.
+      overlay.scrollTop += entry.node.getBoundingClientRect().top - Math.max(top, head.getBoundingClientRect().bottom);
     }
   }
 
@@ -603,8 +643,8 @@ async function openForYou({ parent, opener, session, workspace, waitingRail, sho
       const words = ask ? wordsFromChoice(row).question : row.headline;
       element(line, 'span', 'for-you-words', excerptWords(words) || row.words || row.title);
       element(line, 'span', ask ? 'for-you-label ask' : 'for-you-label', ask ? 'Ask' : 'Ready');
-      time(line, row.when);
-      line.onclick = () => expand(entry, true);
+      time(line, row.when, true);
+      line.onclick = event => expand(entry, event);
     } else {
       fill(row, entry);
       details.observe(row, entry);
