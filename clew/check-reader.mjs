@@ -205,6 +205,8 @@ for (const engine of [chromium, webkit]) {
         const pending = await field.inputValue();
         await dialog.getByRole('button', { name: 'Next message' }).click();
         await page.locator('dialog[data-message="' + ids[2] + '"] textarea').waitFor();
+        assert.equal(await dialog.locator('.room-neighbors button > span').evaluate(note =>
+          note.lastChild.textContent.trim()), 'Field report 23');
         assert.equal(await field.inputValue(), held);
         await dialog.getByRole('button', { name: 'Previous message' }).click();
         await page.locator('dialog[data-message="' + ids[1] + '"] textarea').waitFor();
@@ -275,7 +277,8 @@ for (const engine of [chromium, webkit]) {
           }
           if (name !== 'topic_opening' || args.topic_id !== 'trail') return route.continue();
           const response = await route.fetch(), json = await response.json();
-          const item = [...json.feed.items].sort((a, b) => a.seq - b.seq).at(-2);
+          const [item, next] = [...json.feed.items].sort((a, b) => a.seq - b.seq).slice(-2);
+          next.body = '| [Pier](https://example.org/plan) | Boats |\n| --- | --- |\n| East | 8 |';
           clipped = item.id;
           Object.assign(item, { body: item.body.slice(0, 8), preview: true });
           return route.fulfill({ response, json });
@@ -288,10 +291,15 @@ for (const engine of [chromium, webkit]) {
         await field.waitFor();
         const retry = body.getByRole('button', { name: /Retry/ });
         await retry.waitFor();
+        assert.equal(await dialog.locator('.room-preview').textContent(), 'Field re');
+        assert.equal(await dialog.locator('.room-neighbors button').first().textContent(), 'Previous message…');
+        assert.equal(await dialog.locator('.room-neighbors button > span').evaluate(note =>
+          note.lastChild.textContent.trim()), 'Pier Boats');
         assert(await dialog.locator('.room-quote').isDisabled());
         assert(!(await body.innerText()).includes('Wrong text'));
         await retry.click();
         await body.filter({ hasText: /blue boat/ }).waitFor();
+        assert.equal(await dialog.locator('.room-preview').textContent(), 'Field report 17');
         assert.equal(expansions, 2);
         await page.evaluate(() => document.fonts.ready);
         await frames(page);

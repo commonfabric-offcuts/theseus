@@ -19,30 +19,49 @@ export function messageTime(item, root) {
 
 // Interpret the original block structure once. A written link label can
 // itself begin with list, heading or quote punctuation. It is still text.
-function firstLine(blocks) {
-  let quote;
+function firstLine(blocks, reader, cut) {
+  const quotes = [];
+  const words = row => inlineWords(row, { partial: row.end() >= cut });
   for (const block of blocks) {
     if (block.kind === 'quote') {
-      quote ??= block;
+      quotes.push(block);
       continue;
     }
-    const rows = block.kind === 'list' ? block.items.map(item => item.words.text) :
-      block.kind === 'table' ? [block.head, ...block.rows].map(row =>
-        row.cells.map(cell => cell.text).filter(Boolean).join(' | ')) : [block.words?.text];
+    if (block.kind === 'table') {
+      for (const row of [block.head, ...block.rows]) {
+        const cells = row.cells.filter(cell => cell.text);
+        if (cells.length) return reader ? cells.map(words).join(' ') : inlineWords(cells.map(cell => cell.text).join(' | '));
+      }
+      continue;
+    }
+    const rows = block.kind === 'list' ? block.items.map(item => item.words) : [block.words];
     for (const row of rows) {
-      const line = row?.split('\n').find(part => part.trim());
-      if (line) return block.kind === 'code' ? line : inlineWords(line);
+      if (!row) continue;
+      // Emphasis and link labels can continue on the following line.
+      const plain = reader && block.kind !== 'code' ? words(row) : row.text;
+      const line = plain.split('\n').find(part => part.trim());
+      if (!line) continue;
+      return reader || block.kind === 'code' ? line : inlineWords(line);
     }
   }
-  if (!quote) return '';
-  const line = quote.blocks ? firstLine(quote.blocks) : inlineWords(quote.words.text.split('\n')[0]);
-  return line ? '“' + line + '”' : '';
+  for (const quote of quotes) {
+    const line = quote.blocks ? firstLine(quote.blocks, reader, cut) : inlineWords(quote.words.text.split('\n')[0]);
+    if (!reader) return line ? '“' + line + '”' : '';
+    if (line) return line;
+  }
+  return '';
 }
 
-function openerTitle(item) {
-  if (!item.body?.includes('](')) return messagePreview(item);
-  const title = firstLine(parseBlocks(item.body, { partial: !!item.preview })).replace(/\s+/g, ' ').trim();
-  if (!title) return messagePreview(item);
+// Reader needs the words alone, even when a thread preview would add
+// quotation marks or table dividers. Leave literal punctuation intact.
+export function openerTitle(item, { reader = false } = {}) {
+  if (!reader && !item.body?.includes('](')) return messagePreview(item);
+  // The body renders a cut table row as prose. Reader needs its cells
+  // even at the cut, where a link destination may still be incomplete.
+  const blocks = parseBlocks(item.body ?? '', { partial: !reader && !!item.preview });
+  const cut = reader && item.preview ? item.body?.trimEnd().length : Infinity;
+  const title = firstLine(blocks, reader, cut).replace(/\s+/g, ' ').trim();
+  if (!reader && !title) return messagePreview(item);
   if (title.length <= 200) return title;
   const letters = Array.from(title);
   if (letters.length <= 200) return title;

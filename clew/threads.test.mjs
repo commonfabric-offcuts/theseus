@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { threadInfo, chooseThread, publicTarget, threadsOf } from './src/threads.mjs';
+import { threadInfo, chooseThread, openerTitle, publicTarget, threadsOf } from './src/threads.mjs';
 
 const root = (id, order) => ({ id, seq: id, sent_ms: id * 1000, body: 'Title ' + id,
   author_id: 'maple', stack_position: { at: { acts: 1, messages: 3 }, root_id: id, order_key: order, order_tie: id } });
@@ -77,6 +77,56 @@ test('labels are inline text and never turn into a different opening block', () 
         ['## Before ' + line + ' after', 'Before ' + title + ' after'],
       ]) assert.equal(list({ ...root(1, 1), body })[0].title, expected);
     }
+  }
+});
+
+test('Reader uses the first plain line without changing the source or decorating quotes and tables', () => {
+  for (const [body, expected] of [
+    ['> Earlier words\n\n**Our reply**\n\nLater', 'Our reply'],
+    ['> > **Blue** boat', 'Blue boat'],
+    ['>\n\n> **North**', 'North'],
+    ['**First\nline** matters', 'First'],
+    ['**First', '**First'],
+    ['## **This week**\n\n| Orchard | ETA |\n| --- | --- |', 'This week'],
+    ['[The **plan**](https://example.org/source) for today', 'The plan for today'],
+    ['| **Orchard** | [ETA](https://example.org) |\n| --- | --- |\n| North | 2 |', 'Orchard ETA'],
+    ['| | |\n| --- | --- |\n| North | 2 |', 'North 2'],
+    ['- **First** stop\n- Second stop', 'First stop'],
+    ['[> North](https://example.org) | South', '> North | South'],
+    ['   ', ''],
+  ]) {
+    const item = Object.freeze({ body });
+    assert.equal(openerTitle(item, { reader: true }), expected);
+  }
+  for (const [body, expected] of [
+    ['[Pier](https://example.org/plan', 'Pier'],
+    ['[Pier](<https://example.org/plan', 'Pier'],
+    ['[Pier](<https://example.org/plan>', 'Pier'],
+    ['[Pier](https://example.org/wiki/Pier_(East', 'Pier'],
+    ['[Pier](https://example.org/plan) opens', 'Pier opens'],
+    ['[Pier](some words', '[Pier](some words'],
+    ['~~~\nhandlers[i](value)\n~~~\n\nLater', 'handlers[i](value)'],
+    ['`handlers[i](value)`', 'handlers[i](value)'],
+    ['`[Pier](some`\nLater', '[Pier](some'],
+  ]) {
+    assert.equal(openerTitle({ body, preview: true }, { reader: true }), expected);
+  }
+  assert.equal(list({ ...root(1, 1), body: '> Blue boat' })[0].title, '“Blue boat”');
+  assert.equal(list({ ...root(1, 1), body: '| Boat | ETA |\n| --- | --- |' })[0].title, 'Boat | ETA');
+});
+
+test('Reader keeps the same table words when a preview cuts the first populated row', () => {
+  const link = '[Plan](https://example.org/' + 'a'.repeat(1100) + ')';
+  for (const [body, expected] of [
+    ['| Place | Link |\n| --- | --- |\n| North | ' + link + ' |', 'Place Link'],
+    ['| | |\n| --- | --- |\n| North | ' + link + ' |', 'North Plan'],
+    ['| | |\n| --- | --- |\n| | |\n| A \\| B | ' + link + ' |', 'A | B Plan'],
+    ['> | | |\n> | --- | --- |\n> | **North** | ' + link + ' |', 'North Plan'],
+    ['North | ' + link, 'North | Plan'],
+    ['| | |\n| --- | --- |\n\nNorth | ' + link, 'North | Plan'],
+  ]) {
+    assert.equal(openerTitle({ body }, { reader: true }), expected);
+    assert.equal(openerTitle({ body: body.slice(0, 1024), preview: true }, { reader: true }), expected);
   }
 });
 

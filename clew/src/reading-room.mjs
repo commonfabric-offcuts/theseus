@@ -6,6 +6,7 @@ import { checkedView } from '../../web/freshness.mjs';
 import { drawWords } from './words.mjs';
 import { mountReply, quoteText } from './reply.mjs';
 import { faceTone, initials } from './cards.mjs';
+import { openerTitle } from './threads.mjs';
 
 function node(tag, name, label) {
   const el = document.createElement(tag);
@@ -20,7 +21,7 @@ function button(label, run, name) {
   return el;
 }
 const time = new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit' });
-const text = item => (item.body ?? '').replace(/\s+/g, ' ').trim();
+const text = item => openerTitle(item, { reader: true });
 
 // Retry an uncertain write with the same operation and exact fence.
 const stars = new Map();
