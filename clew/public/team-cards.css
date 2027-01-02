@@ -106,20 +106,37 @@
 }
 
 #clew-team-cards .agent-card-ask { border: 0; padding: 0 0 8px; background: transparent; }
-#clew-team-cards .agent-card-ask-words { font: 450 15px/1.4 var(--type); }
+#clew-team-cards .clew-ask { min-width: 0; padding: 12px; overflow-wrap: anywhere; }
+#clew-team-cards .clew-ask-question { font-size: 19px; }
+#clew-team-cards .clew-ask strong { color: inherit; }
+#clew-team-cards .clew-ask a.words-link {
+  display: inline;
+  color: var(--plateInk);
+  text-decoration: underline;
+}
+#clew-team-cards .clew-ask .ask-choice-suffix { display: none; }
+#clew-team-cards .clew-ask-description { font-size: 15px; }
+#clew-team-cards .agent-card-ask-actions { margin-top: 10px; }
+#clew-team-cards .agent-card-ask-actions .ask-choice-group {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  width: 100%;
+}
+#clew-team-cards .agent-card-ask-actions [hidden] { display: none; }
 #clew-team-cards .agent-card-ask-actions button {
   min-block-size: 36px;
   padding: 6px 10px;
-  border: 1px solid var(--read);
+  border: 0;
   border-radius: 4px;
-  background: var(--ink);
-  color: var(--ground);
+  background: var(--plateInk);
+  color: var(--ask-choice-ink);
   font: 600 14px/1.35 var(--type);
 }
-#clew-team-cards .agent-card-ask-actions :is(.ask-choice-other, .ask-choice-close) {
+#clew-team-cards .agent-card-ask-actions :is(.ask-choice-other, .ask-choice-close, .clew-ask-alternatives) {
   background: transparent;
-  color: var(--ink);
-  border-color: var(--hair);
+  color: var(--plateInk);
+  padding-inline: 0;
+  text-decoration: underline;
 }
 #clew-team-cards .agent-card-ask-actions button[aria-disabled="true"] { opacity: .65; }
 @media (max-width: 760px) {

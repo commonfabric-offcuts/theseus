@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { hasMessageActions } from './src/menu-targets.mjs';
 import { menuActions } from './src/menu-actions.mjs';
-import { filingRoot } from './src/menus.mjs';
+import { checkedOpener, filingRoot, sameTopic } from './src/menus.mjs';
 
 const root = { id: 'root', seq: 4, topic_id: 'garden', acts: { starred: false, star_revision: 8 },
   stack_position: { root_id: 'root', aside_revision: 10 } };
@@ -196,16 +197,77 @@ test('the same message owns a renewed thumb and each canonical emoji revision', 
   assert.deepEqual(sent[1].args, { emoji: '❤️', reacted: false });
 });
 
-test('a mismatched pin receipt cannot confirm another card or a whole dossier', async () => {
-  const { pin, hints, state, sent } = setup();
+test('a mismatched pin receipt cannot confirm another card or a whole dossier', async t => {
+  const { pin, message, hints, state, sent } = setup();
+  const prior = globalThis.window;
+  globalThis.window = new EventTarget();
+  t.after(() => {
+    if (prior === undefined) delete globalThis.window;
+    else globalThis.window = prior;
+  });
+  const notices = [], orders = [];
+  window.addEventListener('clew:pins', ({ detail, pinChange: { pin, pinned, order } }) => {
+    orders.push(order);
+    notices.push([detail, pin.kind, pin.id, pin.root_id, pinned]);
+  });
   for (const change of [{ message_id: 'child' }, { topic_id: 'trail' }, { kind: 'dossier' }, { pinned: false }]) {
     state.receipt = r => ({ ...saved(r), result: { ...toolbarReceipt(r).result, ...change } });
     assert.equal(await pin(root, true), undefined);
     assert.match(hints.at(-1), /Unconfirmed/);
   }
   state.receipt = toolbarReceipt;
-  await pin(root, true);
+  assert.deepEqual(notices, []);
+  assert.equal((await pin(root, true)).pinned, true);
   assert.equal(state.refreshes, 1);
   assert(sent.every(r => r === sent[0]));
   assert.deepEqual(sent[0].args, { kind: 'message', pinned: true });
+  await pin(child, false);
+  await message(root, 'pin', new Map(), false);
+  assert(orders[0] < orders[1] && orders[1] < orders[2]);
+  assert.deepEqual(notices, [
+    ['garden', 'message', 'root', 'root', true],
+    ['garden', 'message', 'child', 'root', false],
+    ['garden', 'dossier', 'root', 'root', true],
+  ]);
+});
+
+test('an open topic menu follows badges and aliases but never a different action or permission', () => {
+  const a = { id: 'a', workspace_id: 'w', kind: 'topic', state: 'active', reader_may_say: true, creator_id: 'reader' };
+  for (const extra of [{ unread: 4 }, { title: 'A', parentFolder: 'notes' },
+    { reader_manages: true }, { rail_badges: { asks: 2 } }]) {
+    assert(sameTopic(a, { ...a, ...extra }, 'reader'));
+  }
+  for (const change of [{ id: 'b' }, { workspace_id: 'x' }, { state: 'done' }, { state: 'waiting' },
+    { waiting_on: ['writer'] }, { state_message_id: 'm1', state_note: 'Hold' }, { archived: true },
+    { reader_manages: false }, { creator_id: 'other' }, { reader_may_say: false }, { kind: 'conversation' }]) {
+    assert(!sameTopic(a, { ...a, ...change }, 'reader'));
+  }
+  assert(!sameTopic(a, undefined, 'reader'));
+});
+
+test('withdrawn and trashed messages deliberately have no toolbar', () => {
+  assert(hasMessageActions(root));
+  for (const change of [{ withdrawal: {} }, { acts: { trashed: true } }, { stack_position: { trashed: true } },
+    { removal: {} }, { withheld: true }]) {
+    assert(!hasMessageActions({ ...root, ...change }));
+  }
+});
+
+test('More reads just the advertised opener and files only through the visible boundary', async () => {
+  const row = { id: root.id, through: 9 };
+  assert.equal(checkedOpener({ items: [root] }, 'garden', row), root);
+  const kept = { ...root, stack_position: { ...root.stack_position, below: true, aside_keep: true, aside_revision: 2 } };
+  const target = { ...row, kept: true, aside: 2 };
+  assert.equal(checkedOpener({ items: [kept] }, 'garden', target), kept);
+  for (const change of [{ kept: false }, { blocked: true }, { aside: 1 }]) {
+    assert.equal(checkedOpener({ items: [kept] }, 'garden', { ...target, ...change }), undefined);
+  }
+  for (const items of [[], [child], [root, root], [{ ...root, topic_id: 'other' }],
+    [{ ...root, stack_position: { root_id: 'other' } }], [{ ...root, seq: 10 }],
+    [{ ...root, stack_position: { ...root.stack_position, below: true } }], [{ ...root, removal: {} }]]) {
+    assert.equal(checkedOpener({ items }, 'garden', row), undefined);
+  }
+  const { message, sent } = setup();
+  await message(root, 'aside', new Map([[root.id, root]]), undefined, row.through);
+  assert.deepEqual(sent[0].args, { through: 9, clear_new: true });
 });

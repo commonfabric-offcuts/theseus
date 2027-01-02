@@ -1347,7 +1347,9 @@ MESSAGE_READS = {
                                  "The aside lookup groups admitted roots by topic and tests the recent visible window "
                                  "before the full visible member walk. Health admits public rows and the reader's own "
                                  "whispers, then uses the same visible sequences for root and archive walks. "
-                                 "The last sent reply comes only from the reader's own visible dossier members.", 17),
+                                 "The unjoined walk applies VISIBLE at every step within the admitted topic.", 15),
+    "aim_next/thread_hands.py": ("Only visible page members are eligible. A private reply never counts as an answer. "
+                                 "Delivery, reaction and hosted activity describe the reader's own message only.", 1),
     "aim_next/dossier_order.py": ("position reads use a canonical root already checked by visible(); publication touches only its message readers, and its numeric topic ceiling returns no message identity or words; the explicit migration enumerates readers internally, groups messages under VISIBLE and resolves only visible roots; return detection uses MEMBERS under VISIBLE; frozen48 migration alone additionally reads each reached message parent/topic, admits each parent only in that topic and under its original whisper rule, and reads only the visible canonical root sequence, never words", 14),
     "aim_next/source_item_covers.py": ("Topic and owner metadata follow admitted roots. VISIBLE gates source, subject, "
                                        "release and sequence rows. StackRoots checks ancestry. Refresh queries route "
@@ -1481,7 +1483,8 @@ MESSAGE_READS = {
                                       "for the reader's selection state.", 1),
     "aim_next/dossier_wakes.py": ("Only public MEMBERS contribute authors, named recipients and revision deliveries to "
                                   "the audience.", 3),
-    "aim_next/edit_placement.py": ("The edit timeline joins only members admitted by the reader's MEMBERS walk.", 1),
+    "aim_next/edit_placement.py": ("The single and grouped timelines join only visible members. Their sent summary "
+                                   "joins back by the same visible member's unique sequence.", 3),
     "aim_next/for_you_checks.py": ("The reader's check identifies the original asker. Only that author's active public "
                                    "reply supplies the confirmation time and sequence.", 2),
     "aim_next/for_you_releases.py": ("Candidate authors and roots are internal. Notice and filed sources must be "

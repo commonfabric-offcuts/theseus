@@ -1,4 +1,5 @@
-import { passiveRead } from './passive-read.mjs';
+import { refreshQueue } from './refresh.mjs';
+import { timingCall } from '../../web/action-timing.mjs';
 import { arrangeItems, orderOf } from '../../web/outline-order.mjs';
 import { changeWindows, checkedView, readFailure, scopedChangesPage } from '../../web/freshness.mjs';
 import { readTopicOpening } from '../../web/topic-opening.mjs';
@@ -143,17 +144,18 @@ function followOpening(api, bootstrap, live, topicId, options, pinsChanged, pinn
 // Each save or Retry starts a new set of reads for this visit. Keep the
 // last confirmed snapshot, but retire the old reads and their queued pass.
 export function reader({ api, bootstrap, live, topicId, messageId, selection, signal: visit,
-  changed, prepare, preview, pinsChanged, pinnedSource, confirmed, openingRetries, waiting, read = readTopicOpening }) {
+  changed, prepare, preview, pinsChanged, pinnedSource, refreshes = refreshQueue(api), warn, confirmed, openingRetries, waiting, read = readTopicOpening }) {
   let state;
-  async function update(owner, direct) {
-    const { signal } = owner;
+  async function update(owner, direct, timing) {
+    const { signal, passiveOwner } = owner;
     if (signal.aborted) return;
     if (owner.refusal) throw owner.refusal;
     owner.recovering = false;
     const initial = !state;
     const account = api?.peopleCheckVersion;
     const options = initial || direct ? { signal, readClass: 'foreground',
-      ...(initial && openingRetries && openingReadOptions) } : passiveRead(signal);
+      ...(initial && openingRetries && openingReadOptions) } : passiveOwner.options;
+    if (timing) options.timing = timing;
     if (state && !direct) {
       const follow = followOpening(api, bootstrap, live, topicId, options, pinsChanged, pinnedSource);
       const cursors = await follow(state);
@@ -221,14 +223,14 @@ export function reader({ api, bootstrap, live, topicId, messageId, selection, si
       cursors: [opening.checkpoint, opening.actorCheckpoint] };
   }
 
-  async function load(owner, direct) {
+  async function load(owner, direct, timing) {
     const { signal } = owner;
     try {
-      try { await update(owner, direct); }
+      try { await update(owner, direct, timing); }
       catch (error) {
         // Only retry once, after the same reader has been confirmed.
         if (signal.aborted || owner.recovering || !error.renewal || !await error.renewal) throw error;
-        await update(owner, direct);
+        await update(owner, direct, timing);
       }
       if (!signal.aborted) confirmed?.();
     } catch (error) {
@@ -237,18 +239,21 @@ export function reader({ api, bootstrap, live, topicId, messageId, selection, si
       const { kind, code } = readFailure(error);
       const denied = ['authority', 'forbidden', 'reconnect'].includes(kind) || code === 'NOT_FOUND' || error?.status === 404;
       if (owner.recovering && unusable(error) || (!state || owner.recovering) && denied) owner.refusal = error;
-      if (!signal.aborted) throw error;
-    }
+      if (!signal.aborted) {
+        timingCall(timing, 'finish', 'failed', readFailure(error).unreached ? 'transport' : 'refused');
+        throw error;
+      }
+    } finally { owner.passiveOwner.finish(); }
   }
 
   function start() {
     const controller = new AbortController();
     const signal = AbortSignal.any([visit, controller.signal]);
-    const owner = { controller, signal, opening: openingRetries?.(signal, waiting) };
-    owner.load = direct => {
+    const owner = { controller, signal, passiveOwner: refreshes.owner(signal, warn), opening: openingRetries?.(signal, waiting) };
+    owner.load = (direct, timing) => {
       if (owner.refusal) throw owner.refusal;
-      if (state || !owner.opening) return load(owner, direct);
-      return owner.opening.read(() => load(owner, direct));
+      if (state || !owner.opening) return load(owner, direct, timing);
+      return owner.opening.read(() => load(owner, direct, timing));
     };
     owner.passive = reloader(async () => {
       // A later arrival follows the new opening's checkpoints. The person
@@ -260,12 +265,13 @@ export function reader({ api, bootstrap, live, topicId, messageId, selection, si
   }
   let current = start();
   const refresh = () => current.passive();
-  refresh.foreground = () => {
+  refresh.foreground = timing => {
     const pending = !state && current.opening?.retry();
     if (pending) return pending;
     current.controller.abort();
     current = start();
-    current.direct = current.load(true);
+    timingCall(timing, 'watch', current.signal);
+    current.direct = current.load(true, timing);
     return current.direct;
   };
   return refresh;

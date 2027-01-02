@@ -72,7 +72,16 @@ def main():
             action = line.strip()
             if action == "stop":
                 return
-            if action == "ask":
+            if action == "folder-keys":
+                target = {"workspace_id": "w"}
+                board.topic("pond")
+                board.topic("grove")
+                board.topic("oak")
+                board.topic("elm")
+                empty = board.command("folder.create", {"name": "Empty"}, target)
+                trees = board.command("folder.create", {"name": "Trees", "topic_ids": ["oak", "elm"]}, target)
+                result = {"empty": empty["folder"]["id"], "trees": trees["folder"]["id"]}
+            elif action == "ask":
                 board.command("message.post", {"body": "Is there space for another boat?", "intent": "ask",
                                                "addressees": ["reader"]}, {"topic_id": data["east"]})
                 counts = board.view("workspace_counts", {"workspace_ids": ["east"]})["items"][0]

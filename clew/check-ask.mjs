@@ -15,16 +15,20 @@ const { chromium, webkit } = createRequire(import.meta.url)(AIM_PLAYWRIGHT_CORE)
 const files = new Set(['/fixtures/ask.html', '/fixtures/ask.mjs', '/src/ask.mjs',
   '/public/clew.css', '/public/ask.css']);
 const fonts = /^\/public\/fonts\/instrument-sans\/instrument-sans-latin(?:-ext)?-(?:normal|italic)\.woff2$/;
-const contentTypes = { '.html': 'text/html; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8',
+const contentTypes = { '.html': 'text/html; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8', '.woff2': 'font/woff2' };
 const server = createServer(async (req, res) => {
   const { pathname } = new URL(req.url, 'http://127.0.0.1');
-  if (!files.has(pathname) && !fonts.test(pathname)) {
+  const shared = /^\/web\/[a-z0-9-]+\.m?js$/u.test(pathname);
+  if (!files.has(pathname) && !fonts.test(pathname) && !shared) {
     res.writeHead(404).end();
     return;
   }
   try {
-    const contents = await readFile(new URL('.' + pathname, import.meta.url));
+    // Match the bundle's formatter navigation adapter in this isolated page.
+    const file = pathname === '/web/in-place-navigation.mjs' ? './src/format-visit.mjs'
+      : (shared ? '..' : '.') + pathname;
+    const contents = await readFile(new URL(file, import.meta.url));
     res.writeHead(200, { 'content-type': contentTypes[extname(pathname)] }).end(contents);
   } catch {
     res.writeHead(404).end();
