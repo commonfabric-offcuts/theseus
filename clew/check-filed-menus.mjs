@@ -1,5 +1,6 @@
 // Functional checks on a disposable loopback board. No timings or speed verdict.
 import assert from 'node:assert/strict';
+import { POSITION_FORMAT } from '../web/dossier-positions.mjs';
 import { watchPage } from './check-page-errors.mjs';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
@@ -113,7 +114,7 @@ async function visit(browser, origin, width, scope, group, action, data, post) {
     assert.deepEqual(writes.map(w => w.kind), []);
     const lookup = reads.slice(opening.length);
     assert.deepEqual(lookup.map(q => q.name), before ? [] : ['topic_messages']);
-    if (!before) assert.deepEqual(lookup[0].args, { topic_id: topic, message_ids: [id] });
+    if (!before) assert.deepEqual(lookup[0].args, { topic_id: topic, message_ids: [id], position_format: POSITION_FORMAT });
     if (action === 'restore') {
       const result = page.waitForResponse(r => r.url() === origin + '/api/command' && r.request().postDataJSON().kind === 'stack.aside');
       await press(command('reopen'));
