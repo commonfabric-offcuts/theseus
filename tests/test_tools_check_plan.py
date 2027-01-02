@@ -70,13 +70,14 @@ class Plan(unittest.TestCase):
             self.assertIsNone(result['scoped'])
             self.assertEqual(ci_input_reads.pr_record(self.root, self.base, self.head)['not_run'], [])
 
-    def test_full_pr_plan_splits_reading_in_each_engine_without_omissions(self):
+    def test_full_pr_plan_runs_each_retained_mode_once_without_empty_shards(self):
         self.change({'.github/check-weights.json': self.weights + '\n'})
         result = check_plan.plan(self.root, 'pull_request', self.event, self.head, 15)
         self.assertIsNone(result['scoped'])
-        for mode in ('native-reading', 'native-webkit-reading'):
-            halves = [part for job in result['shards'] if (part := job.get('browser_parts', {}).get(mode))]
-            self.assertCountEqual(halves, [1, 2])
+        self.assertCountEqual(names(result), release_check.REQUIRED)
+        browser = [job for job in result['shards'] if job['name'].startswith('browser ')]
+        self.assertEqual(len(browser), 8)
+        self.assertTrue(all(job['steps'] and not job.get('browser_parts') for job in browser))
 
     def test_unknown_or_undeclared_changes_fall_back_to_full(self):
         for files in ({'unknown.txt': 'unknown'}, {'tests/only.test.mjs': 'readFileSync(dynamic);'}):

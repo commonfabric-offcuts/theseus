@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from tests import own_receipt_fixtures as portable
+from tests.legacy_browser_steps import prior_browser_steps
 
 """Focused retained-byte controls over the portable frozen genuine package."""
 import copy
@@ -56,6 +57,7 @@ class GenuinePoolReceipt(unittest.TestCase):
         self.assertEqual(facts['run'], 44221559712)
 
     def test_installed_v4_refuses_actual_command_shape(self):
+        prior_browser_steps(self, 'compose')
         receipt = dict(self.receipt)
         receipt['step'] = self.save('raw-step.json', (self.folder / 'legacy-raw-step-line.json').read_bytes())
         receipt['snapshot'] = self.save('snapshot.json', (self.folder / 'legacy-derived-snapshot.json').read_bytes())
@@ -298,6 +300,7 @@ class GenuinePoolReceipt(unittest.TestCase):
         self.binding['fallback'] = True; self.freeze(); self.refuses('invalid fields')
 
     def legacy_receipt(self):
+        prior_browser_steps(self, 'compose')
         rows = [{'name': 'strict legacy case', 'phase': None, 'engine': e, 'passed': True} for e in ('chromium', 'webkit')]
         report = {'results': rows, 'browserClosed': True, 'harnessCompleted': True,
                   'plannedPhases': base_move.ci.PHASES, 'completedPhases': base_move.ci.PHASES,

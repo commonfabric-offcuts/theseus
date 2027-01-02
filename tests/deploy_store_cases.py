@@ -120,7 +120,7 @@ class DeployAgainstStoreCases:
 
     def test_a_failing_browser_case_holds_the_release_with_its_fix_topic_and_its_items_can_go_back_to_building(self):
         # Mockup 14's "A check fails": a summary that did not pass is measured, told and recorded before the refusal.
-        self.write_summary(failed=("native-live",))
+        self.write_summary(failed=("native-duties",))
         topics = self.sql("SELECT count(*) FROM topics")[0][0]
         self.assertEqual(self.deploy(), "Browser checks got worse: a passing check now fails")
         [(topic, title, creator)] = self.sql("SELECT id,title,creator_id FROM topics WHERE kind='topic' AND id NOT IN ('t1')")
@@ -1581,7 +1581,7 @@ class DeployAgainstStoreCases:
 
     def test_a_worse_check_holds_the_release_and_only_its_items_go_back(self):
         waiting = self.approved([self.add("Item 3", section="now", size="small")], self.topic_of_w1("t-two"))
-        self.write_summary(failed=("native-live",))
+        self.write_summary(failed=("native-duties",))
         self.assertEqual(self.deploy(), "Browser checks got worse: a passing check now fails")
         self.assertEqual(self.sql("SELECT note FROM pipeline_stage_entries WHERE left_ms IS NULL AND piece_id=?", (self.release,)),
                          [("Held: Browser checks got worse.",)])

@@ -102,22 +102,22 @@ SCOPED_RELEASE_CHECK = """import collections
 NativeStep = collections.namedtuple("NativeStep", "name harness flags results")
 PERSISTENCE = "tests/reader_persistence_native.mjs"
 UNIT_STEPS = ("python-units", "node-units")
-NATIVE_STEPS = tuple([NativeStep(mode, PERSISTENCE, ("--" + mode,), "native.json") for mode in ("health", "colors", "rail")])
+NATIVE_STEPS = tuple([NativeStep(mode, PERSISTENCE, ("--" + mode,), "native.json") for mode in ("health", "duties", "journal")])
 """
 SCOPED_HARNESS = """const [chromePath, evidencePath, mode = '--health'] = process.argv.slice(2);
 const check = async (name, action) => {
   if (mode === '--health' && !name.startsWith('health ')) return;
-  if (mode === '--colors' && !name.startsWith('colors ')) return;
-  if (mode === '--rail' && !name.startsWith('rail ')) return;
+  if (mode === '--duties' && !name.startsWith('duties ')) return;
+  if (mode === '--journal' && !name.startsWith('journal ')) return;
   await action();
 };
 await check('health the release line says its full run', async () => {
   await page.evaluate(`document.querySelector('.release-line').textContent`);
 });
-await check('colors a reply keeps its colour', async () => {
+await check('duties a reply keeps its colour', async () => {
   await page.evaluate(`document.querySelector('.reply').style.color`);
 });
-await check('rail the outline opens', async () => {
+await check('journal the outline opens', async () => {
   await page.evaluate(`document.querySelector('#outline').open`);
 });
 """
@@ -180,6 +180,8 @@ class FakeCheckout(unittest.TestCase):
             (self.root / harness).parent.mkdir(parents=True, exist_ok=True)
             (self.root / harness).write_text("// stand-in\n")
         (self.root / "tests" / "a.test.mjs").write_text("// stand-in\n")
+        (self.root / "clew").mkdir()
+        (self.root / "clew" / "b.test.mjs").write_text("// stand-in\n")
         for argv in (["init", "-q"], ["add", "-A"],
                      ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "base"]):
             subprocess.run(["git", "-C", str(self.root)] + argv, check=True, capture_output=True)
@@ -257,24 +259,24 @@ else:
                          ["native-webkit-" + mode for mode in release_check.WEBKIT_MODES])
 
     def test_one_failing_native_mode_fails_the_run_and_the_summary_names_it(self):
-        summary = self.check(fail="reader_persistence--colors")
+        summary = self.check(fail="reader_persistence--duties")
         self.assertFalse(summary["passed"])
         failed = [step["name"] for step in summary["steps"] if not step["passed"]]
-        self.assertEqual(failed, ["native-colors"])
+        self.assertEqual(failed, ["native-duties"])
         # The run went on to the steps after the failure, so one run shows everything.
         self.assertEqual(len(summary["steps"]), len(release_check.REQUIRED))
         self.assertEqual(release_check.verify_summary(self.out / "summary.json", self.commit),
-                         ["native-colors failed (exit 1)"])
+                         ["native-duties failed (exit 1)"])
 
     def test_a_harness_that_exits_zero_without_results_fails(self):
-        summary = self.check(fail="no-results-reader_openings")
-        step = [s for s in summary["steps"] if s["name"] == "native-openings"][0]
+        summary = self.check(fail="no-results-reader_persistence--journal")
+        step = [s for s in summary["steps"] if s["name"] == "native-journal"][0]
         self.assertEqual(step["exit"], 0)
         self.assertFalse(step["passed"])
         self.assertFalse(summary["passed"])
 
     def test_a_step_that_exits_non_zero_fails_even_when_its_report_passed(self):
-        for fail, name, report in (("exit-only-reader_openings", "native-openings", ("pass", 1)),
+        for fail, name, report in (("exit-only-reader_persistence--journal", "native-journal", ("pass", 1)),
                                    ("exit-only-python-units", "python-units", ("status", "OK"))):
             with self.subTest(fail):
                 self.out = Path(self.tmp.name) / ("out-" + fail)
@@ -493,7 +495,7 @@ class ReleaseCheckMeasures(FakeCheckout):
     def test_the_report_enters_checks_and_notes_the_steps_so_far_after_every_step(self):
         live = self.commit_again()
         summary = self.run_check(env={"STUB_LIVE": live, "STUB_STAGE": "checks"}, report=(self.cli, "/profile.json", "building-theseus"),
-                                 only=["python-units", "native-colors", "native-live"])
+                                 only=["python-units", "native-duties", "native-journal"])
         calls = self.written()
         enter = [call for call in calls if isinstance(call, list) and call[0] == "enter-stage"]
         self.assertEqual(enter, [["enter-stage", "p-rel", "checks", "--round", "2", "--left", "held"]], "already in checks: the next round")
@@ -501,26 +503,26 @@ class ReleaseCheckMeasures(FakeCheckout):
         progress = [call["progress"] for call in calls if isinstance(call, dict)]
         self.assertEqual(len(notes), 4, "before each step, and after the last")
         self.assertEqual([[step["name"] for step in each["steps"]] for each in progress],
-                         [[], ["python-units"], ["python-units", "native-colors"], ["python-units", "native-colors", "native-live"]])
-        self.assertEqual([(each["running"] or {}).get("name") for each in progress], ["python-units", "native-colors", "native-live", None])
+                         [[], ["python-units"], ["python-units", "native-duties"], ["python-units", "native-duties", "native-journal"]])
+        self.assertEqual([(each["running"] or {}).get("name") for each in progress], ["python-units", "native-duties", "native-journal", None])
         self.assertEqual({(each["steps_total"], each["commit"]) for each in progress}, {(3, self.commit)})
         self.assertEqual(notes[-1][2], "2 browser checks run so far, none failed. Release 19 ran 188.")
         self.assertTrue(summary["passed"])
         # From combine it enters checks round 1; with no live record the note says only what it counted.
         self.calls.unlink()
         self.out = Path(self.tmp.name) / "out-combine"
-        self.run_check(env={"STUB_STAGE": "combine"}, report=(self.cli, "/profile.json", "building-theseus"), only=["native-colors"], fail="reader_persistence--colors")
+        self.run_check(env={"STUB_STAGE": "combine"}, report=(self.cli, "/profile.json", "building-theseus"), only=["native-duties"], fail="reader_persistence--duties")
         calls = self.written()
         self.assertIn(["enter-stage", "p-rel", "checks", "--left", "passed"], calls)
         self.assertEqual([call for call in calls if isinstance(call, list) and call[0] == "stage-note"][-1][2],
                          "1 browser checks run so far; 1 failed: case.")
 
     def test_a_report_that_cannot_be_written_never_changes_the_verdict(self):
-        for fail, passed in (("", True), ("reader_persistence--colors", False)):
+        for fail, passed in (("", True), ("reader_persistence--duties", False)):
             with self.subTest(fail=fail):
                 self.out = Path(self.tmp.name) / ("out-" + (fail or "pass"))
                 summary = self.run_check(fail=fail, env={"STUB_CLI": "fail"}, report=(self.cli, "/profile.json", "building-theseus"),
-                                         only=["python-units", "native-colors"])
+                                         only=["python-units", "native-duties"])
                 self.assertEqual(summary["passed"], passed)
                 self.assertIn("report: checks was not written", self.stderr)
 
@@ -672,7 +674,7 @@ class ReleaseCheckScoped(FakeCheckout):
 
     def test_scope_chooses_the_steps_whose_cases_read_what_changed_from_the_rules_at_the_commit(self):
         cases = (("the release line", HEALTH_FIX, ["native-health"]),
-                 ("a reply's colour", {"web/aim.css": SCOPED_CSS.replace("color:blue", "color:navy")}, ["native-colors"]),
+                 ("a reply's colour", {"web/aim.css": SCOPED_CSS.replace("color:blue", "color:navy")}, ["native-duties"]),
                  ("docs alone", {"docs/tools.md": "# Tools, again\n"}, []))
         for case, files, steps in cases:
             with self.subTest(case):
@@ -801,17 +803,17 @@ class JudgeScoped(unittest.TestCase):
         summary = scoped_summary(self.commit, self.live, ["native-health"], self.changed)
         self.assertEqual(self.judged(summary, self.agreeing()), ([], []))
         # A step it ran beyond the choice is judged like any other; one that failed is a reason.
-        more = scoped_summary(self.commit, self.live, ["native-health"], self.changed, ran=["native-health", "native-colors"])
+        more = scoped_summary(self.commit, self.live, ["native-health"], self.changed, ran=["native-health", "native-duties"])
         self.assertEqual(self.judged(more, self.agreeing()), ([], []))
-        [colors] = [step for step in more["steps"] if step["name"] == "native-colors"]
-        colors.update(passed=False, exit=1)
-        self.assertEqual(self.judged(more, self.agreeing()), ([], ["native-colors failed (exit 1)"]))
+        [duties] = [step for step in more["steps"] if step["name"] == "native-duties"]
+        duties.update(passed=False, exit=1)
+        self.assertEqual(self.judged(more, self.agreeing()), ([], ["native-duties failed (exit 1)"]))
 
     def test_a_step_the_change_touches_that_it_did_not_run_is_refused_whatever_the_summary_says_it_chose(self):
-        # The summary says it chose only native-health; the reader's own choice from what changed touches native-colors too.
+        # The summary says it chose only native-health; the reader's own choice from what changed touches native-duties too.
         summary = scoped_summary(self.commit, self.live, ["native-health"], self.changed)
-        said = self.refused(summary, self.agreeing(chosen=("native-health", "native-colors")))
-        self.assertIn("but what changed since then touches native-colors, which it did not run", said)
+        said = self.refused(summary, self.agreeing(chosen=("native-health", "native-duties")))
+        self.assertIn("but what changed since then touches native-duties, which it did not run", said)
         # Even a summary that says it chose none of them.
         none = scoped_summary(self.commit, self.live, [], self.changed)
         self.assertIn("touches native-health, which it did not run", self.refused(none, self.agreeing()))
@@ -901,6 +903,12 @@ class ReleaseCheckRefuses(FakeCheckout):
         self.assertFalse((self.out / "summary.json").exists())
         return str(caught.exception)
 
+    def test_an_empty_clew_suite_is_refused_even_if_other_node_tests_remain(self):
+        subprocess.run(["git", "-C", str(self.root), "rm", "-q", "clew/b.test.mjs"], check=True)
+        subprocess.run(["git", "-C", str(self.root), "-c", "user.name=t", "-c", "user.email=t@example.invalid",
+                        "commit", "-qm", "drop Clew tests"], check=True)
+        self.assertIn("no clew/*.test.mjs", self.refusal())
+
     def test_a_checkout_with_changes_is_refused(self):
         (self.root / "untracked.py").write_text("")
         self.assertIn("has changes", self.refusal())
@@ -966,7 +974,7 @@ class ReleaseCheckRefuses(FakeCheckout):
         self.assertEqual(self.out.read_text(), "a file, not a directory\n")
 
     def test_main_exits_one_on_a_failed_step_and_zero_when_all_pass(self):
-        for fail, expected in (("reader--mutations", 1), ("", 0)):
+        for fail, expected in (("reader--keyboard", 1), ("", 0)):
             out = Path(self.tmp.name) / ("main-" + (fail or "pass"))
             with mock.patch.object(release_check, "REPO", self.root), mock.patch.dict(os.environ, {"STUB_FAIL": fail}), \
                     mock.patch.object(release_check, "chrome_path", return_value="/x" + release_check.CHROME_SUFFIX), mock.patch.object(release_check, "playwright_path", return_value="/stub/playwright-core"), \
@@ -993,9 +1001,9 @@ class VerifySummary(unittest.TestCase):
         self.assertIn("not a release-check summary", self.verdict({"passed": True})[0])
         self.assertEqual(self.verdict(good_summary("b" * 40)), ["the release check ran on %s, not %s" % ("b" * 40, self.commit)])
         summary = good_summary(self.commit)
-        summary["steps"] = [s for s in summary["steps"] if s["name"] != "native-colors"]
-        summary["required"] = [n for n in summary["required"] if n != "native-colors"]
-        self.assertEqual(self.verdict(summary), ["the release check did not run native-colors"])
+        summary["steps"] = [s for s in summary["steps"] if s["name"] != "native-duties"]
+        summary["required"] = [n for n in summary["required"] if n != "native-duties"]
+        self.assertEqual(self.verdict(summary), ["the release check did not run native-duties"])
         summary = good_summary(self.commit)
         summary["steps"][0].update(passed=False, exit=1)
         self.assertEqual(self.verdict(summary), ["python-units failed (exit 1)"])
@@ -1258,7 +1266,7 @@ class PlaywrightPath(unittest.TestCase):
 
 
 class NativeCoverage(unittest.TestCase):
-    """The release check runs every mode of every native entry point in the repository."""
+    """Only the selected native modes run, and each must name a real harness flag."""
 
     def harness_modes(self):
         found = set()
@@ -1278,58 +1286,44 @@ class NativeCoverage(unittest.TestCase):
             found |= {(harness, (flag,)) for flag in accepted}
         return found
 
-    def test_the_rail_mode_is_a_step(self):
-        # The side rail inside an outcome, and the page with no header bar.
-        steps = {step.name: step for step in release_check.NATIVE_STEPS}
-        self.assertEqual((steps["rail"].harness, steps["rail"].flags), (release_check.PERSISTENCE, ("--rail",)))
-        self.assertIn("native-rail", release_check.REQUIRED)
+    def test_only_the_eight_retained_browser_modes_run(self):
+        expected = {
+            "journal": (release_check.PERSISTENCE, "--journal"),
+            "duties": (release_check.PERSISTENCE, "--duties"),
+            "health": (release_check.PERSISTENCE, "--health"),
+            "reader-keyboard": (release_check.READER, "--keyboard"),
+            "reader-review-gaps": (release_check.READER, "--review-gaps"),
+            "reader-anchor-control": (release_check.READER, "--anchor-control"),
+            "webkit-device": (release_check.WEBKIT, "--device"),
+            "webkit-health": (release_check.WEBKIT, "--health"),
+        }
+        steps = release_check.NATIVE_STEPS
+        self.assertCountEqual([step.name for step in steps], expected.keys())
+        self.assertCountEqual([name for name in release_check.REQUIRED if name.startswith("native-")],
+                              ["native-" + name for name in expected])
+        modes = self.harness_modes()
+        for step in steps:
+            path, flag = expected[step.name]
+            self.assertEqual((step.harness, step.flags), (path, (flag,)))
+            self.assertIn((path, (flag,)), modes)
+            self.assertEqual(step.results, "results.json" if path == release_check.READER else "native.json")
 
-    def test_the_conversation_mode_is_a_step(self):
-        # An outcome's conversation: its page, its tags, the Reader's To and Answered by.
-        steps = {step.name: step for step in release_check.NATIVE_STEPS}
-        self.assertEqual((steps["conversation"].harness, steps["conversation"].flags), (release_check.PERSISTENCE, ("--conversation",)))
-        self.assertIn("native-conversation", release_check.REQUIRED)
+    def test_every_clew_unit_in_this_checkout_is_scheduled(self):
+        clew = sorted(str(path.relative_to(ROOT)) for path in (ROOT / "clew").glob("*.test.mjs") if path.is_file())
+        self.assertTrue(clew, "Clew has no Node unit tests")
+        self.assertEqual([path for path in release_check.node_units(ROOT) if path.startswith("clew/")], clew)
 
-    def test_the_targets_mode_is_a_step(self):
-        # An outcome's target, its kind, its checks, Measurements and Reached (items 14, 104, 12).
-        steps = {step.name: step for step in release_check.NATIVE_STEPS}
-        self.assertEqual((steps["targets"].harness, steps["targets"].flags), (release_check.PERSISTENCE, ("--targets",)))
-        self.assertIn("native-targets", release_check.REQUIRED)
-
-    def test_the_pipeline_mode_is_a_step(self):
-        # The pipeline's page, its rail row, its outcome line and Add to pipeline in the Reader (item 84).
-        steps = {step.name: step for step in release_check.NATIVE_STEPS}
-        self.assertEqual((steps["pipeline"].harness, steps["pipeline"].flags), (release_check.PERSISTENCE, ("--pipeline",)))
-        self.assertIn("native-pipeline", release_check.REQUIRED)
-
-    def test_the_finished_reader_mode_is_a_step(self):
-        # The Reader and reply box, finished: heading, focus ring, note button, Done, arrows.
-        steps = {step.name: step for step in release_check.NATIVE_STEPS}
-        self.assertEqual((steps["reader-finished"].harness, steps["reader-finished"].flags), (release_check.READER, ("--finished",)))
-        self.assertIn("native-reader-finished", release_check.REQUIRED)
-
-    def test_the_webkit_modes_are_steps(self):
-        # Safari's engine runs the reading colours, whispers, Notebook pages, the rail, the pipeline
-        # page, the topic page's acts and how its cards read (each with its phone layouts), the
-        # phone check page and the New line staying.
-        steps = {step.name: step for step in release_check.NATIVE_STEPS}
-        self.assertEqual(release_check.WEBKIT_MODES, ("colors", "whispers", "notebook", "rail", "pipeline", "device", "new-line", "reading", "invite", "health", "targets"))
-        for mode in release_check.WEBKIT_MODES:
-            self.assertEqual((steps["webkit-" + mode].harness, steps["webkit-" + mode].flags), (release_check.WEBKIT, ("--" + mode,)))
-            self.assertIn("native-webkit-" + mode, release_check.REQUIRED)
-
-    def test_the_compose_mode_is_a_step(self):
-        # The Reader's composer, naming someone in two steps on a phone, in Chrome and Safari's engine (docs/reader.md).
-        steps = {step.name: step for step in release_check.NATIVE_STEPS}
-        self.assertEqual((steps["compose"].harness, steps["compose"].flags), (release_check.COMPOSE, ()))
-        self.assertIn("native-compose", release_check.REQUIRED)
-        self.assertIn(release_check.COMPOSE, release_check.PLAYWRIGHT_HARNESSES)
-
-    def test_every_harness_mode_is_a_step(self):
-        steps = [(step.harness, tuple(step.flags)) for step in release_check.NATIVE_STEPS]
-        self.assertEqual(len(steps), len(set(steps)), "a mode runs twice")
-        self.assertEqual(set(steps), self.harness_modes())
-        self.assertEqual(len({step.name for step in release_check.NATIVE_STEPS}), len(steps))
+    def test_node_units_include_both_suites_in_order_and_exclude_browser_drivers(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for folder in ("tests", "clew"):
+                nested = root / folder / "fixtures.test.mjs"
+                nested.mkdir(parents=True)
+                (nested / "nested.test.mjs").touch()
+                for name in ("z.test.mjs", "a.test.mjs", "check-a.mjs", "b_native.mjs"):
+                    (root / folder / name).touch()
+            self.assertEqual(release_check.node_units(root),
+                             ["tests/a.test.mjs", "tests/z.test.mjs", "clew/a.test.mjs", "clew/z.test.mjs"])
 
 
 if __name__ == "__main__":
