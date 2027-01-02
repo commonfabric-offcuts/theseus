@@ -14,12 +14,13 @@ assert(fixture && scratch && AIM_PLAYWRIGHT_CORE && AIM_CHROME?.endsWith(
 const { chromium, webkit } = createRequire(import.meta.url)(AIM_PLAYWRIGHT_CORE);
 const longTitle = 'Winter orchard plan for watering the seedlings and pruning the trees beside the footbridge';
 assert.equal(longTitle.length, 90);
-const host = spawn('/usr/bin/python3', ['-IB', fixture, '--checkout', checkout, '--scratch', scratch],
+const host = spawn('/usr/bin/python3', ['-IB', fixture, '--paired', '--checkout', checkout, '--scratch', scratch],
   { stdio: ['pipe', 'pipe', 'inherit'] });
 const exited = once(host, 'exit');
 
 const editor = page => page.getByRole('textbox', { name: 'Thread title' });
 const title = page => page.locator('#thread-title');
+const titleWords = page => title(page).locator(':scope > span');
 const notice = page => page.locator('#thread-rename-notice');
 const gesture = (phone, node, options) => phone ? node.tap(options) : node.click(options);
 const root = page => page.locator('#messages').getAttribute('data-thread-id');
@@ -28,12 +29,18 @@ async function open(page, href) {
   await page.locator('#reply[data-journal=ready]').waitFor({ state: 'attached' });
 }
 async function fromMenu(page, phone) {
+  if (phone) {
+    // Let the previous edit restore its reading position before opening the inline menu.
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    await page.evaluate(() => scrollTo({ top: 0, behavior: 'instant' }));
+    await page.locator('#held').waitFor({ state: 'hidden' });
+  }
   await gesture(phone, page.locator('#thread-more'));
   await gesture(phone, page.getByRole('menuitem', { name: 'Rename', exact: true }));
   await editor(page).waitFor();
 }
 async function shown(page, words) {
-  await title(page).and(page.getByText(words, { exact: true })).waitFor({ state: 'attached', timeout: 6500 });
+  await titleWords(page).and(page.getByText(words, { exact: true })).waitFor({ state: 'attached', timeout: 6500 });
 }
 
 async function refuseViews(page, origin) {
@@ -118,21 +125,32 @@ async function scenario(browser, origin, width) {
     assert.equal(writes.length, 1);
     assert.equal(writes[0].target.message_id, id);
 
+    const titleLeft = phone && await titleWords(page).evaluate(span => {
+      const words = document.createRange();
+      words.selectNodeContents(span);
+      return words.getClientRects()[0].left;
+    });
     await fromMenu(page, phone);
     assert.equal(await field.inputValue(), longTitle);
     const layout = await field.evaluate(input => {
       const rect = input.getBoundingClientRect(), style = getComputedStyle(input);
       const button = input.form.querySelector('button').getBoundingClientRect();
       const title = document.getElementById('thread-title');
-      return { height: rect.height, line: parseFloat(style.lineHeight), width: rect.width,
+      return { height: rect.height, line: parseFloat(style.lineHeight),
+        textLeft: rect.left + parseFloat(style.borderLeftWidth) + parseFloat(style.paddingLeft) + parseFloat(style.textIndent),
+        right: rect.right, viewport: document.documentElement.clientWidth,
         font: style.fontSize, titleFont: getComputedStyle(title).fontSize, buttonBelow: button.top > rect.bottom,
         covered: document.elementFromPoint(rect.left + 8, rect.top + 12) !== input,
-        clipped: input.scrollHeight > input.clientHeight + 1 };
+        clipped: input.scrollHeight > input.clientHeight + 1 || input.scrollWidth > input.clientWidth + 1 };
     });
     assert(layout.height >= layout.line && layout.height <= 4 * layout.line && layout.buttonBelow &&
       !layout.covered && !layout.clipped, JSON.stringify(layout));
     assert.equal(layout.font, layout.titleFont);
-    if (phone) assert(layout.height >= 2 * layout.line && layout.width >= 340);
+    if (phone) {
+      assert(Math.abs(layout.textLeft - titleLeft) <= 1, JSON.stringify({ titleLeft, ...layout }));
+      assert(layout.right <= layout.viewport, JSON.stringify(layout));
+      assert.equal(layout.height, 3 * layout.line, JSON.stringify(layout));
+    }
     await picture('rename');
     const typed = longTitle.replace('Winter', 'Spring');
     await field.fill(typed);
@@ -301,12 +319,15 @@ async function scenario(browser, origin, width) {
 const lines = createInterface({ input: host.stdout })[Symbol.asyncIterator]();
 const failures = [];
 try {
-  const { value } = await lines.next();
-  const { origin } = JSON.parse(value);
+  let fresh = false;
   for (const engine of [chromium, webkit]) {
     const browser = await engine.launch(engine === chromium ? { executablePath: AIM_CHROME } : {});
     try {
       for (const width of CLEW_PICTURES ? [1440, 390, 1280] : [1440, 390]) {
+        // Each save changes the next case's starting title on a shared board.
+        if (fresh) host.stdin.write('fresh\n');
+        fresh = true;
+        const { origin } = JSON.parse((await lines.next()).value);
         try { await scenario(browser, origin, width); }
         catch (error) {
           console.error(engine.name() + ' ' + width, error);
