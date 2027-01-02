@@ -943,6 +943,10 @@ class Carry(Seat):
         (repo / 'clew/bundle.mjs').write_text(
             "from pathlib import Path\n"
             "clew = Path(__file__).resolve().parent\n"
+            "public = clew / 'public'\n"
+            "assert sorted(p.name for p in public.iterdir()) == ['index.html', 'live.css']\n"
+            "assert (public / 'index.html').read_bytes() == b'piece page'\n"
+            "assert (public / 'live.css').read_bytes() == b'live style'\n"
             "data = b''.join(p.read_bytes() for p in sorted((clew / 'src').glob('*.mjs')))\n"
             f"for name in {names!r}:\n"
             f"    (clew / 'public' / (name + '.mjs')).write_bytes({header!r} + data)\n")
@@ -950,6 +954,10 @@ class Carry(Seat):
         git(repo, 'commit', '-qm', 'Clew bundle base')
         for branch in ('clew-live', 'clew-piece'):
             git(repo, 'switch', '-qc', branch, 'clew-base')
+            if branch == 'clew-live':
+                (public / 'live.css').write_bytes(b'live style')
+            else:
+                (public / 'index.html').write_bytes(b'piece page')
             src.mkdir(exist_ok=True)
             (src / (branch + '.mjs')).write_text(branch + '\n')
             git(repo, 'add', '.')

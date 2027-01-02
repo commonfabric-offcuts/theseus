@@ -177,6 +177,53 @@ for name in {sorted(CLEW_OUTPUTS)!r}:
         return verify_published_release.check_approved_tree(
             self.repo, self.root, spec, rows, spec["source"], None, None)
 
+    def test_group_preloads_use_only_the_joined_page_and_styles(self):
+        script = (self.repo / "clew/bundle.mjs").read_text().replace("assert not list(public.iterdir())", """
+page = public / 'index.html'
+assert page.read_bytes() == b'joined: theme.css'
+assert (public / 'theme.css').read_bytes() == b'new style'
+if sorted(p.name for p in public.iterdir()) != ['index.html', 'theme.css']:
+    raise ValueError('unexpected preload')
+""")
+        self.base = _make_carry(self.repo, self.base, "preloads", {
+            "clew/bundle.mjs": script, "clew/public/index.html": b"old page",
+            "clew/public/passkey-sign-in.html": b"ignored", "clew/public/nested/other.css": b"ignored",
+        })
+        page = self.branch("page", **{"clew/public/index.html": b"joined: theme.css"})
+        style = self.branch("style", **{"clew/public/theme.css": b"new style"})
+        group = self.group(page, style)
+        proof = group["group_startup_archive"]
+        self.assertEqual(set(proof["clew_sha256"]), CLEW_OUTPUTS)
+        self.assertEqual(self.publish(group, proof), {"group_startup_archive": proof})
+        extra = self.branch("extra", **{"clew/public/unlisted.css": b"not preloaded"})
+        with self.assertRaisesRegex(release_group.Refused, "unexpected preload"):
+            self.group(page, style, extra)
+
+    def test_preload_inputs_and_generated_inventory_are_protected(self):
+        original = (self.repo / "clew/bundle.mjs").read_text().replace(
+            "assert not list(public.iterdir())", "page = public / 'index.html'")
+        cases = [
+            ("page.write_bytes(b'changed')", "changed preload input"),
+            ("(public / 'theme.css').unlink()", "exact 17"),
+            ("page.rename(root / 'copy')\npage.symlink_to(root / 'copy')", "changed preload input"),
+            ("(public / 'extra.mjs').touch()", "exact 17"),
+            ("(public / 'app.mjs').unlink()", "exact 17"),
+        ]
+        for i, (action, reason) in enumerate(cases):
+            with self.subTest(action=action):
+                tree = _make_carry(self.repo, self.base, f"case-{i}", {
+                    "clew/bundle.mjs": original + "\n" + action + "\n",
+                    "clew/public/index.html": b"page", "clew/public/theme.css": b"style",
+                })
+                with self.assertRaisesRegex(startup_archive_carry.Refused, reason):
+                    startup_archive_carry.bundle(self.repo, tree, tree, None, CLEW_OUTPUTS, build=True)
+        style = self.repo / "clew/public/theme.css"
+        style.unlink()
+        style.symlink_to("index.html")
+        _git(self.repo, "commit", "-qam", "untrusted stylesheet link")
+        with self.assertRaisesRegex(startup_archive_carry.Refused, "regular Clew preload input"):
+            startup_archive_carry.preload_inputs(self.repo, "HEAD", None)
+
     def test_clean_and_conflicting_groups_rebuild_every_file_once(self):
         npm = self.root / "bin/npm"
         installs = self.root / "installs"
