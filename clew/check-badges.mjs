@@ -123,7 +123,17 @@ async function check(browser, origin, width) {
       page.off('request', trace);
       console.log(JSON.stringify({ engine, width, path, reads }));
       assert.deepEqual(reads, path === '/clew/' ? ['workspaces', 'workspace+actor'] : ['workspaces']);
-      await page.evaluate(() => window.resumeLive());
+      if (path === '/clew/') {
+        // Releasing Live refreshes the count. Match the new request so a late
+        // cold response cannot let the next navigation cancel the refresh.
+        const [count] = await Promise.all([
+          page.waitForRequest(r => r.url() === origin + '/api/view' && r.postDataJSON().name === 'for_you'),
+          page.evaluate(() => window.resumeLive()),
+        ]);
+        const response = await count.response();
+        assert(response?.ok(), 'The resumed For you count did not succeed');
+        assert.equal((await response.json()).count, 1);
+      } else await page.evaluate(() => window.resumeLive());
     }
     const reader = await page.locator('#clew').elementHandle();
     await compare('initial', false);
