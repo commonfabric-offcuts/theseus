@@ -167,7 +167,13 @@
   font: 400 16px/24px var(--type, sans-serif);
   color: var(--ink);
 }
-.send-preview > span { color: var(--read); font-size: 14px; }
+.send-preview > span {
+  display: block;
+  margin-top: 5px;
+  text-align: right;
+  color: var(--read);
+  font-size: 14px;
+}
 .send-words { white-space: pre-wrap; }
 .send-preview .reply-files, .sent-pictures { display: grid; }
 .send-preview .reply-files button, .send-preview .reply-file-status { display: none; }

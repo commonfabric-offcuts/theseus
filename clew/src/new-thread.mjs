@@ -155,7 +155,7 @@ export function mountWriting(host, { editor, ...options }, { write, published, r
 
   async function show(create, { initial, openingEditor, requested = target, retrying, recipient } = {}) {
     if (signal.aborted || leaving || create && !canStart) return;
-    // No writing is mounted yet. A slow initial reply read must not
+    // No writing is mounted yet. A slow reply read must not
     // prevent opening a topic draft which already has a local source.
     if (switching) {
       if (create && openingReply && !switchToNew) {
@@ -173,7 +173,7 @@ export function mountWriting(host, { editor, ...options }, { write, published, r
       start.disabled = true;
       list.addEventListener('toggle', () => {
         start.disabled = false;
-        if (list.hidden) void show(true);
+        if (list.hidden) void show(true, { recipient });
       }, { once: true, signal });
       list.dispatchEvent(new Event('dismiss'));
       return;
@@ -226,7 +226,7 @@ export function mountWriting(host, { editor, ...options }, { write, published, r
         if (!signal.aborted) leases.set(root, journal);
       }
       if (signal.aborted) return;
-      openingReply = initial && !create && target;
+      openingReply = !create && target;
       if (openingReply) start.disabled = false;
       keep = await mountReply(host, {
         ...options, journal, shortcut, retrying, signal: owner.signal,
@@ -287,7 +287,7 @@ export function mountWriting(host, { editor, ...options }, { write, published, r
   return {
     ready,
     async message(actor) {
-      await settled;
+      if (!openingReply) await settled;
       if (!creating && !signal.aborted) return show(true, { recipient: actor });
     },
     async primary() { await settled; return signal.aborted || creating || switching || leaving ? null : keep; },

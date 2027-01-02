@@ -33,7 +33,10 @@ export function sendPreview(host, { signal, messages, bootstrap }, files) {
 
   function begin(draft, target) {
     const row = doc.createElement('article'), content = doc.createElement('div');
-    row.className = 'send-preview';
+    // Reuse the outgoing bubble without creating a second navigable
+    // message card or giving the preview a server ID.
+    row.className = 'send-preview own';
+    content.className = 'message-words';
     const words = doc.createElement('div'), label = doc.createElement('span');
     words.className = 'send-words';
     words.dir = 'auto';
@@ -74,7 +77,8 @@ export function sendPreview(host, { signal, messages, bootstrap }, files) {
     if (!id) row.remove();
     else {
       content.hidden = false;
-      label.textContent = 'Sent';
+      // The writer's status announces the receipt exactly once.
+      label.remove();
       row.dataset.sentId = id;
       saved.set(id, row);
     }

@@ -171,7 +171,9 @@ export async function mountReply(host, options) {
       const done = find('[data-view-sent]');
       done.textContent = 'Done';
       done.hidden = false;
-      done.onclick = () => options.confirmed(item.receipt.result);
+      done.onclick = async () => {
+        if (await keepReply()) options.confirmed(item.receipt.result);
+      };
       if (!following?.body) done.focus();
       return;
     }
@@ -428,16 +430,17 @@ export async function mountReply(host, options) {
     retryVersion = undefined;
     cancelSave();
     try {
+      preview.begin(prior?.snapshot ?? editor.draft, target?.id);
+      showWriting();
+      if (document.activeElement === field) revealBox(host, field);
+      // For you rechecks the source before publication. The local
+      // preview and next edit need not wait for that read.
       if (!prior && options.beforeSubmit) {
-        changed();
         if (options.api.peopleChecking && !await options.confirm()) return;
         signal.throwIfAborted();
         await options.beforeSubmit();
         signal.throwIfAborted();
       }
-      preview.begin(prior?.snapshot ?? editor.draft, target?.id);
-      showWriting();
-      if (document.activeElement === field) revealBox(host, field);
       const item = await drafts.send(prior, waiting => { waitingForTab = waiting; changed(); });
       if (!item) return;
       if (!prior && !signal.aborted && pendingReply(editor) === item) void resumeAfterCheck(item).catch(failed);

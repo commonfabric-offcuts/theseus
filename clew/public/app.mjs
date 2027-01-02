@@ -16885,7 +16885,10 @@ function sendPreview(host, { signal, messages, bootstrap }, files) {
 
   function begin(draft, target) {
     const row = doc.createElement('article'), content = doc.createElement('div');
-    row.className = 'send-preview';
+    // Reuse the outgoing bubble without creating a second navigable
+    // message card or giving the preview a server ID.
+    row.className = 'send-preview own';
+    content.className = 'message-words';
     const words = doc.createElement('div'), label = doc.createElement('span');
     words.className = 'send-words';
     words.dir = 'auto';
@@ -16926,7 +16929,8 @@ function sendPreview(host, { signal, messages, bootstrap }, files) {
     if (!id) row.remove();
     else {
       content.hidden = false;
-      label.textContent = 'Sent';
+      // The writer's status announces the receipt exactly once.
+      label.remove();
       row.dataset.sentId = id;
       saved.set(id, row);
     }
@@ -17010,9 +17014,13 @@ async function restoreReply(context, state, journal, signal, localTopic = false)
   // A later visit to New thread may use the same opening. Do not roll
   // back a local save acknowledged after the opening was obtained.
   const own = snapshot?.draft;
+  // An offline draft must keep its original boundary even when a
+  // refreshed opening now includes a peer's empty successor.
+  const unbound = sourceRef.kind === 'topic' && own?.revision === 0 && own.reply_through === undefined &&
+    (snapshot.localVersion > snapshot.ackVersion || snapshot.uploadState?.entries?.length);
   const newer = localTopic && own && (local || own.reply_through > initial.reply_through ||
     own.reply_through === initial.reply_through && own.revision > initial.revision);
-  const editor = snapshot ? restoreEditor(context, newer ? own : initial, snapshot) : new Editor(context, initial);
+  const editor = snapshot ? restoreEditor(context, unbound || newer ? own : initial, snapshot) : new Editor(context, initial);
   // Text-only journals also retain copies verified before a peer draft was cleared.
   if (Array.isArray(snapshot?.clewCopies) && snapshot.clewCopies.every(body => typeof body === 'string')) {
     editor.journalExtras = { ...editor.journalExtras, clewCopies: snapshot.clewCopies };
@@ -17075,6 +17083,10 @@ async function openWriter({ bootstrap, topicId, target, api, editor: opening, jo
   signal.throwIfAborted();
   const { editor, snapshot } = await restoreReply(context, state, journal, signal, localTopic);
   signal.throwIfAborted();
+  if (context.sourceRef.kind === 'topic' && editor.draft.reply_through === undefined) {
+    editor.journalExtras ??= {};
+    editor.journalExtras.clewOpeningCommit = snapshot ? snapshot.clewOpeningCommit ?? 0 : commit ?? 0;
+  }
   editor.observedReplyCommit = () => live?.seq ?? commit;
   if (target && target.author_id !== bootstrap.actor) editor.offerAddressees([target.author_id]);
   const authority = bootstrap.authority;
@@ -17133,6 +17145,47 @@ async function snapshot(read, session, item) {
     same$1(sent.source_ref, e.sourceRef) && sent.topic_id === e.context.topicId ? sent : null;
 }
 
+async function committed(read, session, item) {
+  const sent = await snapshot(read, session, item);
+  const receipt = sent?.send_receipt;
+  if (!sent || receipt?.instance_id !== sent.instance_id || receipt.status !== 'committed' ||
+      receipt.kind !== 'message.send' || receipt.operation_id !== item.send_operation_id ||
+      receipt.result?.submission_id !== sent.id || !receipt.result.message_id) return null;
+  return sent;
+}
+
+// If the opening omitted its editor, we know the commit we saw, but
+// not its submission cursor. Walk the exact predecessor links backwards
+// from the confirmed slot until we reach writing visible at that opening.
+async function sinceOpening(read, session, remote, submissions, args) {
+  const { reply_through: through, through: latest = through } = submissions;
+  if (!Number.isSafeInteger(latest) || latest < through) return null;
+  const history = [], opened = session.editor.journalExtras?.clewOpeningCommit;
+  if (!Number.isSafeInteger(opened) || opened < 0) return null;
+  for (let seq = through; seq > 0;) {
+    if (history.length === args.limit) return 'limit';
+    const page = await read('submissions', { ...args, cursor: seq - 1, limit: 1 });
+    const item = page.items?.[0];
+    if (page.instance_id !== session.editor.context.instanceId || page.reply_through !== through ||
+        page.through !== latest || !Array.isArray(page.items) || page.items.length !== 1 || item?.seq !== seq ||
+        item.send_status !== 'committed' || !Number.isSafeInteger(item.reply_through) ||
+        item.reply_through < 0 || item.reply_through >= seq) return null;
+    const sent = await committed(read, session, item);
+    const result = sent?.send_receipt.result, next = result?.next_draft;
+    if (next?.reply_through !== seq || !Number.isSafeInteger(result.reply_commit_seq) ||
+        result.reply_commit_seq <= 0 || seq === through && (!remote || remote.id !== next.id ||
+          remote.generation !== next.generation || remote.generation === sent.draft_generation ||
+          !(remote.revision > sent.draft_revision))) return null;
+    if (result.reply_commit_seq <= opened) break;
+    history.push(sent);
+    // The previous attempt may be a refusal. Core keeps the same
+    // dossier cycle across retries, pointing back to the prior send.
+    seq = item.dossier_cycle ?? item.reply_through;
+    if (!Number.isSafeInteger(seq) || seq < 0 || seq > item.reply_through) return null;
+  }
+  return history;
+}
+
 // A tab can miss several complete sends. Compare the whole interval from
 // its original cycle, or leave its writing untouched. A partial page can
 // never authorize a rebind, even when the last publication looks distinct.
@@ -17151,12 +17204,8 @@ async function interveningSends(read, session, remote, cursor, through, args) {
     const after = index + 1 < page.items.length ? page.items[index + 1].reply_through : through;
     if (item.reply_through !== before || !Number.isSafeInteger(after) || after <= before || after > through ||
         topic && item.seq !== after || item.send_status !== 'committed') return null;
-    const sent = await snapshot(read, session, item);
-    const receipt = sent?.send_receipt;
-    if (!sent || receipt?.instance_id !== sent.instance_id || receipt.status !== 'committed' ||
-        receipt.kind !== 'message.send' || receipt.operation_id !== item.send_operation_id ||
-        receipt.result?.submission_id !== sent.id || !receipt.result.message_id) return null;
-    if (topic && receipt.result.next_draft?.reply_through !== after) return null;
+    const sent = await committed(read, session, item);
+    if (!sent || topic && sent.send_receipt.result.next_draft?.reply_through !== after) return null;
     history.push(sent);
     before = after;
   }
@@ -17250,9 +17299,10 @@ function replyDraft(session, signal, report, confirmLoss, locks = navigator.lock
       if (unresolved.some(sent => sameWriting(local, sent))) return stop('sending');
       if (unbound) {
         if (!emptyReply(remote)) return stop('occupied', publicText(remote, e.sourceRef));
-        local.reply_through = page.reply_through;
-      }
-      if (page.reply_through !== local.reply_through) {
+        prior = await sinceOpening(read, session, remote, page, args);
+        if (prior === 'limit') return stop('limit');
+        if (!prior) return stop('read');
+      } else if (page.reply_through !== local.reply_through) {
         if (pending) return stop('sending');
         prior = await interveningSends(read, session, remote, local.reply_through, page.reply_through, args);
         if (prior === 'limit') return stop('limit');
@@ -17581,7 +17631,9 @@ async function mountReply(host, options) {
       const done = find('[data-view-sent]');
       done.textContent = 'Done';
       done.hidden = false;
-      done.onclick = () => options.confirmed(item.receipt.result);
+      done.onclick = async () => {
+        if (await keepReply()) options.confirmed(item.receipt.result);
+      };
       if (!following?.body) done.focus();
       return;
     }
@@ -17838,16 +17890,17 @@ async function mountReply(host, options) {
     retryVersion = undefined;
     cancelSave();
     try {
+      preview.begin(prior?.snapshot ?? editor.draft, target?.id);
+      showWriting();
+      if (document.activeElement === field) revealBox(host, field);
+      // For you rechecks the source before publication. The local
+      // preview and next edit need not wait for that read.
       if (!prior && options.beforeSubmit) {
-        changed();
         if (options.api.peopleChecking && !await options.confirm()) return;
         signal.throwIfAborted();
         await options.beforeSubmit();
         signal.throwIfAborted();
       }
-      preview.begin(prior?.snapshot ?? editor.draft, target?.id);
-      showWriting();
-      if (document.activeElement === field) revealBox(host, field);
       const item = await drafts.send(prior, waiting => { waitingForTab = waiting; changed(); });
       if (!item) return;
       if (!prior && !signal.aborted && pendingReply(editor) === item) void resumeAfterCheck(item).catch(failed);
@@ -18250,7 +18303,7 @@ function mountWriting(host, { editor, ...options }, { write, published, resume, 
 
   async function show(create, { initial, openingEditor, requested = target, retrying, recipient } = {}) {
     if (signal.aborted || leaving || create && !canStart) return;
-    // No writing is mounted yet. A slow initial reply read must not
+    // No writing is mounted yet. A slow reply read must not
     // prevent opening a topic draft which already has a local source.
     if (switching) {
       if (create && openingReply && !switchToNew) {
@@ -18268,7 +18321,7 @@ function mountWriting(host, { editor, ...options }, { write, published, resume, 
       start.disabled = true;
       list.addEventListener('toggle', () => {
         start.disabled = false;
-        if (list.hidden) void show(true);
+        if (list.hidden) void show(true, { recipient });
       }, { once: true, signal });
       list.dispatchEvent(new Event('dismiss'));
       return;
@@ -18321,7 +18374,7 @@ function mountWriting(host, { editor, ...options }, { write, published, resume, 
         if (!signal.aborted) leases.set(root, journal);
       }
       if (signal.aborted) return;
-      openingReply = initial && !create && target;
+      openingReply = !create && target;
       if (openingReply) start.disabled = false;
       keep = await mountReply(host, {
         ...options, journal, shortcut, retrying, signal: owner.signal,
@@ -18382,7 +18435,7 @@ function mountWriting(host, { editor, ...options }, { write, published, resume, 
   return {
     ready,
     async message(actor) {
-      await settled;
+      if (!openingReply) await settled;
       if (!creating && !signal.aborted) return show(true, { recipient: actor });
     },
     async primary() { await settled; return signal.aborted || creating || switching || leaving ? null : keep; },

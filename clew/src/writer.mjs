@@ -55,9 +55,13 @@ export async function restoreReply(context, state, journal, signal, localTopic =
   // A later visit to New thread may use the same opening. Do not roll
   // back a local save acknowledged after the opening was obtained.
   const own = snapshot?.draft;
+  // An offline draft must keep its original boundary even when a
+  // refreshed opening now includes a peer's empty successor.
+  const unbound = sourceRef.kind === 'topic' && own?.revision === 0 && own.reply_through === undefined &&
+    (snapshot.localVersion > snapshot.ackVersion || snapshot.uploadState?.entries?.length);
   const newer = localTopic && own && (local || own.reply_through > initial.reply_through ||
     own.reply_through === initial.reply_through && own.revision > initial.revision);
-  const editor = snapshot ? restoreEditor(context, newer ? own : initial, snapshot) : new Editor(context, initial);
+  const editor = snapshot ? restoreEditor(context, unbound || newer ? own : initial, snapshot) : new Editor(context, initial);
   // Text-only journals also retain copies verified before a peer draft was cleared.
   if (Array.isArray(snapshot?.clewCopies) && snapshot.clewCopies.every(body => typeof body === 'string')) {
     editor.journalExtras = { ...editor.journalExtras, clewCopies: snapshot.clewCopies };
@@ -120,6 +124,10 @@ export async function openWriter({ bootstrap, topicId, target, api, editor: open
   signal.throwIfAborted();
   const { editor, snapshot } = await restoreReply(context, state, journal, signal, localTopic);
   signal.throwIfAborted();
+  if (context.sourceRef.kind === 'topic' && editor.draft.reply_through === undefined) {
+    editor.journalExtras ??= {};
+    editor.journalExtras.clewOpeningCommit = snapshot ? snapshot.clewOpeningCommit ?? 0 : commit ?? 0;
+  }
   editor.observedReplyCommit = () => live?.seq ?? commit;
   if (target && target.author_id !== bootstrap.actor) editor.offerAddressees([target.author_id]);
   const authority = bootstrap.authority;

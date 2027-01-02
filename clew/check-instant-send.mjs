@@ -49,7 +49,8 @@ async function exercise(browser, width, scenario) {
     if (CLEW_PICTURES) await page.screenshot({ path: CLEW_PICTURES + '/' + [engine, width, name].join('-') + '.png' });
   };
   const prepared = [], sent = [], checked = [], held = [], refused = [];
-  const opening = Promise.withResolvers();
+  const opening = Promise.withResolvers(), checkedSource = Promise.withResolvers();
+  let checkSource = false;
   const committed = Promise.withResolvers(), rereading = Promise.withResolvers();
   const receipt = Promise.withResolvers(), refresh = Promise.withResolvers(), refusal = Promise.withResolvers();
   let block = false, saved, start, elapsed;
@@ -58,6 +59,10 @@ async function exercise(browser, width, scenario) {
     await page.route(origin + '/api/view', async route => {
       const { name, args } = route.request().postDataJSON();
       if (name === 'operation') checked.push(args.operation_id);
+      if (checkSource && name === 'source' && args.source_ref?.id === ask) {
+        checkedSource.resolve();
+        await refresh.promise;
+      }
       if (scenario === 'blocked' && name === 'editor_state' && args.source_ref.kind === 'message') {
         opening.resolve();
         await refresh.promise;
@@ -87,7 +92,7 @@ async function exercise(browser, width, scenario) {
       if (kind !== 'message.send') return route.continue();
       sent.push(operation_id);
       if (sent.length !== 1) return route.continue();
-      block = scenario === 'held';
+      block = scenario === 'held' || scenario === 'reader-receipt';
       const response = await route.fetch(), data = await response.json();
       assert.equal(data.status, 'committed', JSON.stringify(data.error));
       saved = data.result.message_id;
@@ -147,6 +152,67 @@ async function exercise(browser, width, scenario) {
       result.refused = [...new Set(refused)];
       return;
     }
+    if (scenario === 'for-you' || scenario.startsWith('reader-')) {
+      const panel = scenario === 'for-you';
+      const dialog = page.locator(panel ? '#for-you-dialog' : 'dialog.room[open]');
+      if (panel) {
+        await press(page.locator('#for-you'));
+        await press(dialog.locator('article[data-message="' + ask + '"]')
+          .getByRole('button', { name: 'Answer in your own words' }));
+      } else {
+        await page.locator('#messages .message-card[data-id="' + ask + '"]')
+          .evaluate(el => { el.tabIndex = -1; el.focus(); });
+        await page.keyboard.press('Shift+F10');
+        await press(page.locator('[role=menu] [data-command=reader]'));
+      }
+      const field = dialog.locator('textarea:visible'), submit = dialog.locator('[data-send]:visible');
+      await field.fill(words);
+      checkSource = panel;
+      await submit.evaluate(button => button.addEventListener('click', () => {
+        requestAnimationFrame(() => {
+          const dialog = button.closest('dialog');
+          window.first = { pending: dialog.querySelector('.send-preview [aria-live]')?.innerText,
+            body: dialog.querySelector('.send-words')?.innerText, value: dialog.querySelector('textarea').value };
+        });
+      }, { once: true, capture: true }));
+      await press(submit);
+      if (panel) await until(checkedSource, 'For you did not check its source');
+      await page.waitForFunction(() => window.first);
+      assert.deepEqual(await page.evaluate(() => window.first), { pending: 'Sending…', body: words, value: '' });
+      await field.fill(next);
+      if (panel) {
+        assert.equal(prepared.length, 0);
+        checkSource = false;
+        refresh.resolve();
+      }
+      await until(committed, 'Missing public commitment');
+      if (scenario === 'reader-live') await cards.waitFor({ state: 'attached' });
+      assert.equal(await field.inputValue(), next);
+      receipt.resolve();
+      await dialog.locator('.send-preview [aria-live]').filter({ hasText: 'Sending…' }).waitFor({ state: 'hidden' });
+      if (panel) {
+        const edited = next + ' Bring gloves.';
+        await field.fill(edited);
+        await press(dialog.locator('[data-view-sent]'));
+        await dialog.locator('.for-you-write').waitFor({ state: 'detached' });
+        await press(dialog.getByRole('button', { name: 'Close For you' }));
+        await ready();
+        assert.equal(await box.inputValue(), edited);
+      } else {
+        block = false;
+        refresh.resolve();
+        await cards.waitFor({ state: 'attached' });
+        assert(await dialog.isVisible());
+        assert.equal(await field.inputValue(), next);
+        // Escape in this textarea dismisses the keyboard. Use Reader's
+        // own Back control on both touch and desktop.
+        await press(dialog.locator('.room-back'));
+        await dialog.waitFor({ state: 'detached' });
+        assert.equal(await box.inputValue(), next);
+      }
+      assert.equal(sent.length, 1);
+      return;
+    }
     await box.fill(words);
     await paste(box);
     await root.locator('.reply-picture').filter({ hasText: 'orchard.png · Ready' }).waitFor();
@@ -178,10 +244,12 @@ async function exercise(browser, width, scenario) {
       await retry.waitFor();
       assert.equal(await box.inputValue(), words);
       assert.deepEqual(sent, []);
+      await retry.scrollIntoViewIfNeeded();
+      await shot('refusal');
       await root.locator('.reply-picture img[src]').evaluate(img => img.decode());
       await press(root.locator('[data-show-other]'));
       assert.equal(await root.locator('[data-other-text]').innerText(), next);
-      await shot('refusal');
+      await shot('other-draft');
       await press(root.locator('[data-close-other]'));
       const lost = page.waitForEvent('requestfailed', r => r.url() === origin + '/api/command' &&
         r.postDataJSON().kind === 'message.send');
@@ -197,10 +265,22 @@ async function exercise(browser, width, scenario) {
       await retry.waitFor();
       assert.equal(await box.inputValue(), words);
       await root.locator('.reply-picture img[src]').evaluate(img => img.decode());
+      // Optimistic retry clears the field and hides Try again before the
+      // receipt lookup. Check the original operation and its settled UI.
+      const lookup = page.waitForResponse(response => {
+        if (response.url() !== origin + '/api/view') return false;
+        const { name, args } = response.request().postDataJSON();
+        return name === 'operation' && args.operation_id === sent[0];
+      });
       await press(retry);
-      await retry.waitFor({ state: 'hidden' });
-      await page.waitForFunction(() => document.querySelector('#reply textarea').value === '');
+      assert((await lookup).ok());
+      await waiting.waitFor({ state: 'hidden' });
       assert(checked.includes(sent[0]));
+      assert.equal(await box.inputValue(), '');
+      assert(await retry.isHidden());
+      await press(root.locator('[data-show-other]'));
+      assert.equal(await root.locator('[data-other-text]').innerText(), next);
+      await press(root.locator('[data-close-other]'));
     } else {
       // Start the seven seconds only once the server has committed.
       await until(committed, 'Missing public commitment');
@@ -218,6 +298,8 @@ async function exercise(browser, width, scenario) {
       assert(elapsed >= 7000);
       if (scenario === 'held') {
         assert.equal(await preview.getAttribute('data-sent-id'), saved);
+        assert.equal(await preview.locator('[aria-live]').count(), 0);
+        await root.getByText('Sent.', { exact: true }).waitFor();
         assert.equal(await cards.count(), 0);
         assert.equal(await box.inputValue(), next);
         await shot('confirmed-before-reread');
@@ -251,13 +333,23 @@ async function exercise(browser, width, scenario) {
   }
 }
 
+const scenarios = ['held', 'live-first', 'retry', 'new', 'blocked', 'for-you', 'reader-live', 'reader-receipt'];
+const cases = CLEW_CASES?.split(',') ?? scenarios;
 try {
+  assert(cases.every(name => scenarios.includes(name)));
   for (const type of [chromium, webkit]) {
     const browser = await type.launch(type === chromium ? { executablePath: AIM_CHROME } : {});
     try {
       for (const width of [390, 1440]) {
-        for (const scenario of CLEW_CASES?.split(',') ?? ['held', 'live-first', 'retry', 'new', 'blocked']) {
-          await exercise(browser, width, scenario);
+        for (const scenario of cases) {
+          // Every case gets a new board and browser context. Keep results
+          // from the other engine and width even when one case fails.
+          try {
+            await exercise(browser, width, scenario);
+          } catch (error) {
+            console.error(type.name(), width, scenario, error);
+            process.exitCode = 1;
+          }
         }
       }
     } finally { await browser.close(); }

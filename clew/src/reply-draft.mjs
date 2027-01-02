@@ -49,6 +49,47 @@ async function snapshot(read, session, item) {
     same(sent.source_ref, e.sourceRef) && sent.topic_id === e.context.topicId ? sent : null;
 }
 
+async function committed(read, session, item) {
+  const sent = await snapshot(read, session, item);
+  const receipt = sent?.send_receipt;
+  if (!sent || receipt?.instance_id !== sent.instance_id || receipt.status !== 'committed' ||
+      receipt.kind !== 'message.send' || receipt.operation_id !== item.send_operation_id ||
+      receipt.result?.submission_id !== sent.id || !receipt.result.message_id) return null;
+  return sent;
+}
+
+// If the opening omitted its editor, we know the commit we saw, but
+// not its submission cursor. Walk the exact predecessor links backwards
+// from the confirmed slot until we reach writing visible at that opening.
+async function sinceOpening(read, session, remote, submissions, args) {
+  const { reply_through: through, through: latest = through } = submissions;
+  if (!Number.isSafeInteger(latest) || latest < through) return null;
+  const history = [], opened = session.editor.journalExtras?.clewOpeningCommit;
+  if (!Number.isSafeInteger(opened) || opened < 0) return null;
+  for (let seq = through; seq > 0;) {
+    if (history.length === args.limit) return 'limit';
+    const page = await read('submissions', { ...args, cursor: seq - 1, limit: 1 });
+    const item = page.items?.[0];
+    if (page.instance_id !== session.editor.context.instanceId || page.reply_through !== through ||
+        page.through !== latest || !Array.isArray(page.items) || page.items.length !== 1 || item?.seq !== seq ||
+        item.send_status !== 'committed' || !Number.isSafeInteger(item.reply_through) ||
+        item.reply_through < 0 || item.reply_through >= seq) return null;
+    const sent = await committed(read, session, item);
+    const result = sent?.send_receipt.result, next = result?.next_draft;
+    if (next?.reply_through !== seq || !Number.isSafeInteger(result.reply_commit_seq) ||
+        result.reply_commit_seq <= 0 || seq === through && (!remote || remote.id !== next.id ||
+          remote.generation !== next.generation || remote.generation === sent.draft_generation ||
+          !(remote.revision > sent.draft_revision))) return null;
+    if (result.reply_commit_seq <= opened) break;
+    history.push(sent);
+    // The previous attempt may be a refusal. Core keeps the same
+    // dossier cycle across retries, pointing back to the prior send.
+    seq = item.dossier_cycle ?? item.reply_through;
+    if (!Number.isSafeInteger(seq) || seq < 0 || seq > item.reply_through) return null;
+  }
+  return history;
+}
+
 // A tab can miss several complete sends. Compare the whole interval from
 // its original cycle, or leave its writing untouched. A partial page can
 // never authorize a rebind, even when the last publication looks distinct.
@@ -67,12 +108,8 @@ async function interveningSends(read, session, remote, cursor, through, args) {
     const after = index + 1 < page.items.length ? page.items[index + 1].reply_through : through;
     if (item.reply_through !== before || !Number.isSafeInteger(after) || after <= before || after > through ||
         topic && item.seq !== after || item.send_status !== 'committed') return null;
-    const sent = await snapshot(read, session, item);
-    const receipt = sent?.send_receipt;
-    if (!sent || receipt?.instance_id !== sent.instance_id || receipt.status !== 'committed' ||
-        receipt.kind !== 'message.send' || receipt.operation_id !== item.send_operation_id ||
-        receipt.result?.submission_id !== sent.id || !receipt.result.message_id) return null;
-    if (topic && receipt.result.next_draft?.reply_through !== after) return null;
+    const sent = await committed(read, session, item);
+    if (!sent || topic && sent.send_receipt.result.next_draft?.reply_through !== after) return null;
     history.push(sent);
     before = after;
   }
@@ -166,9 +203,10 @@ export function replyDraft(session, signal, report, confirmLoss, locks = navigat
       if (unresolved.some(sent => sameWriting(local, sent))) return stop('sending');
       if (unbound) {
         if (!emptyReply(remote)) return stop('occupied', publicText(remote, e.sourceRef));
-        local.reply_through = page.reply_through;
-      }
-      if (page.reply_through !== local.reply_through) {
+        prior = await sinceOpening(read, session, remote, page, args);
+        if (prior === 'limit') return stop('limit');
+        if (!prior) return stop('read');
+      } else if (page.reply_through !== local.reply_through) {
         if (pending) return stop('sending');
         prior = await interveningSends(read, session, remote, local.reply_through, page.reply_through, args);
         if (prior === 'limit') return stop('limit');

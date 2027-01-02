@@ -32,17 +32,23 @@ async function run(browser, width, surface, scenario) {
   const context = await browser.newContext(settings);
   // An isolated profile lets a real send rotate the slot while the first
   // profile holds its lock. The resulting recorded refusal comes from Core.
-  const peer = scenario === 'conflict' ? await browser.newContext(settings) : context;
+  const peer = ['conflict', 'omitted'].includes(scenario) ? await browser.newContext(settings) : context;
   const press = loc => phone ? loc.tap() : loc.click();
   const visits = [], writes = [], receipts = [];
   const topic = surface === 'new-thread';
   const closed = scenario === 'closed' || scenario === 'closed-after-rejection';
   const url = origin + '/clew/?topic=orchard' + (topic ? '' : '&message=' + ask);
   const command = origin + '/api/command', view = origin + '/api/view';
-  let blocked, refused = 0;
+  let blocked, refused = 0, omit = scenario === 'omitted', omitted = 0;
   // Leave real reads alone, especially through WebKit navigations.
-  if (['reads', 'conflict'].includes(scenario)) await context.route(view, route => {
+  if (['reads', 'conflict', 'omitted'].includes(scenario)) await context.route(view, async route => {
     const request = route.request(), { name } = request.postDataJSON();
+    if (omit && name === 'topic_opening') {
+      // A large private draft can be omitted from an otherwise valid opening.
+      const response = await route.fetch(), data = await response.json();
+      omitted++;
+      return route.fulfill({ response, json: { ...data, editor: null } });
+    }
     if (request.frame().page() === blocked && name === 'editor_state') {
       refused++;
       return route.fulfill({ status: 503, json: { recorded: false, error: { code: 'SERVER_BUSY' } } });
@@ -300,6 +306,28 @@ async function run(browser, width, surface, scenario) {
       assert.deepEqual(bodies(), [first, second, third]);
       assert.equal(await committed(), 3);
       console.log(JSON.stringify({ engine, surface, stale: 0, beforeEdit: 2, afterEdit: 3 }));
+    } else if (scenario === 'omitted') {
+      // B starts without a submission cursor and saves only on this device.
+      // A sends those same words. Reload B with the new server slot present.
+      assert(omitted > 0);
+      blocked = b.page;
+      await b.fill(first);
+      await b.root.getByText(/Couldn’t check the saved draft/).waitFor();
+      assert(refused > 0);
+      await a.fill(first);
+      await a.send();
+      await b.page.bringToFront();
+      omit = false;
+      await b.reload();
+      await checkText(b, first);
+      blocked = null;
+      await press(b.root.locator('[data-send]'));
+      await b.root.getByText(/These words were already sent/).waitFor();
+      await checkText(b, first);
+      assert.equal(submitted(b).length, 0);
+      await b.save(second);
+      await b.send();
+      assert.deepEqual(submitted(b).map(r => r.args.visible_reply.body), [second]);
     } else if (scenario === 'duplicate') {
       await a.save(first);
       await a.send();
@@ -473,6 +501,7 @@ try {
   for (const engine of [webkit, chromium]) {
     const browser = await engine.launch(engine === chromium ? { executablePath: AIM_CHROME } : {});
     try {
+      await run(browser, 390, 'new-thread', 'omitted');
       await run(browser, 1440, 'reply', 'closed');
       await run(browser, 1440, 'reply', 'closed-after-rejection');
       await run(browser, 1440, 'new-thread', 'closed');
