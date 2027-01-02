@@ -6143,12 +6143,13 @@ function answerDismissalArgs(bootstrap, dismissals) {
     ? { dismissed_answers: Object.fromEntries(dismissals.answers) } : {};
 }
 
-async function readTopicOpening(api, bootstrap, topicId, options, dismissals, messageId = null) {
+async function readTopicOpening(api, bootstrap, topicId, options, dismissals, messageId = null, rememberedIds) {
   if (!topicId || !supportsAdmission(bootstrap)) return null;
   let answer;
   try {
     const args = { topic_id: topicId, ...answerDismissalArgs(bootstrap, dismissals) };
     if (messageId !== null) args.message_id = messageId;
+    if (rememberedIds?.length) args.remembered_message_ids = rememberedIds;
     answer = checkedView(await displayView(api, 'topic_opening', args, options), bootstrap.instance_id);
     // A reader with its own recovery policy must see refusals before
     // confirmation turns an unusable snapshot into a plain null.
@@ -6169,7 +6170,9 @@ async function readTopicOpening(api, bootstrap, topicId, options, dismissals, me
     if (['UNKNOWN_VIEW', 'INVALID_ARGUMENT', 'VIEW_TOO_LARGE', 'INVALID_FRESHNESS_VIEW'].includes(code)) return null;
     throw error;
   }
-  return confirmTopicOpening(answer, bootstrap, topicId, messageId);
+  const opening = confirmTopicOpening(answer, bootstrap, topicId, messageId);
+  if (opening && rememberedIds?.length && answer.remembered) opening.remembered = answer.remembered;
+  return opening;
 }
 
 // Record only authenticated terminal attempts. The refused destination is
@@ -11852,7 +11855,7 @@ const invalidOpening = message => Object.assign(Error(message), { code: 'INVALID
 
 // A topic opening is a sparse set of dossier previews. Its dossier cursor
 // cannot be used as a cursor for a contiguous topic_messages read.
-function admitOpening(bootstrap, topicId, opening) {
+function admitOpening(bootstrap, topicId, opening, rememberedIds) {
   const page = opening?.feed;
   if (!page || opening.header.topic.id !== topicId || page.topic_id !== topicId ||
       !Number.isSafeInteger(page.newest_seq) || page.newest_seq < 0 ||
@@ -11873,6 +11876,25 @@ function admitOpening(bootstrap, topicId, opening) {
   views.newest = page.newest_seq;
   views.topic = opening.header.topic;
   views.participants = opening.header.participants;
+  if (rememberedIds?.length && opening.remembered && views.threadCounts?.open !== 0) {
+    try {
+      const extra = opening.remembered;
+      const allowed = new Set(rememberedIds), inFeed = new Set(page.items.map(item => item.seq));
+      for (const item of extra.items) {
+        if (rememberedIds.includes(item.id) || item.seq === views.newest) {
+          allowed.add(item.id);
+          allowed.add(item.stack_position?.root_id);
+        }
+      }
+      if (extra.relevant_versions?.topic === views.topic.version &&
+          (extra.membership_revision ?? 0) === views.membershipRevision && extra.next_cursor === null &&
+          extra.items.every(item => allowed.has(item.id) && !views.messages.has(item.id) &&
+            !inFeed.has(item.seq) && item.seq <= views.newest) &&
+          views.messagesPage(extra, { anchored: true, sparse: true, cursor: Number.MAX_SAFE_INTEGER, draw: false })) return views;
+    } catch { /* A bad optional page cannot invalidate the confirmed feed. */ }
+    // Admission can mutate reading state before detecting a malformed card.
+    return admitOpening(bootstrap, topicId, opening);
+  }
   return views;
 }
 
@@ -11932,7 +11954,7 @@ function followOpening(api, bootstrap, live, topicId, options, pinsChanged, pinn
 
 // Each save or Retry starts a new set of reads for this visit. Keep the
 // last confirmed snapshot, but retire the old reads and their queued pass.
-function reader({ api, bootstrap, live, topicId, messageId, selection, signal: visit,
+function reader({ api, bootstrap, live, topicId, messageId, selection, remembered = [], signal: visit,
   changed, prepare, preview, pinsChanged, pinnedSource, refreshes = refreshQueue(api), warn, confirmed, read = readTopicOpening }) {
   let state;
   async function update(owner, direct, timing) {
@@ -11953,17 +11975,21 @@ function reader({ api, bootstrap, live, topicId, messageId, selection, signal: v
         return;
       }
     }
+    // Match the API's full-argument in-flight key for equal sets of saved IDs.
+    // Explicit links still need the separate landing proof.
+    const ids = initial ? [...new Set([selection?.id, ...remembered].filter(id =>
+      typeof id === 'string' && id && id !== messageId && [...id].length <= 200 && !/[\x00-\x1f]/.test(id)))].slice(0, 8).sort() : [];
     let opening, views;
     try {
       opening = await read(api, bootstrap, topicId, { ...options, propagateOpeningErrors: true,
         ...(initial || direct ? { retryBusy: 'opening', whileBusy: () => !signal.aborted } : {}),
-      }, undefined, messageId);
+      }, undefined, messageId, ids);
     } catch (error) {
       if (!unusable(error)) throw error;
     }
     if (signal.aborted) return;
     if (Number.isSafeInteger(opening?.commit) && opening.commit >= 0) {
-      try { views = admitOpening(bootstrap, topicId, opening); }
+      try { views = admitOpening(bootstrap, topicId, opening, ids); }
       catch { /* The sparse preview did not pass message admission. */ }
     }
     const fallback = !views;
@@ -18604,6 +18630,10 @@ function threadHistory({ fold, api, bootstrap, signal, topicId, messageId, topic
     }
   }
 
+  // Leave both first-card frames free of optional history and count reads.
+  function afterCards(callback) {
+    win.requestAnimationFrame(() => win.requestAnimationFrame(() => win.setTimeout(callback, 0)));
+  }
   function layout(thread, target, restart = false) {
     const breaks = thread ? gaps.breaks(thread.messages) : [];
     const preview = source.rows.get(root);
@@ -18635,11 +18665,7 @@ function threadHistory({ fold, api, bootstrap, signal, topicId, messageId, topic
         (restart || breaks.some(touchesNew))) {
       fill = 'pending';
       const before = epoch;
-      // Let both frames of the first-card measurement finish. This
-      // optional read never gates the writer or an explicit page request.
-      win.requestAnimationFrame(() => win.requestAnimationFrame(() => {
-        win.setTimeout(() => fillUnread(before, preview.message_cursor), 0);
-      }));
+      afterCards(() => fillUnread(before, preview.message_cursor));
     }
     const cards = new Map([...host.querySelectorAll('.message-card')].map(card => [card.dataset.id, card]));
     const rows = unreadBreaks(breaks.filter(gap => !arriving.has(gap.left)), current.messages, current.reader, fill,
@@ -18675,7 +18701,7 @@ function threadHistory({ fold, api, bootstrap, signal, topicId, messageId, topic
       button.remove();
       buttons.delete(id);
     }
-    fold(current, source, target, { buttons, gaps: gapAfter, breaks, arriving,
+    fold(current, source, target, { buttons, gaps: gapAfter, breaks, arriving, firstPaint: source.firstPaint,
       newAt: thread?.newAt, hasArrivals: !!thread?.boundary.later.size,
       open: () => rows.length && earlier(rows[0], true) });
   }
@@ -18707,6 +18733,7 @@ function threadHistory({ fold, api, bootstrap, signal, topicId, messageId, topic
       // the count evidence when paging has evicted those records.
       source = { commit: opening.commit, rows: new Map(opening.feed.dossiers.map(
         ({ root_id, message_cursor, reply_total, unread }) => [root_id, { message_cursor, reply_total, unread }])) };
+      if (initial && opening.remembered) source.firstPaint = new Promise(afterCards);
       // A receipt can clear the preview flags while the omitted replies
       // are still missing. Retire the old request, then use the new cursor.
       const restart = fill === 'pending' && root === thread?.id;
@@ -18731,6 +18758,10 @@ function threadHistory({ fold, api, bootstrap, signal, topicId, messageId, topic
     const before = epoch;
     arrival = gap;
     try {
+      if (source.firstPaint) {
+        await source.firstPaint;
+        if (before !== epoch || signal.aborted) return;
+      }
       const page = await pageAt(gap.cursor, { ...arrivals.options, whileBusy: () => before === epoch && !signal.aborted });
       if (before !== epoch || signal.aborted) return;
       admit(page, gap.cursor);
@@ -19785,7 +19816,12 @@ function mountFolds(host, signal, room, topicId, place, menus, searchTarget) {
   const near = new win.IntersectionObserver(entries => {
     for (const entry of entries) if (entry.isIntersecting) {
       near.unobserve(entry.target);
-      void states.get(entry.target.dataset.root)?.count.nearby();
+      const state = states.get(entry.target.dataset.root);
+      if (state?.page.firstPaint) {
+        state.page.firstPaint.then(() => {
+          if (state.thread && !signal.aborted) void state.count.nearby();
+        });
+      } else void state?.count.nearby();
     }
   }, { rootMargin: '300px' });
 
@@ -22702,6 +22738,7 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed, sent
   room.paging = paging;
   let deferred, currentMessages;
   const read = reader({ prepare: paging.prepare, api, bootstrap, live: session.live, topicId, messageId,
+    remembered: topicOnly ? [] : [place.resume?.id, place.replyId],
     pinnedSource: item => pins?.watches(item),
     pinsChanged: session.windowView ? null : hits => pins?.refresh(hits),
     selection, signal, changed, refreshes: session.refreshes, warn: notice.failed, confirmed, preview(views, opening) {
