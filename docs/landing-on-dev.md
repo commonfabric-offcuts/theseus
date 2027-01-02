@@ -68,6 +68,51 @@
    If deployment succeeded and publication failed, resume with
    `tools/landing/publish.sh ITEM ATTEMPT`.
 
+### Release Node worker (2135)
+
+Offloading is disabled. The build Mac still runs both sides, and
+`binding.txt` names the executing host and the source of each result. No
+setting in a release specification, source checkout or environment selects
+a worker. A local cache hit reuses only a local result. Diagnostic runs
+always stay local.
+
+The guarded worker code covers a clean release cache miss only. The
+build Mac sends an explicit pack of the source commit and its complete
+tree, plus the pinned historical fixture commit and tree. It sends no
+local configuration or refs. The receiver verifies the pack, reconstitutes
+both roots and checks that rebuilding the index gives the requested tree.
+It checks the exact test list, the reporter arguments and the pinned tool
+and policy identities before launch. The build Mac independently verifies
+the returned binding and the complete TAP, case events, exit, counts, file
+hashes, case digest and normalized failure causes. The three original gate
+comparisons always run here. Worker output never enters the local cache.
+
+A busy or unreachable worker, owner activity, unreadable idle time, a hold,
+insufficient disk, a deadline without evidence or a failed preflight
+returns the job to the build Mac. A partial result, incorrect binding,
+invalid receipt or surviving descendant stops the comparison. Keep the
+request and reply in the attempt folder for diagnosis.
+
+#### Requirements before activation
+
+The host supervisor and profiles are deliberately absent. The second Mac
+must provide an independently reviewed environment for each job. Its
+supervisor must restrict filesystem access and private loopback to that
+job, deny other services and outside connections, and enforce a hard disk
+quota. It must protect the runner's TAP, reporter destination, exit and
+receipt against the test children. It must stop the entire job, including
+detached descendants, on cancellation or disconnection. It must verify
+these limits for every run. The existing shared preview environment
+cannot meet this contract.
+
+Keep the worker unavailable until Tony Hands and Audit verify the boundary,
+including denial probes, interruption by input, connection loss and low
+disk. Compare full captures from multiple distinct releases with the
+unchanged release invocation and `compare_shadows`. The earlier advisory
+preload and reporter redirection do not qualify. Only Tony Hands provisions
+the dedicated forced-command key and pinned host identity. Activation
+requires a separate judged change to the trusted profiles.
+
 ### Ordinary carries with an archive conflict
 
 When `web/startup-modules.json.gz` is the sole conflict, the carry tool

@@ -4,7 +4,7 @@
 # failure whose cause changed, and any case that passed on live and no longer runs on the carry.
 # Receipts in OUT_DIR (a landing names its sealed attempt folder): binding.txt (each path, head and tree, the Node
 # executable/version and suite command), <tag>.tap (whole output), <tag>.events.jsonl (case identities and status),
-# <tag>.exit (Node's return code), <tag>.fails (names). Each side says whether these are fresh or restored receipts.
+# <tag>.exit (Node's return code), <tag>.fails (names). binding.txt also names the host and result source per side.
 # Exit 0: no new failure. Exit 3: new failures (listed). Exit 4: a failure shared with live has a changed cause (listed).
 # Exit 5: a case that passed on live is skipped, todo, cancelled or gone on the carry, and SPEC (the landing's SPEC.json)
 # names no reason for it in execution_changes (listed; execution_compare.py). Exit 2: a suite did not run to its summary, ran no test, cancelled a case, its
@@ -51,12 +51,14 @@ esac
 suite_node=$(command -v node) && suite_version=$("${suite_launcher[@]}" "$suite_node" --version) || exit 2
 suite_argv() {
   local node_path="$1" events="$2"; shift 2
-  argv=("${suite_launcher[@]}" /usr/bin/nice -n 15 "$node_path" --test --test-reporter=tap --test-reporter-destination=stdout
+  node_args=(--test --test-reporter=tap --test-reporter-destination=stdout
     --test-reporter=./tools/landing/node_reporter.mjs --test-reporter-destination="$events" "$@")
+  argv=("${suite_launcher[@]}" /usr/bin/nice -n 15 "$node_path" "${node_args[@]}")
 }
 # Bind the same invocation for every tree. The executable is recorded separately, the relative reporter and test
 # paths belong to the committed tree, and the evidence destination only controls where the reporter writes.
 suite_argv '$NODE' '$EVENTS' 'tests/*.test.mjs'
+release_args=("${node_args[@]}")
 suite_command=$(printf '%q ' "${argv[@]}")
 ch=$(git -C "$CARRY" rev-parse HEAD) && ct=$(git -C "$CARRY" rev-parse "$ch^{tree}") &&
   lh=$(git -C "$LIVE" rev-parse HEAD) && lt=$(git -C "$LIVE" rev-parse "$lh^{tree}") || exit 2
@@ -103,7 +105,8 @@ cache() {
 }
 
 run_side() {
-  local tag="$1" dir="$2" tree="$3" clean=no detail result rc
+  local tag="$1" dir="$2" tree="$3" head="$4" clean=no detail result rc worker=local-only verified=no
+  rm -f "$OUT/$tag.worker.json" || return 2
   record=no
   if [ "$cache_allowed" = no ]; then
     detail="diagnostic environment overrides; reuse disabled"
@@ -111,6 +114,7 @@ run_side() {
     clean=yes
     if detail=$(cache restore "$tag" "$tree"); then
       if result=$(check_side "$tag" "$dir") && clean_tree "$dir" "$tree"; then
+        echo "$tag host build source cache" >> "$OUT/binding.txt" || return 2
         echo "$result · reused from $detail"
         return 0
       fi
@@ -120,22 +124,38 @@ run_side() {
     detail="checkout does not match its clean committed tree"
   fi
   rm -f "$OUT/$tag.events.jsonl" || return 2
-  ( cd "$dir" || exit 2
-    suite_argv "$suite_node" "$OUT/$tag.events.jsonl" tests/*.test.mjs
-    "${argv[@]}" ) > "$OUT/$tag.tap" 2>&1
-  rc=$?
-  echo "$rc" > "$OUT/$tag.exit" || return 2
+  # Only a clean release cache miss can leave this machine. The guarded
+  # launcher returns 75 for unavailability and refuses any invalid evidence.
+  if [ "$clean" = yes ] && [ -n "$SPEC" ]; then
+    worker=$(/usr/bin/python3 -IB "$K/node_worker.py" "$dir" "$OUT" "$tag" "$head" "$tree" \
+      "$suite_node" "$suite_version" "${release_args[@]}")
+    case $? in
+      0) verified=yes ;;
+      75) : ;;
+      *) echo "$tag worker comparison refused"; return 2 ;;
+    esac
+  fi
+  if [ "$verified" = yes ]; then
+    echo "$tag host worker source fresh" >> "$OUT/binding.txt" || return 2
+  else
+    echo "$tag host build source fresh worker $worker" >> "$OUT/binding.txt" || return 2
+    ( cd "$dir" || exit 2
+      suite_argv "$suite_node" "$OUT/$tag.events.jsonl" tests/*.test.mjs
+      "${argv[@]}" ) > "$OUT/$tag.tap" 2>&1
+    rc=$?
+    echo "$rc" > "$OUT/$tag.exit" || return 2
+  fi
   result=$(check_side "$tag" "$dir") || { echo "$result"; return 2; }
   if [ "$clean" = yes ]; then
     clean_tree "$dir" "$tree" || { echo "$tag checkout changed during the comparison"; return 2; }
-    record=yes
+    [ "$verified" = yes ] || record=yes
   fi
   echo "$result · ran fresh (${detail:-saved result unavailable})"
 }
 
-run_side carry "$CARRY" "$ct" || exit 2
+run_side carry "$CARRY" "$ct" "$ch" || exit 2
 record_carry=$record
-run_side live "$LIVE" "$lt" || exit 2
+run_side live "$LIVE" "$lt" "$lh" || exit 2
 record_live=$record
 # The whole suite is thousands of cases; a tree that ran a fraction of them is not the suite.
 CT=$(count "$OUT/carry.tap" tests); LT=$(count "$OUT/live.tap" tests)

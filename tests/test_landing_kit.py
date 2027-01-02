@@ -1375,6 +1375,65 @@ class NodeSuite(Seat):
         node.chmod(0o700)
         self.env.update(PATH=str(bin_dir) + ':' + os.environ['PATH'])
 
+    def test_disabled_worker_records_local_execution_then_cache(self):
+        carry, live = self.trees('true')
+        for source in ('fresh worker disabled', 'cache'):
+            result = self.check(carry, live)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            binding = (self.root / 'out' / 'binding.txt').read_text()
+            for tag in ('live', 'carry'):
+                self.assertIn(f'{tag} host build source {source}\n', binding)
+
+    def test_unavailable_worker_runs_locally_but_invalid_evidence_stops(self):
+        carry, live = self.trees('true')
+        self.watch_node()
+        launcher = self.kit / 'node_worker.py'
+        launcher.write_text('raise SystemExit(2)\n')
+        rejected = self.check(carry, live)
+        self.assertEqual(rejected.returncode, 2, rejected.stdout + rejected.stderr)
+        self.assertFalse(self.calls.exists())
+        launcher.write_text("print('busy')\nraise SystemExit(75)\n")
+        accepted = self.check(carry, live)
+        self.assertEqual(accepted.returncode, 0, accepted.stdout + accepted.stderr)
+        self.assertEqual(self.calls.read_text().splitlines(), ['run', 'run'])
+        binding = (self.root / 'out' / 'binding.txt').read_text()
+        self.assertEqual(binding.count('host build source fresh worker busy'), 2)
+
+    def test_worker_results_run_the_same_local_checks_and_never_fill_the_cache(self):
+        # Simulate a verified response at the trusted kit boundary. Use the
+        # real Node executable to create the three files in the disposable kit.
+        (self.kit / 'node_worker.py').write_text("""
+from pathlib import Path
+import subprocess
+import sys
+directory, out, tag, head, tree, node, version, *args = sys.argv[1:]
+folder = Path(directory)
+assert args[-1] == 'tests/*.test.mjs'
+paths = sorted(str(file.relative_to(folder)) for file in (folder / 'tests').glob('*.test.mjs'))
+events = str(Path(out) / (tag + '.events.jsonl'))
+flags = [arg.replace('$EVENTS', events) for arg in args[:-1]]
+with (Path(out) / (tag + '.tap')).open('wb') as tap:
+    result = subprocess.run([node, *flags, *paths], cwd=folder, stdout=tap, stderr=subprocess.STDOUT)
+(Path(out) / (tag + '.exit')).write_text(str(result.returncode) + chr(10))
+""")
+        carry, live = self.trees('true')
+        for _ in range(2):
+            result = self.check(carry, live)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            binding = (self.root / 'out' / 'binding.txt').read_text()
+            self.assertEqual(binding.count('host worker source fresh'), 2)
+        (carry / 'lib/flag.mjs').write_text('export const ready = false;\n')
+        git(carry, 'commit', '-qam', 'missing case')
+        self.assertEqual(self.check(carry, live).returncode, 5)
+        suite = carry / 'tests/a.test.mjs'
+        suite.write_text(self.SUITE + "test('new error', () => {throw new Error('problem')});\n")
+        git(carry, 'commit', '-qam', 'new failure')
+        self.assertEqual(self.check(carry, live).returncode, 3)
+        base_suite = live / 'tests/a.test.mjs'
+        base_suite.write_text(suite.read_text().replace('problem', 'different cause'))
+        git(live, 'commit', '-qam', 'same failure name')
+        self.assertEqual(self.check(carry, live).returncode, 4)
+
     def test_reuses_by_tree_and_runs_only_the_side_with_a_changed_tree(self):
         carry, live = self.trees('true')
         self.watch_node()
