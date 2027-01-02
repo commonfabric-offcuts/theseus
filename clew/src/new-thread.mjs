@@ -5,6 +5,7 @@ import { mountReply, quoteText } from './reply.mjs';
 import { replyContext, recoverTopicReply } from './writer.mjs';
 import { completeReturn, pendingReturn } from './window-return.mjs';
 import { editorKey } from '../../web/editor.mjs';
+import { newButton } from './new-tab.mjs';
 
 // Window listeners at the event target can run in registration order.
 // Flush and close each live writer before app teardown aborts their signals.
@@ -254,8 +255,9 @@ export function mountWriting(host, { editor, replyEditor, ...options }, { write,
       if (!signal.aborted) start.disabled = false;
     }
   }
-  start.addEventListener('click', () => show(true), { signal });
-  document.getElementById('topic-new').addEventListener('click', () => show(true), { signal });
+  for (const button of [start, document.getElementById('topic-new')]) {
+    newButton(button, signal, () => ({ topic: topicId }), () => show(true));
+  }
   // Only our own writing field may surrender a text shortcut. Other
   // inputs, open menus and input methods keep their keystrokes.
   function shortcut(event, input) {

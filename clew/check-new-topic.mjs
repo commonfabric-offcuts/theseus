@@ -15,6 +15,71 @@ assert(fixture && scratch && AIM_PLAYWRIGHT_CORE && AIM_CHROME?.endsWith(
   '/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing'));
 const { chromium, webkit } = createRequire(import.meta.url)(AIM_PLAYWRIGHT_CORE);
 
+async function checkNewTabs(browser, { origin, east }, width) {
+  const phone = width === 390;
+  const page = await browser.newPage({ viewport: { width, height: phone ? 844 : 900 },
+    hasTouch: phone, isMobile: phone, colorScheme: 'dark' });
+  page.setDefaultTimeout(8000);
+  const source = origin + '/clew/?topic=orchard';
+  const reply = page.locator('#reply[data-journal=ready] textarea');
+  const name = page.locator('#topic-name');
+  const errors = [], tabs = [];
+  page.context().on('weberror', error => errors.push(error.error().message));
+  page.context().on('page', tab => tabs.push(tab));
+  try {
+    await page.goto(source);
+    await reply.fill('My reply');
+    if (phone) await page.locator('#phone-nav [aria-controls=topic-panel]').tap();
+    // Leave a draft in one outcome and select another in the rail.
+    await page.locator('[data-outcome=east]').click();
+    await page.locator('#outline a[data-topic-id="' + east + '"]').waitFor();
+    await page.locator('#new-topic').click();
+    await name.fill('My topic');
+    for (const kind of ['topic', 'thread']) {
+      if (kind === 'thread' && phone) {
+        await page.locator('#topic-panel .panel-back').tap();
+        await page.locator('#phone-nav [aria-controls=all-threads]').tap();
+      }
+      const button = page.locator('#new-' + kind);
+      for (const method of ['Meta', 'middle']) {
+        const count = tabs.length;
+        const [tab] = await Promise.all([
+          page.context().waitForEvent('page', { timeout: 8000 }),
+          button.click(method === 'middle' ? { button: 'middle' } : { modifiers: [method] }),
+        ]);
+        try {
+          tab.setDefaultTimeout(8000);
+          const topic = kind === 'topic';
+          const field = tab.locator(topic ? '#topic-name' : '#clew[data-new-thread] #reply[data-journal=ready] textarea');
+          await tab.locator(topic ? '#topic-name:focus' : '#clew[data-new-thread] textarea:focus').waitFor();
+          assert.equal(tab.url(), topic ? origin + '/clew/?outcome=east' : source);
+          if (topic) await tab.locator('#outcome-name[data-workspace-id=east]').waitFor();
+          assert.equal(await tab.evaluate(() => window.opener === null), true);
+          assert.equal(await field.inputValue(), '');
+          await tab.keyboard.type('Ready');
+          assert.equal(await field.inputValue(), 'Ready');
+          if (process.env.CLEW_PICTURES) await tab.screenshot({ path: join(process.env.CLEW_PICTURES,
+            [browser.browserType().name(), width, kind, method].join('-') + '.png') });
+          // A closed tab's New thread draft can be recovered by the next one.
+          await field.fill('');
+          assert.equal(tabs.length, count + 1);
+          assert.equal(page.url(), source);
+          assert.equal(await reply.inputValue(), 'My reply');
+          assert.equal(await page.locator('#clew[data-new-thread]').count(), 0);
+          if (topic || !phone) {
+            assert(await name.isVisible());
+            assert.equal(await name.inputValue(), 'My topic');
+          }
+          assert(await button.isVisible());
+        } finally { await tab.close(); }
+      }
+    }
+    assert.equal(tabs.length, 4);
+    assert.deepEqual(errors, []);
+    console.log(JSON.stringify({ engine: browser.browserType().name(), width, newTabs: tabs.length, draftsKept: true }));
+  } finally { await page.close(); }
+}
+
 async function exercise(browser, { origin }, width) {
   const narrow = width < 1200, phone = width === 390, engine = browser.browserType().name();
   const lost = width === 1440 || phone;
@@ -180,6 +245,7 @@ for (const engine of [chromium, webkit]) {
     assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/);
     assert.match(instance, /^synthetic-/);
     browser = await engine.launch(engine === chromium ? { executablePath: AIM_CHROME } : {});
+    for (const width of [1440, 390]) await checkNewTabs(browser, seed, width);
     for (const width of [1440,390,1200,1199]) {
       const result = await exercise(browser, seed, width);
       console.log(JSON.stringify({ engine:engine.name(), version:browser.version(), ...result }));

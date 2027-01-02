@@ -177,10 +177,18 @@ through the normal draft handoff and opens the New thread writer. A missing
 receipt retains the exact request in this tab for Retry, scoped to that
 outcome. The command module loads only on submission.
 
+Command-click, Control-click or middle-click on New opens the matching
+composer in a separate tab. New topic uses the outcome displayed in the
+rail, even when the reader shows a different outcome. New thread uses the
+current topic, including from the empty topic page. The new tab consumes
+`#compose` once and keeps the ordinary address for reload and Back.
+
 Run `node clew/check-new-topic.mjs "$FIXTURE" "$SCRATCH"` with the disposable
 fixture and browser settings below. The check covers 1440, 1200, 1199 and 390
 pixels in each browser, including a refused folder name and a lost topic
-confirmation. Set `CLEW_PICTURES` to save the views.
+confirmation. At 1440 and 390 it also checks that Command-click and
+middle-click open one focused tab and preserve the original drafts.
+Set `CLEW_PICTURES` to save the views.
 
 An outcome circle switches the list beside it. The outcome name opens its
 conversation. The current thread and draft stay in place until a link opens

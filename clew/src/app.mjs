@@ -28,6 +28,7 @@ import { mountCards } from './cards.mjs';
 import { mountReply, replyTarget } from './reply.mjs';
 import { pendingReturn } from './window-return.mjs';
 import { mountWriting, writingJournal, closeWriting } from './new-thread.mjs';
+import { takeComposer } from './new-tab.mjs';
 import { teamAskWords } from './feed-ask.mjs';
 import { paintAskWords, showSuggested } from './ask.mjs';
 import { mountTeamCards } from './team-cards-load.mjs';
@@ -335,6 +336,7 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed, sent
   leave();
   const { api, bootstrap } = session;
   visit = new AbortController();
+  const composer = takeComposer();
   visitURL = location.href;
   const { signal } = visit;
   api.openingTiming = timing;
@@ -344,9 +346,11 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed, sent
     page.hidden = Boolean(api.peopleChecking);
   }
   const returning = takeReturn(bootstrap);
-  if (returning?.writing) write = true;
-  const sidebar = returning?.piece.name === 'New topic' || returning?.piece.name === 'Menu' && returning.piece.topic
-    ? { piece: returning.piece, current: latestPress(signal) } : null;
+  if (returning?.writing || composer?.topic) write = true;
+  const piece = returning?.piece ?? (composer?.outcome &&
+    { name: 'New topic', workspace: composer.outcome, nameDraft: '' });
+  const sidebar = piece?.name === 'New topic' || piece?.name === 'Menu' && piece.topic
+    ? { piece, current: latestPress(signal) } : null;
   watchPieces(page, session, signal, async () => {
     if (teamCards?.canClose() === false || forYou && !await forYou.keep() || keepReply && !await keepReply()) return false;
     rememberPlace?.();
