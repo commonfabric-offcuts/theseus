@@ -28,7 +28,7 @@ export function messageBar(page, signal, { api, bootstrap }, { current, actions,
   const doc = page.ownerDocument, viewer = bootstrap.actor;
   const owner = { instanceId: bootstrap.instance_id, viewer, api, doc, current, session: () => bootstrap.outline_session };
   const pending = new Map(), pinning = new Map();
-  let bar, track, heldLine, target, pressed, pins, loading, resize;
+  let bar, track, heldLine, target, pressed, pins, loading, resize, pinVersion = 0;
   const byline = '.message-name, .message-edited, .asked-you';
   const buttons = {};
   const picker = () => buttons.react?.getAttribute('aria-expanded') === 'true';
@@ -49,6 +49,7 @@ export function messageBar(page, signal, { api, bootstrap }, { current, actions,
     label(buttons.thumb, on(item) ? 'Remove thumbs-up' : 'Thumbs up');
     buttons.thumb.setAttribute('aria-disabled', String(reacting || buttons.thumb.disabled));
     buttons.react.setAttribute('aria-disabled', String(reacting || buttons.react.disabled));
+    buttons.pin.hidden = Boolean(item.whisper);
     buttons.pin.setAttribute('aria-disabled', String(pinned === undefined || pinning.has(item.id)));
     buttons.pin.setAttribute('aria-pressed', String(!!pinned));
     label(buttons.pin, pinned ? 'Unpin message' : 'Pin message');
@@ -58,14 +59,27 @@ export function messageBar(page, signal, { api, bootstrap }, { current, actions,
   async function loadPins(topic_id) {
     if (loading || pins) return;
     loading = true;
+    const version = pinVersion;
     try {
-      const data = await actions.read('topic_pins', { topic_id });
-      if (!current() || data.topic_id !== topic_id || !Array.isArray(data.pins)) return;
+      const data = await actions.readPins(topic_id);
+      if (!current() || version !== pinVersion || data.topic_id !== topic_id || !Array.isArray(data.pins)) return;
       pins = new Set(data.pins.filter(pin => pin.kind === 'message').map(pin => pin.id));
       if (target) paint();
     } catch { /* A later visit to the button can retry. */ }
     finally { loading = false; }
   }
+  doc.defaultView.addEventListener('clew:pins', event => {
+    const { pin, pinned } = event.pinChange ?? {};
+    if (pin?.kind !== 'message' || event.detail !== page.dataset.topic) return;
+    if (pins) {
+      if (pinned) pins.add(pin.id);
+      else pins.delete(pin.id);
+    } else if (loading) {
+      ++pinVersion;
+      // The prior read was started before the write. The button can retry.
+    }
+    if (target) paint();
+  }, { signal });
   async function react(pick, emoji, reacted) {
     const item = valid(pick);
     if (!item || !mayReact(item, viewer) || pending.has(item.id)) return;
@@ -224,7 +238,7 @@ export function messageBar(page, signal, { api, bootstrap }, { current, actions,
       doc.body.setAttribute('data-message-bar', '');
     }
     paint();
-    void loadPins(item.topic_id);
+    if (!item.whisper) void loadPins(item.topic_id);
   }
   // Layout can move a different card under a stationary pointer. Only a
   // real move changes the target. Touch uses the fold owner's first tap.

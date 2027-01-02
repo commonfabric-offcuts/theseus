@@ -2816,2080 +2816,6 @@ function spokenNode(ms, form, doc, options) {
   return node;
 }
 
-const pinKey = pin => JSON.stringify([pin.kind, pin.id, pin.attachment_id]);
-
-// Core receipts identify the operation but carry no ordering field.
-// Stamp the first send, keeping retries of that operation in their place.
-const attempts = new WeakMap();
-let lastAttempt = 0;
-function pinAttempt(request) {
-  if (!attempts.has(request)) attempts.set(request, ++lastAttempt);
-  return attempts.get(request);
-}
-
-function pinTime(pin, doc) {
-  const stamp = pin.edited_ms ?? (pin.kind === 'message' ? pin.sent_ms : null);
-  if (!Number.isSafeInteger(stamp)) return null;
-  const time = spokenNode(stamp, 'short', doc);
-  time.title = (pin.edited_ms == null ? 'Sent ' : 'Edited ') + new Date(stamp).toLocaleString();
-  return time;
-}
-
-// Delete retired keys first. Removing one pin must not detach the next
-// button (and its focus), or move a retained iframe through the document.
-function syncPins(parent, pieces, patch) {
-  const rows = new Map([...parent.children].map(row => [row.dataset.pin, row]));
-  const keys = new Set(pieces.map(pinKey));
-  for (const [key, row] of rows) if (!keys.has(key)) row.remove();
-  let next = parent.firstElementChild;
-  for (const pin of pieces) {
-    const key = pinKey(pin), row = patch(pin, rows.get(key));
-    if (row !== next) {
-      row.dataset.pin = key;
-      parent.insertBefore(row, next);
-    }
-    next = row.nextElementSibling;
-  }
-}
-
-function pinHeading(row, name, pin) {
-  const title = pin.title || (pin.gone ? 'Link removed' : 'Pinned piece');
-  if (name.textContent !== title) name.textContent = title;
-  const old = row.querySelector('time'), time = pinTime(pin, row.ownerDocument);
-  if (!time) old?.remove();
-  else if (!old) row.append(time);
-  else if (old.dateTime !== time.dateTime || old.title !== time.title) old.replaceWith(time);
-}
-
-// The rail needs only the summary. Keep body readers and media out of the
-// first visit, even when the desktop has room to show every saved pin.
-function offerPins(page, signal, session, actions) {
-  const { topicId, dismissMenus, cancelPendingSearch } = actions;
-  const { api, bootstrap } = session, doc = page.ownerDocument;
-  const get = id => doc.getElementById(id);
-  const rail = get('pins-rail'), list = get('pins-list'), entry = get('open-pins');
-  const small = rail.querySelector('[data-pins=small]'), large = rail.querySelector('[data-pins=large]');
-  const tabs = page.querySelector('#topic-views .topic-tabs'), feed = tabs.querySelector('.open-feed');
-  rail.hidden = entry.hidden = list.hidden = false;
-  small.setAttribute('aria-expanded', 'true');
-  const current = () => !signal.aborted && !api.peopleChecking && !page.hidden && page.dataset.topic === topicId;
-  let summary, reading, owner, selected, view, afterClose;
-  let refusedThrough = 0;
-  const confirmedAt = new Map();
-
-  // Both the pin rail above the threads and the marks inside them can
-  // move a pressed row. Let the click land before applying a late read.
-  let press, release, releaseTimer;
-  function endPress() {
-    clearTimeout(releaseTimer);
-    release?.();
-    press = release = null;
-  }
-  page.addEventListener('pointerdown', event => {
-    if (!event.isPrimary) return;
-    clearTimeout(releaseTimer);
-    if (!event.target.closest('#current-thread, a[data-thread-id]')) return endPress();
-    press ??= new Promise(resolve => { release = resolve; });
-  }, { signal, capture: true });
-  for (const type of ['pointerup', 'pointercancel']) doc.addEventListener(type, event => {
-    if (press && event.isPrimary) releaseTimer = setTimeout(endPress, 0);
-  }, { signal, capture: true });
-  window.addEventListener('blur', endPress, { signal });
-  signal.addEventListener('abort', endPress, { once: true });
-
-  const markThreads = pieces => rail.dispatchEvent(new CustomEvent('thread-pins', { detail: pieces }));
-  const dirty = new Set(), notebookIds = new Set();
-  let timer;
-  function refresh(hits) {
-    if (!current()) return;
-    for (const kind of hits) dirty.add(kind);
-    if (timer) return;
-    timer = setTimeout(() => {
-      timer = null;
-      if (current()) void readSummary(true, true).catch(() => {});
-    }, 100);
-  }
-
-  function paint(pieces) {
-    const countChanged = summary?.length !== pieces.length;
-    if (countChanged) entry.textContent = pieces.length ? 'Pinned ' + pieces.length : 'Pinned';
-    const previous = new Map(summary?.map(pin => [pinKey(pin), pin]));
-    let layout = countChanged;
-    syncPins(list, pieces, (pin, row) => {
-      if (!row) {
-        row = doc.createElement('button');
-        row.type = 'button';
-        row.className = 'pin-row';
-        row.append(doc.createElement('span'));
-      }
-      const old = previous.get(pinKey(pin));
-      if (!old || old.title !== pin.title || old.gone !== pin.gone ||
-          old.sent_ms !== pin.sent_ms || old.edited_ms !== pin.edited_ms) {
-        pinHeading(row, row.firstElementChild, pin);
-        layout = true;
-      }
-      return row;
-    });
-    // A deleted page is absent from the summary but can be restored
-    // under its saved identity. Remember only IDs, for this visit.
-    for (const pin of pieces) if (pin.kind === 'page') notebookIds.add(pin.id);
-    summary = pieces;
-    markThreads(pieces);
-    if (layout) rail.dispatchEvent(new Event('pins-layout'));
-    view?.update(pieces, dirty);
-  }
-  // A refusal must clear every pin immediately, even during a press.
-  // Keep only the space the rail and marked links occupied until release.
-  function reserveSpace() {
-    if (!press || !summary?.length) return;
-    const rows = [rail, list];
-    for (const mark of page.querySelectorAll('.thread-pin')) {
-      rows.push(mark.closest('#current-thread, a[data-thread-id]'));
-    }
-    // The rail has already shrunk. A rounded CSS height followed by a
-    // second flex pass can move the pressed thread before its click.
-    const shrink = rail.style.flexShrink;
-    const sizes = rows.map(row => [row, row.style.height,
-      row === rail ? rail.getBoundingClientRect().height + 'px' : getComputedStyle(row).height]);
-    rail.style.flexShrink = '0';
-    for (const [row, , height] of sizes) row.style.height = height;
-    void press.then(() => {
-      for (const [row, original] of sizes) row.style.height = original;
-      rail.style.flexShrink = shrink;
-    });
-  }
-
-  function readSummary(fresh = false, background = false) {
-    if (reading && !fresh) return reading;
-    clearTimeout(timer);
-    timer = null;
-    const pending = api.view('topic_pins', { topic_id: topicId },
-      { signal, readClass: owner && !background ? undefined : 'background', whileBusy: current }).then(async answer => {
-      if (press) await press;
-      if (!current()) return;
-      if (reading !== pending) return reading;
-      const result = checkedView(answer, bootstrap.instance_id);
-      if (result.topic_id !== topicId || !Array.isArray(result.pins)) throw Error('Couldn’t verify pinned pieces.');
-      paint(result.pins);
-      if (!timer) dirty.clear();
-    }).catch(error => {
-      // The first opening may be waiting on a rail request superseded
-      // by a live refresh. Only the current request can fail that open.
-      if (reading === pending) {
-        // A refused read retires every saved row and body. A transient
-        // failure cannot undo a confirmed change or move existing rows.
-        if (current() && (error.status === 403 || error.details?.error?.code === 'FORBIDDEN')) {
-          refusedThrough = lastAttempt;
-          confirmedAt.clear();
-          notebookIds.clear();
-          reserveSpace();
-          paint([]);
-        }
-        throw error;
-      }
-      return reading;
-    }).finally(() => { if (reading === pending) reading = null; });
-    return reading = pending;
-  }
-
-  // Both command paths call this only after verifying the receipt.
-  // Use the visible piece until the next summary supplies full metadata.
-  function confirmed(pin, pinned, order) {
-    const key = pinKey(pin);
-    if (!current() || !(order > (confirmedAt.get(key) ?? refusedThrough))) return;
-    confirmedAt.set(key, order);
-    function apply() {
-      if (!current() || confirmedAt.get(key) !== order) return;
-      const pieces = summary ?? [];
-      const index = pieces.findIndex(piece => pinKey(piece) === key);
-      if (pinned && index < 0) paint([...pieces, pin]);
-      if (!pinned && index >= 0) paint(pieces.filter((_, i) => i !== index));
-    }
-    if (press) void press.then(apply);
-    else apply();
-    void readSummary(true).catch(() => {});
-  }
-
-  function hide() {
-    if (!owner) return;
-    owner.abort();
-    owner = null;
-    cancelPendingSearch();
-    view?.hide();
-    entry.removeAttribute('aria-busy');
-    const resume = afterClose;
-    afterClose = null;
-    if (!signal.aborted) {
-      entry.focus({ preventScroll: true });
-      resume?.();
-    }
-  }
-  function close(then) {
-    if (!owner || afterClose) return;
-    afterClose = then ?? (() => {});
-    if (history.state?.clewPins) history.back();
-    else hide();
-  }
-  async function open(key, { restore = false, focusTitle = false } = {}) {
-    if (!current()) return;
-    if (owner) {
-      if (!key || afterClose) return;
-      selected = key;
-      if (history.state?.clewPins) {
-        try { history.replaceState({ ...history.state, clewPins: { key } }, ''); }
-        catch { /* The current page still honors the selection. */ }
-      }
-      view?.focus(key);
-      return;
-    }
-    selected = key;
-    const visit = owner = new AbortController();
-    cancelPendingSearch();
-    dismissMenus();
-    if (!restore) {
-      try { history.pushState({ ...history.state, clewPins: { key } }, ''); }
-      catch { /* Feed and Escape still work without a history entry. */ }
-    }
-    entry.setAttribute('aria-busy', 'true');
-    try {
-      if (!view) {
-        const module = await import('./pinned-pieces.mjs');
-        await module.loadStyle(doc);
-        if (owner !== visit) return;
-        if (!current()) return close();
-        view = module.mountPins({ ...actions, page, signal, session, current, entry, tabs, close,
-          confirmed, searchSignal: () => owner.signal });
-      }
-      view.show(summary, { focusTitle });
-      if (summary) {
-        if (selected) view.focus(selected);
-        // Never let a late refresh move focus or close the cached page.
-        void readSummary(false, true).catch(() => {});
-      } else {
-        await readSummary();
-        if (owner !== visit) return;
-        if (!summary) throw Error('Couldn’t confirm pinned pieces.');
-        if (selected) view.focus(selected);
-      }
-    } catch {
-      if (owner === visit) {
-        const key = selected;
-        close(() => pieceFailed('Pinned', signal, { key }));
-      }
-    } finally {
-      if (owner === visit) entry.removeAttribute('aria-busy');
-    }
-  }
-
-  for (const button of [entry, large]) button.addEventListener('click', () => void open(), { signal });
-  list.addEventListener('click', event => {
-    const row = event.target.closest('.pin-row');
-    if (row) void open(row.dataset.pin);
-  }, { signal });
-  small.addEventListener('click', () => {
-    list.hidden = !list.hidden;
-    small.setAttribute('aria-expanded', String(!list.hidden));
-    if (!list.hidden && !summary) void readSummary().catch(() => {});
-    rail.dispatchEvent(new Event('pins-layout'));
-  }, { signal });
-  feed.addEventListener('click', () => { if (owner) close(); }, { signal });
-  page.addEventListener('click', event => {
-    if (!owner || event.defaultPrevented) return;
-    const button = event.target.closest('#thread-heading button, button.open-team, button[data-knowledge]');
-    if (!button) return;
-    event.preventDefault();
-    event.stopPropagation();
-    close(() => button.click());
-  }, { capture: true, signal });
-  doc.addEventListener('keydown', event => {
-    if (!owner || event.defaultPrevented || event.isComposing || event.key !== 'Escape' ||
-        doc.querySelector('dialog[open]') || event.target.closest('.fold-menu')) return;
-    event.preventDefault();
-    close();
-  }, { signal });
-  window.addEventListener('clew:pins', event => {
-    if (event.detail !== topicId) return;
-    const change = event.pinChange;
-    if (change) confirmed(change.pin, change.pinned, change.order);
-    else void readSummary(true).catch(() => {});
-  }, { signal });
-  const cancel = afterPaint(window, () => {
-    if (current() && !summary) void readSummary().catch(() => {});
-  });
-  signal.addEventListener('abort', () => {
-    cancel();
-    clearTimeout(timer);
-    hide();
-    rail.hidden = entry.hidden = true;
-    entry.textContent = 'Pinned';
-    list.replaceChildren();
-  }, { once: true });
-  // Topic Notebook changes name the page. A linked wiki fact can
-  // identify only its workspace, even on the private change cursor.
-  function watches(item) {
-    const { resource_kind: kind, resource_id: id } = item;
-    if (!['memory', 'knowledge_page', 'linked_knowledge'].includes(kind)) return false;
-    if (!summary && reading) {
-      // The opening snapshot might predate this page change. Check its
-      // identity once we know which pages the reader actually pinned.
-      void reading.then(() => {
-        if (summary && current() && watches(item)) refresh([kind]);
-      }).catch(() => {});
-      return false;
-    }
-    if (kind === 'memory') return notebookIds.has(id);
-    if (kind === 'knowledge_page') return summary?.some(pin => pin.kind === 'wiki_page' && pin.id === id);
-    if (kind === 'linked_knowledge' && id === actions.workspaceId) return summary?.some(pin => pin.kind === 'wiki_page');
-    return false;
-  }
-  return { open, refresh, watches, updateTopic: () => view?.updateTopic(), restoreEntry() {
-    if (history.state?.clewPins) void open(history.state.clewPins.key, { restore: true });
-    else if (owner) hide();
-    else return false;
-    return true;
-  } };
-}
-
-const currentThread = '.thread-title-button, #thread-more, #held-more, #window-actions, [data-thread-choice]';
-const rails = '#threads a[data-thread-id], #topic-list a[data-thread-id], #all-threads a[data-thread-id], #outline a[data-topic-id], ' + currentThread;
-const threadId = node => node?.matches(currentThread) ? node.ownerDocument.getElementById('messages').dataset.threadId :
-  node?.dataset.threadId;
-
-// The link owns the keyboard shortcut and focus stop. Keep pointer hits on
-// the glyph separate from the row's title, count and navigation.
-function railActions(doc) {
-  const dots = doc.createElement('i');
-  dots.className = 'rail-actions';
-  dots.setAttribute('aria-hidden', 'true');
-  return dots;
-}
-
-// Pages loaded by More are outside the reader's working set. Retain only
-// the action fields owned by the list, never a fetched message.
-const pagedThreads = new WeakMap();
-
-const hasMessageActions = item => item && !item.removal && !item.withheld && !item.withdrawal &&
-  !item.acts?.trashed && !item.stack_position?.trashed;
-
-// The form belongs to the selected outcome, which can differ from the
-// conversation in the reader. Only a confirmed topic goes through navigate.
-function mountNewTopic(session, signal, openTopic, refresh) {
-  const button = document.getElementById('new-topic'), form = document.getElementById('topic-form');
-  const field = document.getElementById('topic-name'), choices = form.elements.kind;
-  const submit = form.querySelector('button'), note = form.querySelector('[role=status]');
-  const pending = new Map();
-  let workspace, active;
-
-  function dismiss(restore = false) {
-    active = null;
-    form.hidden = true;
-    button.setAttribute('aria-expanded', 'false');
-    form.reset();
-    if (restore) button.focus({ preventScroll: true });
-  }
-  function paint() {
-    field.placeholder = choices.value === 'topic' ? 'Topic name' : 'Folder name';
-    field.setAttribute('aria-label', field.placeholder);
-    // An uncertain request may have committed. Confirm it before accepting
-    // a different name, even after switching outcomes and coming back.
-    field.readOnly = Boolean(active?.busy || active?.send);
-    for (const radio of choices) radio.disabled = field.readOnly;
-    submit.disabled = Boolean(active?.busy) || !field.value.trim();
-    submit.textContent = active?.busy ? 'Creating…' : active?.error ? 'Retry' : 'Create';
-    note.textContent = active?.error || '';
-  }
-  button.addEventListener('click', () => {
-    if (!form.hidden) return dismiss(true);
-    active = pending.get(workspace);
-    field.value = active?.name ?? '';
-    choices.value = active?.folder ? 'folder' : 'topic';
-    paint();
-    form.hidden = false;
-    button.setAttribute('aria-expanded', 'true');
-    field.focus({ preventScroll: true });
-  }, { signal });
-  form.addEventListener('input', () => {
-    if (!field.readOnly) active = null;
-    paint();
-  }, { signal });
-  form.addEventListener('keydown', event => {
-    if (event.isComposing || event.keyCode === 229) return;
-    if (event.key === 'Escape') {
-      event.preventDefault();
-      dismiss(true);
-    } else if (event.key === 'Enter' && event.repeat) event.preventDefault();
-  }, { signal });
-  form.addEventListener('submit', async event => {
-    event.preventDefault();
-    const name = field.value.trim();
-    if (!workspace || form.hidden || active?.busy || !name) return;
-    const attempt = active ??= { workspace, name, folder: choices.value === 'folder' };
-    pending.set(workspace, attempt);
-    attempt.busy = true;
-    attempt.error = '';
-    paint();
-    let id;
-    try {
-      if (!attempt.send) {
-        const { creation } = await import('./create.mjs');
-        attempt.send = creation(session, signal, attempt);
-      }
-      id = await attempt.send();
-    } catch (error) {
-      if (signal.aborted) return;
-      attempt.busy = false;
-      if (!attempt.send && active === attempt) pieceFailed('New topic', signal, {
-        workspace, folder: attempt.folder, nameDraft: attempt.name,
-      });
-      if (error.refused || !attempt.send) {
-        pending.delete(attempt.workspace);
-        attempt.send = null;
-        attempt.error = 'Couldn’t create it. Check the name and try again.';
-      } else attempt.error = 'Creation not confirmed. Retry to check.';
-      if (active === attempt) paint();
-      return;
-    }
-    pending.delete(attempt.workspace);
-    if (signal.aborted || workspace !== attempt.workspace) return;
-    void refresh();
-    if (active !== attempt) return;
-    dismiss(attempt.folder);
-    if (!attempt.folder) openTopic(id);
-  }, { signal });
-  return {
-    dismiss,
-    workspace(id) {
-      if (id === workspace) return;
-      dismiss();
-      workspace = id;
-      button.hidden = !id;
-    },
-    restore(piece) {
-      if (!workspace || workspace !== piece.workspace || !form.hidden) return;
-      if (matchMedia('(max-width: 1199px)').matches) document.querySelector('#phone-nav [aria-controls=topic-panel]').click();
-      button.click();
-      field.value = piece.nameDraft;
-      choices.value = piece.folder ? 'folder' : 'topic';
-      paint();
-    },
-  };
-}
-
-// The order a person keeps their outcomes in, and each outcome's topics
-// (docs/outline-order.md). Core keeps it for them alone (outline.order_set)
-// and hands it back on every outcome list and topic list (`order`). What the
-// outline shows is worked out here, from what Core lists and what the person
-// placed:
-//
-// - what they placed keeps their order;
-// - what they never placed goes where it goes today relative to the rest:
-//   right after whatever Core lists just before it (or first, when nothing
-//   is), so a new outcome or topic never moves the placed ones around;
-// - what Core no longer lists (gone, left, archived out of the list) simply
-//   drops out, and an id this page does not know is passed over.
-//
-// Nothing else moves a row: only the person's own move changes the order.
-
-// Ids in the order to show: saved ones first in their order, each unplaced
-// one right after the one listed before it.
-function placeIn(listed, saved = []) {
-  const present = new Set(listed), seen = new Set(), out = [];
-  for (const id of saved) if (present.has(id) && !seen.has(id)) { out.push(id); seen.add(id); }
-  if (!out.length) return [...listed];
-  let previous = null;
-  for (const id of listed) {
-    if (!seen.has(id)) { out.splice(previous === null ? 0 : out.indexOf(previous) + 1, 0, id); seen.add(id); }
-    previous = id;
-  }
-  return out;
-}
-
-// Once folders have personal ranks, a newly arrived topic has no preceding
-// topic to attach to. Keep that leading run ahead of the mixed order.
-function placeLevel(folders, topics, saved) {
-  if (folders.length && saved.length) {
-    const placed = new Set(saved);
-    if (folders.some(id => placed.has(id))) {
-      const firstPlacedTopic = topics.findIndex(id => placed.has(id));
-      const arrivals = firstPlacedTopic === -1 ? topics.length : firstPlacedTopic;
-      return placeIn([...topics.slice(0, arrivals), ...folders, ...topics.slice(arrivals)], saved);
-    }
-  }
-  return placeIn([...folders, ...topics], saved);
-}
-
-// Items (each with an id) in the order to show.
-function arrangeItems(items, saved) {
-  const byId = new Map(items.map(item => [item.id, item]));
-  return placeIn(items.map(item => item.id), saved).map(id => byId.get(id));
-}
-
-// The order shown after moving id one place (delta -1 up, +1 down), or null
-// when it cannot move that way. visible: the ids on screen, when some are not
-// (only what is new is shown, say): id then trades places with the next one
-// on screen, and those out of sight between stay where they are.
-function moved(shown, id, delta, visible = null) {
-  const at = shown.indexOf(id);
-  if (at < 0 || ![-1, 1].includes(delta)) return null;
-  let to = at + delta;
-  while (visible && to >= 0 && to < shown.length && !visible.has(shown[to])) to += delta;
-  if (to < 0 || to >= shown.length) return null;
-  const next = [...shown];
-  [next[at], next[to]] = [next[to], next[at]];
-  return next;
-}
-
-// What to save once the person has placed what is shown: everything shown,
-// in its order, and what an earlier save placed that is not shown here (a
-// page not loaded on this device, say) kept after the place it had, at most
-// max places in all.
-function toSave(previous, shown, max = 500) {
-  const kept = new Set(shown), listed = [...previous, ...shown.filter(id => !previous.includes(id))];
-  const whole = placeIn(listed, shown);
-  // Over the bound, what this page does not show goes first, then the end of the list.
-  return whole.length <= max ? whole : [...whole.filter(id => kept.has(id)), ...whole.filter(id => !kept.has(id))].slice(0, max);
-}
-
-// The order Core sent, or null when it sent none (an older Core). A shape
-// with more than it knows is read for what it knows; one it cannot read is
-// refused, as the rest of the list would be.
-function orderOf(answer, allowLevel = false) {
-  if (!answer || !Object.hasOwn(answer, 'order')) return null;
-  const order = answer.order;
-  const invalid = () => { throw Error('The saved order could not be confirmed.'); };
-  if (!order || !Number.isSafeInteger(order.revision) || order.revision < 0) invalid();
-  if (allowLevel && Object.hasOwn(order, 'entries')) {
-    if (!Array.isArray(order.entries) || !order.entries.every(entry => ['folder', 'topic'].includes(entry?.kind) &&
-        typeof entry.id === 'string' && entry.id)) invalid();
-    const ids = order.entries.map(({ kind, id }) => rowKey(kind, id));
-    if (new Set(ids).size !== ids.length) invalid();
-    return { ids, revision: order.revision, level: true };
-  }
-  if (!Array.isArray(order.ids) || !order.ids.every(id => typeof id === 'string' && id)) invalid();
-  return { ids: [...order.ids], revision: order.revision };
-}
-
-const rowKey = (kind, id) => `${kind}:${id}`;
-
-// One WebSocket from the server that names each new commit number as soon as
-// it is saved. It carries no records: whoever listens reads the views it shows.
-// While it is down, listeners fall back to their own schedule. A WebSocket
-// rather than a streamed fetch, because the browser keeps WebSockets apart from
-// its few HTTP connections per host: open pages never queue reads behind it.
-const timers = { setTimeout: (f, ms) => setTimeout(f, ms), clearTimeout: t => clearTimeout(t) };
-const PROTOCOL = 'theseus-live.v1';
-const LONGEST_WAIT = 30000;
-
-function liveOffered(bootstrap) {
-  const live = bootstrap?.transport?.live;
-  return live?.version === 2 && live.path === '/api/live' && live.protocol === PROTOCOL;
-}
-
-function refreshesContent(event) {
-  return event.kind === 'commit' ? event.contentChanged !== false : event.state === 'live' && !event.initial;
-}
-
-function refreshesReading(event) {
-  return event.kind === 'commit' && event.readingChanged === true;
-}
-
-class Live {
-  constructor({ token, initialSeq = null, socket = (url, protocols) => new WebSocket(url, protocols), origin = globalThis.location?.origin,
-    timers: clock = timers, random = Math.random, now = () => Date.now(), renewing }) {
-    Object.assign(this, { token, initialSeq, socket, origin, timers: clock, random, now, renewing });
-    this.listeners = new Set();
-    this.connected = false; this.seq = null; this.state = 'idle';
-    this.browserVersions = this.forYouVersion = null;
-    this.failures = 0; this.timer = null; this.current = null; this.stopped = false; this.opened = 0;
-  }
-  // listener({ kind: 'commit', seq, health }) on each new number, and
-  // listener({ kind: 'state', state }) with 'live' or 'down'; 'live' also names
-  // the number the feed came back with, and health. health is what is red at
-  // that commit, {red, seq}, when the server sends it (docs/health.md), else
-  // undefined.
-  // listener({ kind: 'refused' }) when a socket ends before its first number.
-  listen(listener) { this.listeners.add(listener); return () => this.listeners.delete(listener); }
-  emit(event) { for (const listener of [...this.listeners]) listener(event); }
-  // A save and its socket announcement can arrive in either order. Only
-  // this tab has the opt-in response. A second write, gap or reconnect
-  // discards the match and delivers any waiting announcement normally.
-  beginDraft() {
-    this.cancelDraft();
-    if (!this.connected || !this.forYouVersion || !Number.isSafeInteger(this.seq)) return;
-    const pending = this.draftEcho = { seq: this.seq + 1 };
-    return seq => {
-      if (this.draftEcho !== pending) return;
-      if (seq !== pending.seq) this.cancelDraft();
-      else {
-        pending.confirmed = true;
-        if (pending.event) this.finishDraft();
-      }
-    };
-  }
-  cancelDraft() { this.finishDraft(false); }
-  finishDraft(confirmed = true) {
-    const pending = this.draftEcho;
-    this.draftEcho = null;
-    if (!pending?.event) return;
-    if (pending.timer !== undefined) this.timers.clearTimeout(pending.timer);
-    this.emit(confirmed && pending.confirmed ? { ...pending.event, contentChanged: false } : pending.event);
-  }
-  announce(event) {
-    const pending = this.draftEcho;
-    if (!pending || pending.seq !== event.seq || this.browserVersions?.content !== event.seq ||
-        !event.contentChanged || event.readingChanged !== false || event.forYouChanged !== false) {
-      this.cancelDraft();
-      this.emit(event);
-      return;
-    }
-    pending.event = event;
-    if (pending.confirmed) this.finishDraft();
-    else pending.timer = this.timers.setTimeout(() => this.cancelDraft(), 150);
-  }
-  contentCurrentAt(seq) {
-    return this.connected && Number.isSafeInteger(seq) && seq <= this.seq &&
-      (this.browserVersions?.content ?? this.seq) <= seq;
-  }
-  setState(state, detail = {}) {
-    if (state !== 'live') this.cancelDraft();
-    this.connected = state === 'live';
-    if (!this.connected) this.forYouVersion = null;
-    if (state !== this.state) { this.state = state; this.emit({ kind: 'state', state, ...detail }); }
-  }
-  start() {
-    if (this.stopped || this.current) return;
-    if (this.timer !== null) { this.timers.clearTimeout(this.timer); this.timer = null; }
-    const url = new URL('/api/live', this.origin); url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
-    let socket;
-    try { socket = this.socket(url.href, [PROTOCOL, `bearer.${this.token}`]); }
-    catch { this.retry(false); return; }
-    this.opened++;
-    // clean: the socket said the server stopped, as a restart does, or closed
-    // after announcing a commit or after staying up as long as the longest
-    // wait (a quiet instance announces nothing after the first number).
-    // Anything else (refused, unreadable, the feed ended for another reason,
-    // or closed soon after only its first number) backs off, so a broken feed
-    // is not asked in a loop.
-    const attempt = this.current = { socket, lines: 0, clean: false, done: false, started: this.now() };
-    const finish = () => {
-      if (attempt.done) return;
-      attempt.done = true;
-      if (this.current === attempt) this.current = null;
-      socket.onmessage = socket.onclose = socket.onerror = null;
-      // Leave nothing open behind a socket this page has stopped listening to.
-      try { socket.close(); } catch { /* already closing */ }
-      if (this.stopped) return;
-      if (attempt.lines && this.now() - attempt.started >= LONGEST_WAIT) this.downAt = null;
-      this.retry(attempt.clean, attempt.serverStopped);
-      // Ended before its first number: refused, or the server is not there.
-      // A restarted server refuses the page's old session, so whoever holds
-      // the session hears it and may renew it (then wake() tries at once).
-      if (!attempt.lines) this.emit({ kind: 'refused' });
-    };
-    socket.onmessage = event => {
-      let message = null;
-      try { message = typeof event.data === 'string' ? JSON.parse(event.data) : null; } catch { /* unreadable: below */ }
-      if (Number.isSafeInteger(message?.seq) && message.seq >= 0) {
-        if (this.draftEcho?.event) this.cancelDraft();
-        // A socket that went on to announce a commit has worked, so a later
-        // ending backs off from one second again. One that ends after only its
-        // first number keeps counting, so a broken feed is not asked in a loop.
-        if (++attempt.lines === 2) { this.failures = 0; this.downAt = null; }
-        const said = message.health === undefined ? { seq: message.seq } : { seq: message.seq, health: message.health };
-        if (message.attention !== undefined) said.attention = message.attention;
-        if (typeof message.outcomes === 'string' && message.outcomes.length <= 64) {
-          this.outcomes = message.outcomes; said.outcomes = message.outcomes;
-        }
-        const next = message.browser_versions;
-        const first = this.seq === null;
-        const through = first ? this.initialSeq : this.seq;
-        const known = Number.isSafeInteger(through) && through <= message.seq;
-        if (next && [next.content, next.reading].every(value => Number.isSafeInteger(value) && value >= 0 && value <= message.seq)) {
-          const previous = this.browserVersions;
-          said.initial = first;
-          // The bootstrap sample predates the page views. A legacy frame
-          // already asked them to refresh. Neither covers a later change.
-          said.contentChanged = previous ? next.content !== previous.content : !known || next.content > through;
-          said.readingChanged = previous ? next.reading !== previous.reading : known && next.reading > through;
-          // Only reuse reads within one uninterrupted, stamped stream.
-          // A later unrelated commit carries the last possible arrival,
-          // including when the socket skipped intermediate frames.
-          const stamp = next.for_you;
-          if (Number.isSafeInteger(stamp) && stamp >= 0 && stamp <= next.content) {
-            said.forYouChanged = !this.forYouVersion || previous?.for_you !== stamp;
-            if (said.forYouChanged || said.readingChanged) this.forYouVersion = {};
-          } else this.forYouVersion = null;
-          this.browserVersions = next;
-        } else {
-          this.browserVersions = this.forYouVersion = null;
-          if (first && through === message.seq) Object.assign(said, { initial: true, contentChanged: false });
-        }
-        this.setState('live', said);
-        if (message.seq !== this.seq) { this.seq = message.seq; this.announce({ kind: 'commit', ...said }); }
-      } else {
-        attempt.clean = attempt.serverStopped = attempt.lines > 0 && message?.end === 'stopped';
-        finish();
-      }
-    };
-    // A close after a commit, or after a long quiet spell, is a restart or a
-    // network change. A close before any number is a refusal, and one soon
-    // after the first is a feed that cannot stay up.
-    socket.onclose = () => {
-      attempt.clean = attempt.lines > 1 || (attempt.lines > 0 && this.now() - attempt.started >= LONGEST_WAIT);
-      finish();
-    };
-    socket.onerror = () => finish();
-  }
-  retry(clean, stopped) {
-    this.setState('down', stopped ? { stopped: true } : {});
-    if (clean) { this.failures = 0; this.downAt = null; }
-    // A one-frame socket can still be broken. Give a warm page one quick
-    // retry window until a stable feed or a graceful stop resets it.
-    if (this.seq !== null) this.downAt ??= this.now();
-    const quick = this.renewing && this.seq !== null && this.now() - this.downAt < 20000;
-    const delay = quick ? 500 : (clean ? 1000 : Math.min(LONGEST_WAIT, 1000 * 2 ** Math.min(this.failures++, 5)))
-      + Math.floor(this.random() * 250);
-    this.timer = this.timers.setTimeout(() => {
-      this.timer = null;
-      if (this.renewing?.()) this.retry(false);
-      else this.start();
-    }, delay);
-  }
-  // Stop listening to the socket under way and close it.
-  drop() {
-    const socket = this.current?.socket; this.current = null;
-    if (socket) { socket.onmessage = socket.onclose = socket.onerror = null; try { socket.close(); } catch { /* closing */ } }
-  }
-  stop() {
-    this.stopped = true;
-    if (this.timer !== null) this.timers.clearTimeout(this.timer);
-    this.timer = null;
-    this.drop();
-    this.setState('down');
-  }
-  // A page that becomes visible or comes back online tries at once.
-  wake() { if (!this.stopped && this.state !== 'live' && !this.current && !this.renewing?.()) this.start(); }
-  // The page doubts the socket it holds, whatever it reads: an attempt got no
-  // answer, or the session it was opened under was renewed. It lets that
-  // socket go and opens another at once, under the session it holds now; until
-  // the new one answers, the feed is down.
-  reopen() {
-    if (this.stopped) return;
-    this.drop();
-    this.setState('down');
-    this.start();
-  }
-}
-
-// A load asked for while one runs is run once more after it, so a commit that
-// lands during a load is still read; any number of such asks make one more.
-// A load that fails does not cancel the one asked for after it; the run
-// settles as its last load did.
-function reloader(load) {
-  let running = null, again = false;
-  return () => {
-    if (running) { again = true; return running; }
-    running = (async () => {
-      let failed = false, failure = null;
-      do {
-        again = false; failed = false;
-        try { await load(); } catch (error) { failed = true; failure = error; }
-      } while (again);
-      if (failed) throw failure;
-    })().finally(() => { running = null; });
-    return running;
-  };
-}
-
-const text$4 = (node, value) => { if (node.textContent !== value) node.textContent = value; };
-const get$2 = id => document.getElementById(id);
-const initials$1 = name => name.trim().split(/\s+/).slice(0, 2).map(word => Array.from(word)[0]).join('').toUpperCase();
-// For you keeps only Asks nobody took over on an unfollowed outcome.
-const waiting$1 = row => row.uncovered_waiting ?? (row.wait_counts ?
-  row.wait_counts.questions + row.wait_counts.to_accept : row.rail_badges?.asks ?? 0);
-
-// The directory belongs to the signed-in session. Only the topic column
-// changes when browsing other outcomes. Never send a draft along with it.
-function mountOutcomes({ api, bootstrap, live }, signal, choose, moved, expired) {
-  const nav = get$2('outcomes'), people = get$2('people'), toggle = get$2('show-people');
-  const retry = get$2('retry-outcomes'), name = get$2('outcome-name');
-  const buttons = new Map();
-  const limit = Math.min(50, bootstrap.limits.page_max);
-  let rows, selected, stamp, controller, version = 0;
-  let needList = false, needCounts = false, needPeople = false, members;
-  const begin = () => {
-    if (!controller) controller = new AbortController();
-    return controller.signal;
-  };
-  async function read(view, args) {
-    const pending = begin();
-    const result = await api.view(view, args, { signal: pending, readClass: 'background' });
-    pending.throwIfAborted();
-    return checkedView(result, bootstrap.instance_id);
-  }
-  function paint() {
-    const keep = new Set(), focused = document.activeElement;
-    let before = nav.firstChild;
-    for (const row of rows ?? []) {
-      keep.add(row.id);
-      let button = buttons.get(row.id);
-      if (!button) {
-        button = document.createElement('button');
-        button.type = 'button';
-        button.dataset.outcome = row.id;
-        button.append(document.createElement('span'), document.createElement('small'));
-        buttons.set(row.id, button);
-      }
-      const number = waiting$1(row);
-      text$4(button.firstChild, initials$1(row.title));
-      text$4(button.lastChild, number > 0 ? String(number) : '');
-      button.title = row.title;
-      button.setAttribute('aria-label', [row.title, row.unread && row.unread + ' new',
-        number && number + ' waiting for you'].filter(Boolean).join(', '));
-      button.classList.toggle('fresh', row.unread > 0 || number > 0);
-      button.setAttribute('aria-pressed', String(selected === row.id));
-      if (button !== before) nav.insertBefore(button, before);
-      before = button.nextSibling;
-    }
-    for (const [id, node] of buttons) if (!keep.has(id)) {
-      node.remove();
-      buttons.delete(id);
-    }
-    if (focused?.isConnected && nav.contains(focused) && document.activeElement !== focused)
-      focused.focus({ preventScroll: true });
-    const choice = rows?.find(row => row.id === selected);
-    text$4(name.firstChild, choice?.title ?? '');
-    if (choice) {
-      name.href = '/clew/?' + new URLSearchParams({ outcome: choice.id });
-      name.dataset.workspaceId = choice.id;
-    } else {
-      name.removeAttribute('href');
-      delete name.dataset.workspaceId;
-    }
-    moved();
-  }
-  function showPeople() {
-    const focused = document.activeElement;
-    const entries = members.map(person => {
-      const link = document.createElement('a');
-      link.dataset.person = person.id;
-      // A person without a direct conversation opens today's Person page.
-      link.href = person.dm_topic_id ? '/clew/?' + new URLSearchParams({ topic: person.dm_topic_id }) :
-        '/?' + new URLSearchParams({ person: person.id });
-      link.append(document.createElement('span'), document.createElement('small'));
-      text$4(link.firstChild, person.name);
-      text$4(link.lastChild, person.asks_waiting ? String(person.asks_waiting) : '');
-      link.classList.toggle('fresh', !!(person.new || person.asks_waiting));
-      return link;
-    });
-    people.replaceChildren(...entries);
-    if (!entries.length) people.textContent = 'No people to show.';
-    if (focused?.dataset.person) entries.find(link => link.dataset.person === focused.dataset.person)?.focus({ preventScroll: true });
-  }
-  const load = reloader(async () => {
-    const current = version;
-    const full = !rows || needList;
-    const badges = needCounts;
-    needList = needCounts = false;
-    try {
-      if (full) {
-        const items = [], seen = new Set();
-        const observed = live?.outcomes;
-        let cursor, order;
-        do {
-          const page = await read('workspaces', { limit, ...(cursor && { cursor }) });
-          order = orderOf(page)?.ids;
-          for (const item of page.items) {
-            if (!item?.id || typeof item.title !== 'string' || seen.has(item.id)) throw Error('Invalid outcome.');
-            seen.add(item.id);
-            items.push(item);
-          }
-          const next = page.next_cursor;
-          if (next != null && (!page.items.length || typeof next !== 'string' || !next || next === cursor))
-            throw Error('Invalid outcome continuation.');
-          cursor = next;
-        } while (cursor);
-        if (current !== version) return;
-        rows = arrangeItems(items, order);
-        stamp = observed;
-        paint();
-      } else if (badges) {
-        const updates = new Map();
-        for (let i = 0; i < rows.length; i += limit) {
-          const ids = rows.slice(i, i + limit).map(row => row.id);
-          const page = await read('workspace_counts', { workspace_ids: ids });
-          if (page.items.length !== ids.length || page.items.some(row => !ids.includes(row.id)))
-            throw Error('Invalid outcome counts.');
-          for (const row of page.items) updates.set(row.id, row);
-        }
-        if (current !== version) return;
-        // Following again removes the field from the next counts response.
-        rows = rows.map(({ uncovered_waiting, ...row }) => ({ ...row, ...updates.get(row.id) }));
-        paint();
-      }
-      if (!people.hidden && (!members || needPeople)) {
-        needPeople = false;
-        const page = await read('people', {});
-        if (current !== version) return;
-        members = page.items;
-        showPeople();
-      }
-      retry.hidden = true;
-    } catch (error) {
-      if (current !== version || signal.aborted || expired(error)) return;
-      needList ||= full;
-      needCounts ||= badges;
-      needPeople ||= !people.hidden;
-      retry.hidden = false;
-    }
-  });
-  function select(id) {
-    if (id === selected) return;
-    selected = id;
-    paint();
-    buttons.get(id)?.scrollIntoView({ block: 'nearest' });
-  }
-  nav.addEventListener('click', event => {
-    const button = event.target.closest('[data-outcome]');
-    if (!button) return;
-    select(button.dataset.outcome);
-    choose(selected);
-  }, { signal });
-  toggle.hidden = bootstrap.actor_kind !== 'human';
-  toggle.addEventListener('click', () => {
-    people.hidden = !people.hidden;
-    toggle.setAttribute('aria-expanded', String(!people.hidden));
-    if (!people.hidden) void load();
-  }, { signal });
-  retry.addEventListener('click', load, { signal });
-  function clear() {
-    version++;
-    controller?.abort();
-    controller = rows = members = selected = stamp = null;
-    needList = needCounts = needPeople = false;
-    retry.hidden = people.hidden = true;
-    toggle.setAttribute('aria-expanded', 'false');
-    people.replaceChildren();
-    paint();
-  }
-  signal.addEventListener('abort', clear, { once: true });
-  return {
-    clear, select,
-    async first() { await load(); return rows?.[0]; },
-    async lookup(id, fromFirst) {
-      if (!rows || needList) await load();
-      else if (!fromFirst) {
-        // A switch may have cancelled the only poll that saw a follow
-        // change. On first discovery the list itself is already fresh.
-        needCounts = true;
-        void load();
-      }
-      return rows?.find(row => row.id === id);
-    },
-    changed(keys, recheckCounts) {
-      const kinds = new Set(keys.map(key => key.resource_kind));
-      needList ||= ['outcome_order', 'workspace', 'participation'].some(k => kinds.has(k)) ||
-        stamp != null && stamp !== live?.outcomes;
-      needCounts ||= recheckCounts || ['topic', 'delivery', 'waiting', 'mark', 'whisper', 'acts', 'pipeline',
-        'dossier_move', 'checks', 'outcome_color', 'unfollowed_outcomes'].some(k => kinds.has(k));
-      needPeople ||= kinds.has('actors') || kinds.has('color') || needCounts && !keys.some(k => k.plain_agent_post);
-      if (!rows || needList || needCounts || needPeople && !people.hidden) void load();
-    },
-  };
-}
-
-// One backoff for the painted topic and outline in this tab. Each owner
-// still checks its own cursors and folds arrivals into one follow-up pass.
-// Rotate after a refusal so neither owner can starve the other.
-function refreshQueue(api) {
-  const pending = new Set();
-  let running, sleeping = false;
-  async function drain() {
-    sleeping = false;
-    for (const turn of pending) {
-      let answer, failed = false;
-      try { answer = await turn.dispatch(); }
-      catch (error) { answer = error; failed = true; }
-      if (!pending.delete(turn)) continue; // navigation during dispatch
-      if (isBusy(answer)) {
-        pending.add(turn);
-        turn.refused(answer);
-        sleeping = true;
-        return answer;
-      }
-      turn.finish(failed, answer);
-    }
-  }
-  async function run() {
-    if (running || !pending.size) return;
-    running = new AbortController();
-    const { signal } = running;
-    try {
-      await api.retryBusy(drain, signal, null, { read: true, current: () => pending.size > 0 });
-    } catch (error) {
-      if (!signal.aborted) {
-        for (const turn of pending) turn.finish(true, error);
-        pending.clear();
-      }
-    } finally {
-      running = null;
-      if (pending.size) void run();
-    }
-  }
-  function enqueue(dispatch, signal, refused) {
-    return new Promise((resolve, reject) => {
-      signal.throwIfAborted();
-      const turn = { dispatch, signal, refused, finish(failed, value) {
-        signal.removeEventListener('abort', cancel);
-        if (failed) reject(value);
-        else resolve(value);
-      } };
-      function cancel() {
-        pending.delete(turn);
-        turn.finish(true, signal.reason);
-        if (!pending.size) running?.abort();
-      }
-      signal.addEventListener('abort', cancel, { once: true });
-      pending.add(turn);
-      void run();
-    });
-  }
-  return {
-    owner(signal, warn) {
-      // One deadline spans all the reads needed to confirm this refresh,
-      // including continuations, a fresh opening and held messages.
-      let timer;
-      function refused(answer) {
-        timer ??= setTimeout(() => warn(answer), 30000);
-      }
-      function finish() {
-        clearTimeout(timer);
-        timer = undefined;
-      }
-      signal.addEventListener('abort', finish, { once: true });
-      // Only the shared loop owns the delay. Dispatch still goes through
-      // the API's session check, background admission and transport bound.
-      // A folder press can preempt transport without confirming the
-      // outstanding list cursors. Keep the deadline with the owner.
-      const forPass = pass => ({ signal: pass, readClass: 'background', quietBusy: true, retryBusy: false,
-        whileBusy: () => !pass.aborted, readTurn: dispatch => enqueue(dispatch, pass, refused) });
-      return { options: forPass(signal), forPass, finish };
-    },
-    retry(signal) {
-      const turn = [...pending].find(row => row.signal === signal);
-      if (!turn) return false;
-      if (sleeping) {
-        // Wake the same work, without cancelling any active transport.
-        for (const other of [...pending]) {
-          if (other !== turn) { pending.delete(other); pending.add(other); }
-        }
-        running.abort();
-      }
-      return true;
-    },
-  };
-}
-
-// Same tab, reader, key and schema as Opened in web/outline-rail.mjs.
-// A failed storage write still changes the open folders in this tab.
-function folderState(bootstrap, tab) {
-  const key = 'aim-next.folder-open.' + JSON.stringify([bootstrap.instance_id, bootstrap.actor]);
-  let every = null;
-  const marks = new Map();
-  try {
-    const saved = JSON.parse(tab().getItem(key) ?? '{}');
-    const wrapped = saved?.marks && typeof saved.marks === 'object' && !Array.isArray(saved.marks);
-    if (wrapped && typeof saved.every === 'boolean') every = saved.every;
-    for (const [id, open] of Object.entries(wrapped ? saved.marks : saved)) {
-      if (typeof open === 'boolean') marks.set(id, open);
-    }
-  } catch { /* No saved disclosure. */ }
-  return {
-    open: id => marks.get(id) ?? every ?? false,
-    set(id, open) {
-      marks.set(id, open);
-      try { tab().setItem(key, JSON.stringify({ every, marks: Object.fromEntries(marks) })); }
-      catch { /* Storage can be full or disabled. */ }
-    },
-  };
-}
-
-function folderTree(rows) {
-  const tree = new Map([[null, []]]);
-  const depth = new Map([[null, 0]]);
-  for (const row of rows) {
-    if (!row?.id || typeof row.id !== 'string' || typeof row.name !== 'string' ||
-        tree.has(row.id) || !tree.has(row.parent_id) || depth.get(row.parent_id) >= 8) {
-      throw Error('Invalid folder tree.');
-    }
-    tree.get(row.parent_id).push(row);
-    tree.set(row.id, []);
-    depth.set(row.id, depth.get(row.parent_id) + 1);
-  }
-  return tree;
-}
-
-// A topic may have a home and aliases. Keep the containing level in each
-// row's identity. The Core rank distinguishes even identical folder/topic IDs.
-function outlineRows(tree, levels, state) {
-  const items = [];
-  function append(id, depth) {
-    const page = levels.get(id);
-    if (!page) return;
-    const folders = new Map(tree.get(id).map(row => [rowKey('folder', row.id), row]));
-    const topics = new Map([...page.rows].map(([key, item]) => [rowKey('topic', key), item]));
-    const saved = page.order?.ids ?? [];
-    const order = page.order?.level ? saved : saved.map(key => rowKey('topic', key));
-    for (const key of placeLevel([...folders.keys()], [...topics.keys()], order)) {
-      const folder = folders.get(key);
-      if (folder) {
-        const expanded = state.open(folder.id);
-        items.push({ folder, expanded, depth });
-        if (expanded) append(folder.id, depth + 1);
-      } else {
-        const row = topics.get(key);
-        items.push(id === null ? row : { ...row, parentFolder: id, depth });
-      }
-    }
-    if (id && page.next) items.push({ more: id, depth });
-  }
-  append(null, 0);
-  return items;
-}
-
-// One projection for the authenticated reader's current outcome. Visits can
-// come and go while a check is in flight. Manual page reads can interrupt
-// a passive check without advancing either of its cursors.
-
-const valid = (row, workspace) => row?.workspace_id === workspace &&
-  typeof row.id === 'string' && row.id && typeof row.title === 'string';
-
-async function topicPage(read, workspace, limit, cursor, folder, selected, flat) {
-  const args = { workspace_id: workspace, limit, ...(cursor && { cursor }) };
-  const page = await read('workspace_topics', flat ? args : { ...args, order_scope: 'level',
-    ...(folder ? { folder_id: folder } : { scope: 'root' }),
-    ...(!folder && !cursor && selected && { selected_topic_id: selected }) });
-  // Match the existing outline. A partial folder tree would hide every
-  // topic in an omitted folder. Fall back to the complete, flat projection.
-  if (!flat && !folder && !cursor && page.folders_truncated)
-    return topicPage(read, workspace, limit, cursor, folder, selected, true);
-  const rows = [page.conversation_topic, ...page.items].filter(item => valid(item, workspace));
-  if (page.next_cursor != null && (!page.next_cursor || typeof page.next_cursor !== 'string' ||
-      page.next_cursor === cursor || !page.items.length)) throw Error('Invalid topic continuation.');
-  return { rows, next: page.next_cursor, order: orderOf(page, true),
-    folders: flat ? [] : page.folders, flat, selected: page.selected_home };
-}
-
-// Core projects changed rows in the same snapshot as the workspace and
-// private checkpoints. A post changes the badges, not the list order.
-// Re-read a page for membership/order changes or a private wait without
-// a projection. Unrelated work and notebook changes only advance cursors.
-function patch(snapshot, answer, keys) {
-  const levels = new Map(snapshot.levels), changed = new Set();
-  for (const row of answer.topics) {
-    if (!valid(row, snapshot.id)) throw Error('Invalid topic update.');
-    let found = false;
-    for (const [id, page] of levels) {
-      const old = page.rows.get(row.id);
-      if (!old) continue;
-      if (row.list_position !== old.list_position || 'home' in row && row.home !== old.home ||
-          row.archived || row.state === 'done') return null;
-      found = true;
-      if (page === snapshot.levels.get(id)) levels.set(id, { ...page, rows: new Map(page.rows) });
-      // Changes omit the personal folder placement. Only a folder event
-      // or a fresh level page can invalidate the saved home and aliases.
-      levels.get(id).rows.set(row.id, { ...old, ...row });
-    }
-    if (!found && row.kind !== 'conversation' && !row.archived && row.state !== 'done') {
-      const home = levels.get(row.home ?? null);
-      if (home && (!home.next || row.list_position >= home.last)) return null;
-    }
-    changed.add(row.id);
-  }
-  for (const { resource_kind: kind, resource_id: id } of keys) {
-    if (kind === 'folder' || kind === 'topic_order' && id === snapshot.id) return null;
-    if (['waiting', 'whisper', 'topic'].includes(kind) && !changed.has(id) &&
-        [...levels.values()].some(page => page.rows.has(id))) return null;
-  }
-  return changed.size ? { ...snapshot, levels } : snapshot;
-}
-
-function topicList({ api, refreshes = refreshQueue(api), bootstrap, paint, failed, busy, changes, selected, first, lookup,
-  folders = folderState(bootstrap, () => window.sessionStorage) }) {
-  const limit = Math.min(30, bootstrap.limits.page_max);
-  // Keep only recently visited outcomes in this session. Revalidate both
-  // scopes before showing any saved rows, even when Back was immediate.
-  const recent = new Map();
-  let current;
-  function start(workspace, returning) {
-    let pass, reload, behind = false, warning = null;
-    const lifetime = new AbortController(), loading = new Map(), missed = new Map();
-    const owner = refreshes.owner(lifetime.signal, error => {
-      warning = error;
-      busy(true, !loading.size, actions());
-      failed(error);
-    });
-    let { snapshot, checkpoints } = recent.get(workspace) ?? {};
-    let disclosure = 0, painted = false;
-    let countsBeforeBaseline = !workspace && Boolean(first);
-    const requested = new Map();
-    // On Reload a menu may belong to a row behind More topics. Restore
-    // only the pages previously shown for that one level.
-    if (returning?.pages > 1) requested.set(returning.parentFolder ?? null, returning.pages);
-    if (snapshot) {
-      disclosure = snapshot.disclosure + 1;
-      for (const [id, page] of snapshot.levels) requested.set(id, page.loaded);
-    }
-    const info = async (read, signal) => {
-      // The directory already loads outcome names and conversation IDs.
-      // Reuse it on opening so the pinned row costs no extra request.
-      const listed = !checkpoints && await lookup?.(workspace, countsBeforeBaseline);
-      signal.throwIfAborted();
-      const found = listed || (await read('workspace', { workspace_id: workspace })).workspace;
-      if (found?.id !== workspace || typeof found.title !== 'string') throw Error('Invalid outcome.');
-      // Conversation is separate from the ordinary open list. Keep Build
-      // topics and folder ordering in the unfiltered level pages.
-      let conversation;
-      if (found.conversation_id) {
-        const page = await read('workspace_topics', { workspace_id: workspace, build: false, limit: 1 });
-        conversation = page.conversation_topic;
-        if (!valid(conversation, workspace) || conversation.kind !== 'conversation' ||
-            conversation.id !== found.conversation_id) throw Error('Invalid conversation.');
-      }
-      return { title: found.title, conversation };
-    };
-    const pages = async (read, id, previous) => {
-      const rows = new Map(previous?.rows);
-      let next = previous?.next, order, last, root = previous?.root, loaded = previous?.loaded ?? 0;
-      const count = requested.get(id) ?? 1;
-      do {
-        const part = await topicPage(read, workspace, limit, next, id, selected?.(), root?.flat ?? false);
-        if (!loaded) root = part;
-        for (const row of part.rows) rows.set(row.id, row);
-        order = part.order;
-        next = part.next;
-        last = part.rows.at(-1)?.list_position;
-        loaded++;
-      } while (next && loaded < count);
-      return { rows, next, order, last, loaded, root };
-    };
-    async function roots(read) {
-      const page = await pages(read, null);
-      const { folders: rows = [], selected: home } = page.root;
-      return { id: workspace, tree: folderTree(rows), names: new Map(rows.map(row => [row.id, row])), home,
-        levels: new Map([[null, page]]) };
-    }
-    async function initial(read, signal) {
-      // Once painted, keep one outstanding turn for this list even
-      // when a projection needs rebuilding. Keep first load parallel.
-      const [{ title, conversation }, loaded] = painted ? [await info(read, signal), await roots(read)] :
-        await Promise.all([info(read, signal), roots(read)]);
-      if (conversation) loaded.levels.get(null).rows.set(conversation.id, conversation);
-      // The tab may have failed to persist an expanded folder. Recover
-      // the menu's path once, using only the freshly validated tree.
-      if (!painted && returning?.topic && returning.parentFolder) {
-        signal.throwIfAborted();
-        for (let row = loaded.names.get(returning.parentFolder); row; row = loaded.names.get(row.parent_id)) {
-          if (!folders.open(row.id)) folders.set(row.id, true);
-        }
-      }
-      return { ...loaded, title };
-    }
-    async function expand(read, next, id = null) {
-      for (const row of next.tree.get(id)) {
-        if (!folders.open(row.id)) continue;
-        if (!next.levels.has(row.id)) next.levels.set(row.id, await pages(read, row.id));
-        await expand(read, next, row.id);
-      }
-    }
-    function missingHome(next, id) {
-      return id && next?.names.size && next.home?.topic_id !== id &&
-        ![...next.levels.values()].some(level => level.rows.has(id));
-    }
-    async function update(read, signal) {
-      if (!workspace) {
-        const choice = first ? await first() : (await read('workspaces', { limit: 1 })).items[0];
-        signal.throwIfAborted();
-        if (!choice) return paint([], '', false);
-        workspace = choice.id;
-      }
-      let next = snapshot, saved;
-      const observed = [];
-      if (!checkpoints) {
-        // Obtain a baseline before loading, so a commit during either read
-        // is covered by the queued refresh, even across a topic switch.
-        const windows = [{ scope: { kind: 'workspace', id: workspace } },
-          { scope: { kind: 'actor', id: bootstrap.actor } }];
-        const answer = await read('changes', { windows, limit });
-        const baseline = windows.map(({ scope }, i) =>
-          scopedChangesPage(answer.windows[i], bootstrap, scope).checkpoint);
-        next = await initial(read, signal);
-        saved = baseline;
-      } else {
-        let cursors = checkpoints;
-        const finished = [];
-        let renamed = false;
-        while (cursors.length) {
-          const windows = cursors.map(cursor => ({ scope: cursor.scope, cursor }));
-          // Core needs a workspace to project private delivery/mark rows.
-          // Supply a baseline only as context on actor-only continuations.
-          // Never advance the completed workspace checkpoint past its window.
-          if (!windows.some(window => window.scope.kind === 'workspace')) {
-            windows.push({ scope: { kind: 'workspace', id: workspace } });
-          }
-          const answer = await read('changes', { windows, limit, project: true });
-          const keys = [];
-          cursors = [];
-          for (const [i, { scope, cursor }] of windows.entries()) {
-            const page = scopedChangesPage(answer.windows[i], bootstrap, scope, cursor);
-            if (!cursor) continue;
-            keys.push(...page.items);
-            if (page.has_more) cursors.push(page.continuation);
-            else finished.push(page.checkpoint);
-          }
-          observed.push(...keys);
-          renamed ||= keys.some(k => k.resource_kind === 'workspace' && k.resource_id === workspace);
-          if (next) next = patch(next, answer, keys);
-        }
-        if (!next || renamed) next = await initial(read, signal);
-        saved = finished;
-      }
-      const revision = disclosure;
-      if (missed.size || next.disclosure !== revision) {
-        next = { ...next, disclosure: revision, levels: new Map(next.levels) };
-        await expand(read, next);
-        for (const { more } of missed.values()) {
-          if (more === undefined) continue;
-          const page = next.levels.get(more);
-          if (page?.next) next.levels.set(more, await pages(read, more, page));
-        }
-      }
-      // Search, Back and direct links can select a topic in an unopened
-      // folder without changing outcomes. Keep the loaded pages and cursors.
-      const id = selected?.();
-      if (missingHome(next, id)) {
-        const { selected_home: home } = await read('workspace_topics', { workspace_id: workspace,
-          limit: 1, order_scope: 'level', scope: 'root', selected_topic_id: id });
-        if (selected() === id && home?.topic_id === id) next = { ...next, home };
-      }
-      signal.throwIfAborted();
-      if (revision !== disclosure) return;
-      // When the directory chose the workspace, a follow change between
-      // that list and the baseline has no projected key. Recheck counts
-      // on the first refresh, whether Live arrived early or late.
-      changes?.(observed, countsBeforeBaseline && painted);
-      if (painted) countsBeforeBaseline = false;
-      checkpoints = saved;
-      missed.clear();
-      save(next);
-    }
-    function save(next) {
-      if (snapshot !== next) {
-        for (const [id, page] of next.levels) requested.set(id, page.loaded);
-      }
-      recent.delete(workspace);
-      recent.set(workspace, { snapshot: next, checkpoints });
-      if (recent.size > 4) recent.delete(recent.keys().next().value);
-      if (!painted || next !== snapshot) {
-        painted = true;
-        snapshot = next;
-        draw();
-      }
-    }
-    function draw() {
-      const items = outlineRows(snapshot.tree, snapshot.levels, folders);
-      const conversation = items.find(row => row.kind === 'conversation');
-      if (conversation) {
-        items.splice(items.indexOf(conversation), 1);
-        items.unshift({ ...conversation, title: 'Conversation' });
-      }
-      paint(items, snapshot.title, !!snapshot.levels.get(null).next);
-    }
-    const reader = options => async (name, args) => {
-      options.signal.throwIfAborted();
-      const answer = await api.view(name, args, options);
-      options.signal.throwIfAborted();
-      return checkedView(answer, bootstrap.instance_id);
-    };
-    function replace() {
-      pass?.abort();
-      pass = new AbortController();
-      const { signal } = pass;
-      const background = owner.forPass(signal);
-      reload = reloader(async () => {
-        if (signal.aborted) return;
-        behind = true;
-        const read = reader(painted ? background : { signal, readClass: 'background' });
-        let exhausted = false;
-        busy(true, !!warning || !!missed.size);
-        try {
-          try { await update(read, signal); }
-          catch (error) {
-            if (signal.aborted || !['RESYNC_REQUIRED', 'VIEW_TOO_LARGE'].includes(readFailure(error).code)) throw error;
-            checkpoints = null;
-            await update(read, signal);
-          }
-          if (!signal.aborted) {
-            behind = false;
-            warning = null;
-            failed(null);
-          }
-        } catch (error) {
-          exhausted = !painted && isBusy(error);
-          if (!signal.aborted) failed(error);
-        } finally {
-          if (!signal.aborted) {
-            owner.finish();
-            // A receipt queued before the first paint must not restart an
-            // exhausted opening. Retry will read a fresh baseline. A
-            // successful opening still processes every queued change.
-            if (exhausted) replace();
-            busy(false);
-          }
-        }
-      });
-    }
-    function refresh() {
-      // Record arrivals even when the foreground page we are waiting
-      // for is subsequently closed. Both original cursors still apply.
-      behind = true;
-      if (!loading.size) return reload();
-    }
-    const actions = () => loading.size ? [...loading.values()].map(row => row.action) : null;
-    function settled() {
-      busy(!!loading.size, !!missed.size, actions());
-      if (!missed.size) failed(warning);
-      if (!loading.size && behind) {
-        const resume = reload;
-        queueMicrotask(() => { if (resume === reload) void resume(); });
-      }
-    }
-    // A press takes only its own level. Independent pages can finish in
-    // either order. Apply each to the latest paint without confirming
-    // either changes cursor. Only passive reads share the retry schedule.
-    async function press(action) {
-      const id = action.folder ?? action.more;
-      if (loading.has(id)) return;
-      if (!loading.size) replace();
-      const controller = new AbortController(), { signal } = controller;
-      const read = reader({ signal, readClass: 'foreground' });
-      loading.set(id, { controller, action });
-      missed.delete(id);
-      busy(true, !!missed.size, actions());
-      try {
-        const previous = snapshot.levels.get(id);
-        const levels = new Map(snapshot.levels);
-        if (action.folder) {
-          if (!previous) levels.set(id, await pages(read, id));
-          await expand(read, { tree: snapshot.tree, levels }, id);
-        } else if (previous?.next) levels.set(id, await pages(read, id, previous));
-        signal.throwIfAborted();
-        const merged = new Map(snapshot.levels);
-        for (const [key, level] of levels) {
-          if (key === id || !merged.has(key)) merged.set(key, level);
-        }
-        save({ ...snapshot, levels: merged, disclosure });
-      } catch (error) {
-        if (signal.aborted) return;
-        missed.set(id, action);
-        failed(error);
-      } finally {
-        if (!signal.aborted) {
-          loading.delete(id);
-          settled();
-        }
-      }
-    }
-    function ancestors(id) {
-      if (!id || !snapshot) return [];
-      let home = snapshot.home?.topic_id === id ? snapshot.home.home : null;
-      for (const level of snapshot.levels.values()) {
-        if (level.rows.has(id)) {
-          home = level.rows.get(id).home;
-          break;
-        }
-      }
-      const path = [];
-      // Parent links were validated by folderTree, including the depth cap.
-      for (let row = snapshot.names.get(home); row; row = snapshot.names.get(row.parent_id)) path.push(row);
-      return path;
-    }
-    replace();
-    return { retire() {
-        pass.abort();
-        lifetime.abort();
-        for (const { controller } of loading.values()) controller.abort();
-      }, refresh, get id() { return workspace; },
-      retry: () => missed.size ? Promise.all([...missed.values()].map(press)) : refreshes.retry(pass.signal) || refresh(),
-      loaded: id => snapshot?.levels.get(id ?? null)?.loaded,
-      get names() { return painted ? snapshot.names : null; },
-      ancestors,
-      get locating() { return !!missingHome(snapshot, selected?.()); },
-      path(id) {
-        if (!snapshot) return '';
-        return [snapshot.title, ...ancestors(id).reverse().map(row => row.name)].join(' / ');
-      },
-      more(id) { return press({ more: id }); },
-      toggle(id) {
-        if (!painted || !snapshot.names.has(id)) return;
-        const opening = !folders.open(id);
-        folders.set(id, opening);
-        draw();
-        if (opening) {
-          disclosure++;
-          return press({ folder: id });
-        }
-        // A close is entirely local. A late response for this branch
-        // must not repopulate its rows or leave a spurious Retry.
-        let cancelled = false;
-        for (const key of [...loading.keys(), ...missed.keys()]) {
-          let target = key;
-          while (target && target !== id) target = snapshot.names.get(target)?.parent_id;
-          if (target !== id) continue;
-          loading.get(key)?.controller.abort();
-          loading.delete(key);
-          missed.delete(key);
-          cancelled = true;
-        }
-        if (cancelled) {
-          if (!loading.size) replace();
-          settled();
-        }
-      } };
-  }
-  function retire() {
-    current?.retire();
-    failed(null);
-    current = null;
-    paint([], '', false);
-  }
-  return {
-    clear() { recent.clear(); retire(); },
-    show(workspace, returning) {
-      if (current && (!workspace || current.id === workspace)) {
-        if (current.locating) return current.refresh();
-        return;
-      }
-      if (current) retire();
-      current = start(workspace, returning);
-      return current.refresh();
-    },
-    get locating() { return current?.locating; },
-    ancestors: id => current?.ancestors(id) ?? [],
-    path: id => current?.path(id) ?? '',
-    loaded: id => current?.loaded(id),
-    refresh: () => current?.refresh(),
-    retry: () => current?.retry(),
-    more: (id = null) => current?.more(id),
-    toggle: id => current?.toggle(id),
-    get id() { return current?.id; },
-    get names() { return current?.names; },
-  };
-}
-
-const get$1 = id => document.getElementById(id);
-const text$3 = (node, value) => { if (node.textContent !== value) node.textContent = value; };
-
-function makeLink(id) {
-  const link = document.createElement('a');
-  link.href = '/clew/?' + new URLSearchParams({ topic: id });
-  link.dataset.topicId = id;
-  link.append(document.createElement('span'), railActions(document), document.createElement('small'));
-  return link;
-}
-
-function describe(link, item) {
-  const counts = item.wait_counts;
-  const asks = counts ? counts.questions + counts.to_accept : item.rail_badges?.asks;
-  const badge = asks > 0 ? 'Ask' : item.unread > 0 ? String(item.unread) : '';
-  text$3(link.firstChild, item.title);
-  text$3(link.lastChild, badge);
-  link.lastChild.classList.toggle('ask', asks > 0);
-  link.classList.toggle('fresh', !!badge);
-  link.dataset.unread = String(item.unread ?? 0);
-  link.toggleAttribute('data-conversation', item.kind === 'conversation');
-  if (item.kind === 'conversation') link.removeAttribute('aria-keyshortcuts');
-  else link.setAttribute('aria-keyshortcuts', 'Shift+F10');
-}
-
-// Only measure the name under the pointer. Rows are reused, and a live edit or
-// resize can change whether the text fits without moving the pointer.
-function railTips(signal) {
-  const page = get$1('clew');
-  let row;
-  function update() {
-    if (!row) return;
-    const label = row.firstElementChild;
-    if (!label?.isConnected || !label.clientWidth) return point(null);
-    if (label.scrollWidth > label.clientWidth || label.scrollHeight > label.clientHeight) {
-      row.title = label.textContent;
-    } else row.removeAttribute('title');
-  }
-  const size = new ResizeObserver(update), words = new MutationObserver(update);
-  function point(next) {
-    if (row === next) return;
-    size.disconnect();
-    words.disconnect();
-    row?.removeAttribute('title');
-    row = next;
-    page.toggleAttribute('data-rail-hover', !!row);
-    if (!row) return;
-    if (row.firstElementChild) size.observe(row.firstElementChild);
-    words.observe(row, { childList: true, characterData: true, subtree: true });
-    update();
-  }
-  for (const rail of [get$1('outline'), get$1('thread-panel'), get$1('all-threads')]) {
-    rail.addEventListener('pointerover', event => {
-      if (event.pointerType !== 'touch') point(event.target.closest('a[data-topic-id], a[data-thread-id], #current-thread'));
-    }, { signal });
-    rail.addEventListener('pointerleave', () => point(null), { signal });
-  }
-  signal.addEventListener('abort', () => point(null), { once: true });
-}
-
-// Measure the first painted line, even when the title wraps.
-function firstLine$1(node) {
-  if (!node?.firstChild) return;
-  const range = document.createRange();
-  range.selectNodeContents(node);
-  // WebKit can give each word its own fragment on the same line.
-  let line;
-  for (const rect of range.getClientRects()) {
-    if (!rect.width) continue;
-    if (!line) line = { left: rect.left, right: rect.right, y: rect.top + rect.height / 2 };
-    if (rect.top > line.y) break;
-    line.left = Math.min(line.left, rect.left);
-    line.right = Math.max(line.right, rect.right);
-  }
-  return line;
-}
-
-function route(from, y, turn, top, to) {
-  const start = 'M' + from + ' ' + y;
-  const radius = Math.max(0, Math.min(9, Math.abs(top - y) / 2, turn - from, to - turn));
-  const bend = Math.sign(top - y) * radius;
-  return start + ' H' + (turn - radius) +
-    ' Q' + turn + ' ' + y + ' ' + turn + ' ' + (y + bend) + ' V' + (top - bend) +
-    ' Q' + turn + ' ' + top + ' ' + (turn + radius) + ' ' + top + ' H' + to;
-}
-
-// A single animation frame measures both paths without touching message rows.
-function connector(rail, signal) {
-  const line = get$1('topic-line'), title = get$1('topic-title'), outcome = get$1('outcomes');
-  const thread = get$1('thread-line'), name = get$1('thread-title'), active = get$1('current-thread');
-  const panel = get$1('thread-panel'), pinRail = get$1('pins-rail');
-  const held = get$1('held'), heldTitle = held.querySelector('.held-title span');
-  const normalLine = get$1('topic-connector'), heldLine = get$1('held-connector');
-  const draft = get$1('new-thread-title'), writing = get$1('writing-thread');
-  let current, frame;
-  function topicPath() {
-    const summary = current === get$1('outcome-name');
-    const row = current?.getBoundingClientRect(), box = rail.getBoundingClientRect();
-    const target = get$1('knowledge-topic-title') ?? get$1('team-topic-title') ?? get$1('pins-topic-title') ?? (get$1('all-threads').hidden ? title : get$1('overview-title'));
-    const head = target.getBoundingClientRect(), start = outcome.querySelector('[aria-pressed=true] span')?.getBoundingClientRect();
-    const y = row && row.top + row.height / 2;
-    if (!row?.width || !start?.width || start.top < outcome.getBoundingClientRect().top ||
-        start.bottom > outcome.getBoundingClientRect().bottom || !summary && (y < box.top || y > box.bottom) || head.bottom < 0) return;
-    const label = current.firstChild.getBoundingClientRect();
-    const top = head.top + parseFloat(getComputedStyle(target).lineHeight) / 2;
-    // Turn beyond the row edge so the vertical line clears other rows’ menus.
-    return route(start.right, start.top + start.height / 2, box.left + 62, y, label.left - 9) +
-      ' ' + route(label.right + 9, y, box.right + 4, top, head.left - 10);
-  }
-  function threadPath() {
-    const box = panel.getBoundingClientRect();
-    if (!box.width || !get$1('all-threads').hidden || get$1('clew').dataset.summary) return;
-    const composing = panel.closest('[data-new-thread]');
-    if (!composing && name.hidden) return;
-    const clip = composing ? box : get$1('threads').getBoundingClientRect();
-    const words = held.hidden ? name.firstElementChild : heldTitle;
-    const from = firstLine$1(composing ? draft : words);
-    const to = firstLine$1(composing ? writing : active.firstElementChild);
-    if (!from || !to || from.y < 0 || from.y > innerHeight ||
-        to.y < Math.max(0, clip.top) || to.y > Math.min(innerHeight, clip.bottom)) return;
-    const start = !composing && words.offsetHeight <= 25 ? words.parentElement.getBoundingClientRect().right + 8 : from.right + 10;
-    return route(start, from.y, box.left + 15, to.y, to.left - 8);
-  }
-  function draw() {
-    frame = null;
-    const desktop = normalLine.getBoundingClientRect().width > 0;
-    const paths = [desktop && topicPath(), desktop && threadPath()];
-    // Draw in the visible title's layer, above its opaque background
-    // and behind its actions. The two rails share the same path.
-    const layer = desktop && !held.hidden && heldLine.getBoundingClientRect().width ? heldLine : normalLine;
-    // The held title also covers the vertical turn from the topic rail.
-    // Overlays hide that title and keep their own topic heading visible.
-    const topicLayer = layer === heldLine && getComputedStyle(heldLine).visibility === 'visible' ? heldLine : normalLine;
-    if (line.parentNode !== topicLayer) topicLayer.append(line);
-    if (thread.parentNode !== layer) layer.append(thread);
-    for (const [i, node] of [line, thread].entries()) {
-      if (!paths[i]) node.removeAttribute('d');
-      else if (node.getAttribute('d') !== paths[i]) node.setAttribute('d', paths[i]);
-    }
-  }
-  const schedule = () => { if (!frame) frame = requestAnimationFrame(draw); };
-  pinRail.addEventListener('pins-layout', schedule, { signal });
-  const size = new ResizeObserver(schedule);
-  for (const node of [rail, title, outcome, panel, pinRail, name, active, draft, writing, title.parentElement, get$1('overview-title')]) size.observe(node);
-  // A short list can move without resizing when the name field opens.
-  size.observe(get$1('topic-form'));
-  // A rename can change the first line end without resizing the heading.
-  const words = new MutationObserver(schedule);
-  for (const surface of [get$1('team-list'), get$1('knowledge'), get$1('pins-gallery')]) {
-    size.observe(surface);
-    surface.addEventListener('scroll', schedule, { signal, passive: true });
-    words.observe(surface, { childList: true, characterData: true, subtree: true });
-  }
-  words.observe(held, { attributes: true, attributeFilter: ['hidden', 'inert'], childList: true, subtree: true });
-  for (const node of [name, active, get$1('threads')]) words.observe(node, { childList: true, characterData: true, subtree: true });
-  for (const node of [window, rail, panel, outcome, get$1('threads'), get$1('all-threads')]) node.addEventListener('scroll', schedule, { signal, passive: true });
-  window.addEventListener('resize', schedule, { signal });
-  get$1('all-threads').addEventListener('toggle', schedule, { signal });
-  document.fonts.ready.then(() => { if (!signal.aborted) schedule(); });
-  signal.addEventListener('abort', () => {
-    words.disconnect();
-    size.disconnect();
-    cancelAnimationFrame(frame);
-  }, { once: true });
-  return link => {
-    if (current !== link) {
-      if (current) size.unobserve(current.firstChild);
-      current = link;
-      if (current) size.observe(current.firstChild);
-    }
-    schedule();
-  };
-}
-
-function panels(signal, dismiss) {
-  const page = get$1('clew'), narrow = matchMedia('(max-width: 1199px)');
-  const phone = get$1('phone-nav');
-  const targets = [get$1('topic-panel')];
-  const content = [...page.children].filter(node => node.tagName !== 'HEADER');
-  const body = [...content, ...[...page.querySelector('header').children].filter(node => !targets.includes(node))];
-  let open, covered;
-  function close(restore = false) {
-    if (!open) return;
-    dismiss();
-    const trigger = open;
-    open = null;
-    delete page.dataset.panel;
-    document.documentElement.classList.remove('panel-open');
-    trigger.setAttribute('aria-expanded', 'false');
-    for (const node of covered) node.inert = false;
-    if (restore) trigger.focus({ preventScroll: true });
-  }
-  function show(button) {
-    if (button?.getAttribute('aria-controls') !== 'topic-panel' || !narrow.matches || button === open) return;
-    close();
-    open = button;
-    const panel = get$1(button.getAttribute('aria-controls'));
-    page.dataset.panel = panel.id;
-    document.documentElement.classList.add('panel-open');
-    button.setAttribute('aria-expanded', 'true');
-    covered = body.filter(node => !node.inert);
-    for (const node of covered) node.inert = true;
-    panel.querySelector('button').focus({ preventScroll: true });
-    panel.querySelector('a[aria-current]')?.scrollIntoView({ block: 'nearest' });
-  }
-  phone.addEventListener('click', event => show(event.target.closest('[aria-controls]')), { signal });
-  for (const node of targets) node.querySelector('button').addEventListener('click', () => close(true), { signal });
-  document.addEventListener('keydown', event => {
-    if (open && !event.defaultPrevented && !event.isComposing && event.key === 'Escape' && !event.target.closest('dialog[open]')) {
-      event.preventDefault();
-      event.stopImmediatePropagation();
-      close(true);
-    }
-  }, { signal });
-  narrow.addEventListener('change', () => close(), { signal });
-  signal.addEventListener('abort', () => close(), { once: true });
-  // The same keyboard move must reveal the pane before assigning focus.
-  // On a phone the other two columns are hidden or inert.
-  function reveal(row) {
-    if (!row) return;
-    if (row.closest('#thread-panel') && (narrow.matches || page.hasAttribute('data-cover-side'))) {
-      if (row.closest('[inert]')) return;
-      close();
-      if (get$1('all-threads').hidden) phone.querySelector('[aria-controls=all-threads], [aria-controls=summary-latest]').click();
-      return;
-    }
-    if (!narrow.matches) return;
-    const panel = row.closest('#topic-panel');
-    if (!panel) return close();
-    if (!row.closest('[hidden], [inert], [aria-hidden="true"]')) {
-      show(phone.querySelector('[aria-controls="' + panel.id + '"]'));
-    }
-  }
-  return { close, reveal };
-}
-
-function mountOutline(session, signal, openTopic, expired, listFailed) {
-  const rail = get$1('outline'), retry = get$1('retry-topics'), more = get$1('more-topics');
-  railTips(signal);
-  const links = new Map(), join = connector(get$1('topic-scroll'), signal);
-  const creation = mountNewTopic(session, signal, openTopic, () => list.refresh());
-  const { close, reveal } = panels(signal, creation.dismiss);
-  let selected, current, pending, pointing = false, reading;
-  let menus, choices = [], summary, loading, returnAfterHome;
-  // Leaving and returning to the same card still cancels a pending Left.
-  const cancelReturn = () => { returnAfterHome = null; };
-  function paintMore(button) {
-    const id = button.dataset.more ?? null;
-    const paging = loading?.some(action => action.more === id) ?? false;
-    // Keep keyboard focus while the page is in flight, just like Retry.
-    button.setAttribute('aria-disabled', String(paging));
-    text$3(button, paging ? 'Loading…' : 'More topics');
-  }
-  function loadMore(button) {
-    if (button.getAttribute('aria-disabled') !== 'true') void list.more(button.dataset.more);
-  }
-  function paintCounts() {
-    const counts = summary && summary.id === list.id && list.names ? summary.collect(list.names) : null;
-    for (const button of rail.querySelectorAll('button[data-folder]')) {
-      const count = button.getAttribute('aria-expanded') === 'false' && counts?.get(button.dataset.folder);
-      const opening = loading?.some(action => action.folder === button.dataset.folder);
-      if (opening) button.setAttribute('aria-busy', 'true');
-      else button.removeAttribute('aria-busy');
-      text$3(button.lastChild, opening ? 'Loading…' : count ? String(count) : '');
-      button.classList.toggle('fresh', !!count);
-    }
-  }
-  const key = row => row.folder ? 'f:' + row.folder.id : row.more ? 'm:' + row.more :
-    JSON.stringify([row.parentFolder, row.id]);
-  const directory = mountOutcomes(session, signal, id => {
-    pending = null;
-    pointing = false;
-    void list.show(id);
-  }, () => mark(current), expired);
-  function breadcrumb() {
-    const path = list.path(current);
-    text$3(get$1('topic-path'), path);
-    if (!get$1('all-threads').hidden) text$3(get$1('overview-path'), path);
-  }
-  function mark(id) {
-    const name = get$1('outcome-name'), summary = get$1('clew').dataset.summary;
-    const link = id ? [...links.values()].find(node => node.dataset.topicId === id) :
-      summary && name.dataset.workspaceId === summary ? name : null;
-    if (selected !== link) {
-      selected?.removeAttribute('aria-current');
-      selected = link;
-      link?.setAttribute('aria-current', 'page');
-      if (link && !pointing && !rail.contains(document.activeElement) && document.activeElement !== more)
-        link.scrollIntoView({ block: 'nearest' });
-    }
-    join(link);
-  }
-  function order(items) {
-    const focused = document.activeElement;
-    let before = rail.firstElementChild;
-    for (const item of items) {
-      const link = links.get(key(item));
-      if (link !== before) rail.insertBefore(link, before);
-      before = link.nextElementSibling;
-    }
-    if (focused?.isConnected && focused !== document.activeElement && rail.contains(focused)) {
-      focused.focus({ preventScroll: true });
-    }
-    join(selected);
-  }
-  // A tap can synthesize mouse entry without a matching leave when the
-  // action sheet closes. Only a real hovering pointer may hold a reorder.
-  rail.addEventListener('pointerenter', event => {
-    pointing = event.pointerType !== 'touch' && matchMedia('(any-hover: hover)').matches;
-  }, { signal });
-  rail.addEventListener('pointerleave', () => {
-    pointing = false;
-    if (pending) order(pending);
-    pending = null;
-  }, { signal });
-  rail.addEventListener('click', event => {
-    const button = event.target.closest('button');
-    if (!button) return;
-    pointing = false;
-    pending = null;
-    if (button.dataset.folder) void list.toggle(button.dataset.folder);
-    if (button.dataset.more) loadMore(button);
-  }, { signal });
-  const list = topicList({ ...session, selected: () => current,
-    first: directory.first, lookup: directory.lookup, changes: directory.changed,
-    paint(items, name, hasMore) {
-      creation.workspace(name ? list.id : null);
-      choices = items.filter(item => !item.folder && !item.more && item.kind !== 'conversation');
-      const ids = new Set(items.map(key));
-      // When the last page replaces a focused More button, follow its
-      // first new topic at that level. Never follow a request after focus left.
-      const focus = document.activeElement;
-      const level = focus?.dataset.more;
-      const leaving = focus === more ? !hasMore : level && rail.contains(focus) && !ids.has('m:' + level);
-      let replacement;
-      if (leaving) {
-        const siblings = items.filter(item => item.id && item.parentFolder === level);
-        replacement = siblings.find(item => !links.has(key(item))) ?? siblings.at(-1) ??
-          items.find(item => item.folder && item.folder.id === level) ?? items[0];
-      }
-      for (const [id, link] of links) if (!ids.has(id)) {
-        link.remove();
-        links.delete(id);
-      }
-      for (const item of items) {
-        const id = key(item);
-        let link = links.get(id);
-        if (!link) {
-          if (item.folder || item.more) {
-            link = document.createElement('button');
-            link.type = 'button';
-            if (item.more) link.className = 'rail-heading';
-          } else link = makeLink(item.id);
-          links.set(id, link);
-          rail.append(link);
-        }
-        link.style.setProperty('--depth', String(item.depth ?? 0));
-        // An alias belongs to its rendered parent, which may differ from its home.
-        const parent = item.folder?.parent_id ?? item.parentFolder ?? item.more;
-        if (parent) link.dataset.parentFolder = parent;
-        else delete link.dataset.parentFolder;
-        if (item.folder) {
-          link.dataset.folder = item.folder.id;
-          link.setAttribute('aria-expanded', String(item.expanded));
-          if (!link.firstChild) link.append(document.createElement('span'), document.createElement('small'));
-          text$3(link.firstChild, item.folder.name);
-        } else if (item.more) {
-          link.dataset.more = item.more;
-          paintMore(link);
-        } else describe(link, item);
-      }
-      menus?.topics(choices);
-      if (name) {
-        directory.select(list.id);
-        text$3(get$1('outcome-name').firstChild, name);
-        if (!current || reading === list.id) breadcrumb();
-      }
-      paintCounts();
-      more.hidden = !hasMore;
-      if (pointing && !rail.matches(':hover')) pointing = false;
-      pending = pointing ? items : null;
-      if (!pointing) order(items);
-      mark(current);
-      if (replacement) links.get(key(replacement)).focus();
-      if (returnAfterHome && !list.locating) {
-        const resume = returnAfterHome;
-        returnAfterHome = null;
-        resume();
-      }
-      if (!current && !get$1('clew').dataset.summary) {
-        text$3(get$1('reader-status'), items.length ? 'Choose a topic.' : 'No topics available.');
-        get$1('messages').removeAttribute('aria-busy');
-      }
-    },
-    busy(active, retryable = false, actions = null) {
-      // A sleeping background check must never disable manual paging.
-      if (loading !== actions) {
-        loading = actions;
-        paintCounts();
-        paintMore(more);
-        for (const button of rail.querySelectorAll('button[data-more]')) paintMore(button);
-      }
-      // Native disabled blurs Retry in Chromium, so the next Enter misses it.
-      retry.setAttribute('aria-disabled', String(active && !retryable));
-    },
-    failed(error) {
-      if (error) returnAfterHome = null;
-      if (error && expired(error)) return;
-      listFailed(Boolean(error));
-      if (!current) get$1('messages').removeAttribute('aria-busy');
-    },
-  });
-  async function showRail(id, returning) {
-    // The selected outcome can differ from the topic in the reading column.
-    const workspace = returning?.piece.workspace ?? id;
-    if (workspace) directory.select(workspace);
-    await list.show(workspace, returning?.piece);
-    if (!returning?.current() || workspace !== list.id) return;
-    const { piece } = returning;
-    if (piece.name === 'New topic') return creation.restore(piece);
-    // Wait for the original level and its links before opening the menu.
-    // A missing row must not substitute the current topic or another alias.
-    const link = links.get(key({ id: piece.topic, parentFolder: piece.parentFolder }));
-    if (!link || link.hasAttribute('data-conversation')) return;
-    reveal(link);
-    link.scrollIntoView({ block: 'nearest' });
-    menus?.resume(piece, link);
-  }
-  retry.addEventListener('click', () => {
-    if (retry.getAttribute('aria-disabled') !== 'true') void list.retry();
-  }, { signal });
-  more.addEventListener('click', () => loadMore(more), { signal });
-  return {
-    get workspace() { return list.id; },
-    topicPlace(link) {
-      const row = choices.find(item => links.get(key(item)) === link);
-      if (row) return { workspace: row.workspace_id, parentFolder: row.parentFolder, pages: list.loaded(row.parentFolder) };
-    },
-    summaryCounts(id, collect) {
-      summary = collect ? { id, collect } : null;
-      paintCounts();
-    },
-    bindMenus(next, visit) {
-      menus = next;
-      menus.topics(choices);
-      visit.addEventListener('abort', () => { if (menus === next) menus = null; }, { once: true });
-    },
-    select(id, summary, returning) {
-      returnAfterHome = null;
-      creation.dismiss();
-      close();
-      current = id;
-      if (!id || ![...links.values()].some(node => node.dataset.topicId === id)) text$3(get$1('topic-path'), '');
-      mark(id);
-      if (summary) {
-        reading = summary;
-        return showRail(summary, returning);
-      }
-      if (selected) {
-        const name = selected.firstChild.textContent;
-        text$3(get$1('topic-title'), name);
-        document.title = name + ' · Clew';
-      }
-      if (!id) {
-        get$1('messages').removeAttribute('aria-busy');
-        text$3(get$1('reader-status'), links.size ? 'Choose a topic.' : '');
-        return showRail(null, returning);
-      }
-    },
-    clear() {
-      returnAfterHome = null;
-      close();
-      choices = [];
-      menus?.topics(choices);
-      list.clear();
-      directory.clear();
-      text$3(get$1('topic-path'), '');
-      listFailed(false);
-    },
-    close, reveal,
-    topicFolder(resume) {
-      // A Search result can open before its containing folder is known.
-      // Defer this Left instead of sending it to the first unrelated row.
-      if (list.locating) {
-        returnAfterHome = resume;
-        document.addEventListener('blur', cancelReturn, { capture: true, once: true, signal });
-        document.addEventListener('focusin', cancelReturn, { capture: true, once: true, signal });
-        return false;
-      }
-      for (const folder of list.ancestors(current)) {
-        const button = links.get('f:' + folder.id);
-        if (button?.getAttribute('aria-expanded') === 'false') return button;
-      }
-    },
-    show(id, returning) {
-      reading = id;
-      if (list.id === id) breadcrumb();
-      return showRail(id, returning);
-    },
-    refresh: list.refresh,
-  };
-}
-
 // The keys that move through the three panes, as Finder's column view does
 // (docs/interaction.md, "Keys across the panes"): ↑ and ↓ within a pane,
 // → and ← between them, and with ⌘ the same arrows open, fold and reorder.
@@ -4916,6 +2842,173 @@ function keyAction$1(event) {
   if (event.shiftKey) return command ? { ArrowRight: 'open-all', ArrowLeft: 'fold-all', ArrowUp: 'join-up', ArrowDown: 'join-down' }[event.key] ?? null : null;
   if (command) return { ArrowUp: 'move-up', ArrowDown: 'move-down', ArrowRight: 'open', ArrowLeft: 'fold', z: 'undo', Z: 'undo', Enter: 'write' }[event.key] ?? null;
   return { ArrowUp: 'up', ArrowDown: 'down', ArrowRight: 'right', ArrowLeft: 'left', Home: 'first', End: 'last', x: 'fold-message' }[event.key] ?? null;
+}
+
+const currentThread = '.thread-title-button, #thread-more, #held-more, #window-actions, [data-thread-choice]';
+const rails = '#threads a[data-thread-id], #topic-list a[data-thread-id], #all-threads a[data-thread-id], #outline a[data-topic-id], ' + currentThread;
+const threadId = node => node?.matches(currentThread) ? node.ownerDocument.getElementById('messages').dataset.threadId :
+  node?.dataset.threadId;
+
+// The link owns the keyboard shortcut and focus stop. Keep pointer hits on
+// the glyph separate from the row's title, count and navigation.
+function railActions(doc) {
+  const dots = doc.createElement('i');
+  dots.className = 'rail-actions';
+  dots.setAttribute('aria-hidden', 'true');
+  return dots;
+}
+
+// Pages loaded by More are outside the reader's working set. Retain only
+// the action fields owned by the list, never a fetched message.
+const pagedThreads = new WeakMap();
+
+const hasMessageActions = item => item && !item.removal && !item.withheld && !item.withdrawal &&
+  !item.acts?.trashed && !item.stack_position?.trashed;
+
+// Keep feedback outside the lazy chunk. A failed download must leave a way
+// back to the same target, even over a phone panel or in the Reader dialog.
+function menuNote(anchor, point, failed, retry, keepDraft) {
+  const doc = anchor.ownerDocument, win = doc.defaultView;
+  const note = doc.createElement('div');
+  note.className = 'menu-recovery';
+  const status = doc.createElement('span');
+  status.setAttribute('role', 'status');
+  note.append(status);
+  const button = (text, action) => {
+    const node = doc.createElement('button');
+    node.type = 'button';
+    node.textContent = text;
+    node.addEventListener('click', action);
+    note.append(node);
+  };
+  if (failed) {
+    if (retry) button('Try again', retry);
+    button('Reload', async event => {
+      const reload = event.currentTarget;
+      if (reload.hasAttribute('aria-disabled')) return;
+      reload.setAttribute('aria-disabled', 'true');
+      if (await keepDraft().catch(() => false)) {
+        if (note.isConnected) win.location.reload();
+      } else {
+        status.textContent = 'Couldn’t save your draft. This page stayed open.';
+        reload.removeAttribute('aria-disabled');
+        position();
+      }
+    });
+  }
+  (anchor.closest('dialog[open]') ?? doc.body).append(note);
+  status.textContent = failed ? "The menu didn't open." : 'Opening the menu…';
+  function position() {
+    if (win.matchMedia('(max-width: 760px)').matches) return;
+    const rect = anchor.getBoundingClientRect();
+    const x = point?.x ?? rect.right, y = point?.y ?? rect.bottom;
+    note.style.left = Math.max(8, Math.min(x + 6, win.innerWidth - note.offsetWidth - 8)) + 'px';
+    note.style.top = Math.max(8, Math.min(y + 6, win.innerHeight - note.offsetHeight - 8)) + 'px';
+  }
+  position();
+  return note;
+}
+
+// Each agent's own color: a tint behind its cards and a deeper one behind its
+// name, the same agent always the same color (docs/reading-colors.md, "Agent
+// colors"). The colors themselves live in aim.css, one class per name here.
+// Fable's green is the color its cards already had (the live --soft); indigo
+// is no one's by default, and anyone can be given it.
+const AGENT_PALETTE = ['green', 'blue', 'indigo', 'violet', 'rose', 'peach', 'cyan', 'olive'];
+const KNOWN = { 'aim-lead': 'blue', 'aim-ux': 'violet', fable: 'green', 'aim-core': 'peach', 'aim-spec': 'rose', warp: 'cyan' };
+
+// Any other agent is olive, which no team agent has and which is the farthest
+// of the free colors from the team's, so no other agent is taken for one of
+// the team.
+function agentColor(id) {
+  if (typeof id !== 'string' || !id) throw Error('An agent color needs the agent id.');
+  return Object.hasOwn(KNOWN, id) ? KNOWN[id] : 'olive';
+}
+
+function defaultColor(id, kind = 'agent') {
+  return kind === 'agent' ? agentColor(id) : null;
+}
+
+const actorId = person => person.actor_id ?? person.id;
+const opaquePersonId = id => /^p-[0-9a-f]{32}$/i.test(id);
+const nameForId = id => opaquePersonId(id) ? 'Person' : id;
+
+function actorName(person) {
+  const id = actorId(person);
+  return person.name && !opaquePersonId(person.name) ? person.name : nameForId(id);
+}
+
+const choiceKey = value => value.trim().toLowerCase();
+
+function paletteWords(index) {
+  const colors = [];
+  while (index > 0) {
+    index -= 1;
+    colors.unshift(AGENT_PALETTE[index % AGENT_PALETTE.length]);
+    index = Math.floor(index / AGENT_PALETTE.length);
+  }
+  return colors.join(' / ');
+}
+
+// Keep registered names and handles available. Generated labels have one
+// suffix with no middle dot, so two generated labels can only collide within
+// the same name group. Allocate that group's labels in stable ID order.
+function actorChoice(person, people, colorOf = defaultColor) {
+  const name = actorName(person).trim(), id = actorId(person), folded = choiceKey(name);
+  const peers = new Map([[id, person]]);
+  let handleCollision = false;
+  for (const other of people) {
+    const key = other && actorId(other);
+    if (!key || key === id) continue;
+    if (choiceKey(actorName(other)) === folded && !peers.has(key)) peers.set(key, other);
+    if (choiceKey(key) === folded) handleCollision = true;
+  }
+  if (peers.size === 1 && !handleCollision) return name;
+
+  const reserved = new Set([folded, choiceKey(id)]);
+  for (const other of people) {
+    const key = other && actorId(other);
+    if (!key) continue;
+    reserved.add(choiceKey(actorName(other)));
+    reserved.add(choiceKey(key));
+  }
+  const colors = new Map(), colorCounts = new Map(), colorRanks = new Map();
+  for (const [key, peer] of peers) {
+    if (opaquePersonId(key)) continue;
+    const shown = colorOf(key, peer.kind);
+    const color = AGENT_PALETTE.includes(shown) ? shown : null;
+    colors.set(key, color);
+    colorCounts.set(color, (colorCounts.get(color) ?? 0) + 1);
+  }
+  let paletteRank = 0;
+  for (const key of [...peers.keys()].sort()) {
+    let suffix;
+    if (opaquePersonId(key)) suffix = paletteWords(++paletteRank);
+    else {
+      const color = colors.get(key), rank = (colorRanks.get(color) ?? 0) + 1;
+      colorRanks.set(color, rank);
+      suffix = color && colorCounts.get(color) === 1 ? color : [color, rank].filter(Boolean).join(' ');
+    }
+    const stem = `${actorName(peers.get(key)).trim()} · ${suffix}`;
+    let label = stem;
+    for (let n = 2; reserved.has(choiceKey(label)); n++) label = `${stem} (${n})`;
+    if (key === id) return label;
+    reserved.add(choiceKey(label));
+  }
+  return name;
+}
+
+function paintActorChoice(node, id, label, textNode = node) {
+  if (textNode.textContent !== label) textNode.textContent = label;
+  if (!opaquePersonId(id)) return;
+  const colors = label?.split(' · ').at(-1)?.replace(/ \(\d+\)$/, '').split(' / ');
+  const color = colors?.every(value => AGENT_PALETTE.includes(value)) && label.includes(' · ') ? colors[0] : null;
+  const before = node.dataset.personChoiceColor;
+  if (before && before !== color) node.classList.remove('agent-' + before);
+  if (color) {
+    node.classList.add('agent-' + color);
+    node.dataset.personChoiceColor = color;
+  } else if (before) delete node.dataset.personChoiceColor;
 }
 
 // The small glyphs a menu's items show beside their words (items 602 and 601,
@@ -5077,145 +3170,12 @@ function glyph(name, doc = globalThis.document, size = 18) {
   return node;
 }
 
-// Shared fence boundaries for rendering and Notebook card/stack splitting.
-// Inputs are lines without their CRLF ending; offsets refer to those lines.
-const FENCE_OPEN = /^ {0,3}(`{3,}|~{3,})(.*)$/;
+const currentQuestionCover = (cover, topicId) => cover;
 
-// Find complete marker runs without counting the shorter runs inside a longer fence.
-function firstRun(text, fence, from) {
-  let at = text.indexOf(fence.marker, from);
-  while (at !== -1) {
-    let end = at + 1;
-    while (text[end] === fence.marker) end++;
-    if (end - at >= fence.length) return { at, end };
-    at = text.indexOf(fence.marker, end);
-  }
-  return null;
-}
-
-const endsLine = (text, run) => run && /^[ \t]*$/.test(text.slice(run.end));
-
-function fenceEnd(text, fence) {
-  // A pasted inline span owns its closing run. A subsequent unmatched
-  // terminal run still closes the outer block ("see ```x``` done```").
-  let inlineLength = 0;
-  for (let run = firstRun(text, fence, 0); run; run = firstRun(text, fence, run.end)) {
-    const length = run.end - run.at;
-    if (endsLine(text, run)) return inlineLength === length ? -1 : run.at;
-    if (!inlineLength) inlineLength = length;
-    else if (inlineLength === length) inlineLength = 0;
-  }
-  return -1;
-}
-
-// At block-line start, a same-line pair is literal fenced text. Otherwise the
-// opener's remainder is conventional info, except an address is always payload.
-function fenceOpen(text, next = '') {
-  const match = FENCE_OPEN.exec(text);
-  if (!match) return null;
-  const info = match[2].trim(), after = match[0].length - match[2].length;
-  const fence = { marker: match[1][0], length: match[1].length, after, info };
-  const run = firstRun(text, fence, after);
-  if (run) {
-    // A compact pair followed by prose stays inline, even if more pairs follow.
-    if (endsLine(text, run)) return { ...fence, end: run.at, payloadAt: after, lang: '' };
-    // Backtick info cannot contain backticks. Tilde info can contain tildes.
-    if (fence.marker === '`') return null;
-  }
-  const payloadAt = /https?:\/\//i.test(info) ? after : null;
-  const nextEnd = info.includes('`') ? fenceEnd(next, fence) : -1;
-  const immediateClose = nextEnd >= 0 && !next.slice(0, nextEnd).trim();
-  if (match[1][0] === '`' && info.includes('`') && !immediateClose && payloadAt === null) return null;
-  return { ...fence, end: -1, payloadAt, lang: payloadAt !== null ? '' : /^[\w.+-]{0,40}/.exec(info.split(/\s/, 1)[0])[0] };
-}
-
-// Each agent's own color: a tint behind its cards and a deeper one behind its
-// name, the same agent always the same color (docs/reading-colors.md, "Agent
-// colors"). The colors themselves live in aim.css, one class per name here.
-// Fable's green is the color its cards already had (the live --soft); indigo
-// is no one's by default, and anyone can be given it.
-const AGENT_PALETTE = ['green', 'blue', 'indigo', 'violet', 'rose', 'peach', 'cyan', 'olive'];
-const KNOWN = { 'aim-lead': 'blue', 'aim-ux': 'violet', fable: 'green', 'aim-core': 'peach', 'aim-spec': 'rose', warp: 'cyan' };
-
-// Any other agent is olive, which no team agent has and which is the farthest
-// of the free colors from the team's, so no other agent is taken for one of
-// the team.
-function agentColor(id) {
-  if (typeof id !== 'string' || !id) throw Error('An agent color needs the agent id.');
-  return Object.hasOwn(KNOWN, id) ? KNOWN[id] : 'olive';
-}
-
-function defaultColor(id, kind = 'agent') {
-  return kind === 'agent' ? agentColor(id) : null;
-}
-
-// A card's lazy identity and tint, kept in its Notebook words (docs/decks.md).
-// Only a complete, valid line outside fences is metadata; anything else is writing.
-
-const validCardId = value => typeof value === 'string' && /^c-[0-9a-f]{32}$/.test(value);
-const marker = /^\s*<!-- theseus-card: (\{.*\}) -->\s*$/;
-function detailsLine(details) {
-  const {id, aliases, color} = details ?? {};
-  if (!(id === null || validCardId(id)) || !Array.isArray(aliases) || !aliases.every(validCardId) ||
-      (!id && !aliases.length) || new Set([...(id ? [id] : []), ...aliases]).size !== aliases.length + (id ? 1 : 0) ||
-      !(color === null || AGENT_PALETTE.includes(color)))
-    throw Error('A card needs valid identities and a palette color.');
-  return '<!-- theseus-card: '+JSON.stringify({id,aliases,color})+' -->';
-}
-function detailLines(text, {partial=false}={}) {
-  const lines=String(text??'').split('\n'), found=[];
-  let fence=null,offset=0;
-  lines.forEach((raw,i)=>{
-    const line=raw.replace(/\r$/,''),before=fence;
-    if(fence){if(fenceEnd(line,fence)>=0)fence=null;}
-    else {const open=fenceOpen(line,(lines[i+1]??'').replace(/\r$/,''));if(open&&open.end<0)fence=open;}
-    const match=!before&&!fence&&marker.exec(line);
-    if(match)try {
-      const value=JSON.parse(match[1]);
-      if(Object.keys(value).length===3&&Object.hasOwn(value,'id')&&Object.hasOwn(value,'aliases')&&Object.hasOwn(value,'color')) {
-        detailsLine(value);found.push({...value,line:line.trim(),start:offset,end:offset+raw.length+(i<lines.length-1?1:0)});
-      }
-    }catch{/* An invalid marker remains ordinary writing. */}
-    if(partial&&i===lines.length-1&&!before&&!fence&&(line.trim().length>=2&&('<!-- theseus-card: '.startsWith(line.trim())||/^\s*<!-- theseus-card: \{/.test(line)))&&!line.trimEnd().endsWith('-->'))
-      found.push({start:offset,end:offset+raw.length,partial:true});
-    offset+=raw.length+1;
-  });
-  return found;
-}
-function detailRanges(text, options) {
-  return detailLines(text,options).map(row=>{
-    let start=row.start,end=row.end;
-    // The blank separator written with the hidden line belongs to it. Leave
-    // the following line break so projecting/restoring never grows blank lines.
-    const prefix=text.slice(Math.max(0,start-4),start);
-    if(prefix.endsWith('\r\n\r\n'))start-=4;
-    else if(prefix.endsWith('\n\n'))start-=2;
-    if(start!==row.start){
-      if(text.slice(end-2,end)==='\r\n')end-=2;
-      else if(text[end-1]==='\n')end--;
-    }
-    // Metadata before an open fence owns its following blank separator.
-    if(start===0){if(text.slice(end,end+2)==='\r\n')end+=2;else if(text[end]==='\n')end++;}
-    return {start,end};
-  });
-}
-
-// By default each visible part is an exact source substring for Core quote
-// validation. Copy may project the visible parts before discarding blanks.
-function detailParts(text, from = 0, to = text.length, project = (start, end) => text.slice(start, end)) {
-  const parts = [];
-  const keep = (start, end) => {
-    const words = project(start, end);
-    if (/\S/.test(words)) parts.push(words);
-  };
-  let at = from;
-  for (const { start, end } of detailRanges(text)) {
-    if (end <= from || start >= to) continue;
-    if (start > at) keep(at, Math.min(start, to));
-    at = Math.max(at, Math.min(end, to));
-  }
-  if (at < to) keep(at, to);
-  return parts;
+function coverWithChoices({ cover, cover_revision, answered_choices, answered_choices_at_ms } = {}) {
+  if (!answered_choices?.length) return cover ?? null;
+  return { ...(cover ?? { revision: cover_revision }), waiting: cover?.waiting ?? [],
+    at_ms: cover?.at_ms ?? answered_choices_at_ms, answered_choices };
 }
 
 // Writing comparisons exclude save counters, slot identity and caret hints.
@@ -5852,1603 +3812,6 @@ function restoreEditor(context, serverDraft, journal) {
   }
   editor.validateComposition();
   return editor;
-}
-
-const actorId = person => person.actor_id ?? person.id;
-const opaquePersonId = id => /^p-[0-9a-f]{32}$/i.test(id);
-const nameForId = id => opaquePersonId(id) ? 'Person' : id;
-
-function actorName(person) {
-  const id = actorId(person);
-  return person.name && !opaquePersonId(person.name) ? person.name : nameForId(id);
-}
-
-const choiceKey = value => value.trim().toLowerCase();
-
-function paletteWords(index) {
-  const colors = [];
-  while (index > 0) {
-    index -= 1;
-    colors.unshift(AGENT_PALETTE[index % AGENT_PALETTE.length]);
-    index = Math.floor(index / AGENT_PALETTE.length);
-  }
-  return colors.join(' / ');
-}
-
-// Keep registered names and handles available. Generated labels have one
-// suffix with no middle dot, so two generated labels can only collide within
-// the same name group. Allocate that group's labels in stable ID order.
-function actorChoice(person, people, colorOf = defaultColor) {
-  const name = actorName(person).trim(), id = actorId(person), folded = choiceKey(name);
-  const peers = new Map([[id, person]]);
-  let handleCollision = false;
-  for (const other of people) {
-    const key = other && actorId(other);
-    if (!key || key === id) continue;
-    if (choiceKey(actorName(other)) === folded && !peers.has(key)) peers.set(key, other);
-    if (choiceKey(key) === folded) handleCollision = true;
-  }
-  if (peers.size === 1 && !handleCollision) return name;
-
-  const reserved = new Set([folded, choiceKey(id)]);
-  for (const other of people) {
-    const key = other && actorId(other);
-    if (!key) continue;
-    reserved.add(choiceKey(actorName(other)));
-    reserved.add(choiceKey(key));
-  }
-  const colors = new Map(), colorCounts = new Map(), colorRanks = new Map();
-  for (const [key, peer] of peers) {
-    if (opaquePersonId(key)) continue;
-    const shown = colorOf(key, peer.kind);
-    const color = AGENT_PALETTE.includes(shown) ? shown : null;
-    colors.set(key, color);
-    colorCounts.set(color, (colorCounts.get(color) ?? 0) + 1);
-  }
-  let paletteRank = 0;
-  for (const key of [...peers.keys()].sort()) {
-    let suffix;
-    if (opaquePersonId(key)) suffix = paletteWords(++paletteRank);
-    else {
-      const color = colors.get(key), rank = (colorRanks.get(color) ?? 0) + 1;
-      colorRanks.set(color, rank);
-      suffix = color && colorCounts.get(color) === 1 ? color : [color, rank].filter(Boolean).join(' ');
-    }
-    const stem = `${actorName(peers.get(key)).trim()} · ${suffix}`;
-    let label = stem;
-    for (let n = 2; reserved.has(choiceKey(label)); n++) label = `${stem} (${n})`;
-    if (key === id) return label;
-    reserved.add(choiceKey(label));
-  }
-  return name;
-}
-
-function paintActorChoice(node, id, label, textNode = node) {
-  if (textNode.textContent !== label) textNode.textContent = label;
-  if (!opaquePersonId(id)) return;
-  const colors = label?.split(' · ').at(-1)?.replace(/ \(\d+\)$/, '').split(' / ');
-  const color = colors?.every(value => AGENT_PALETTE.includes(value)) && label.includes(' · ') ? colors[0] : null;
-  const before = node.dataset.personChoiceColor;
-  if (before && before !== color) node.classList.remove('agent-' + before);
-  if (color) {
-    node.classList.add('agent-' + color);
-    node.dataset.personChoiceColor = color;
-  } else if (before) delete node.dataset.personChoiceColor;
-}
-
-// The label alone is never a destination. Only Core's scheduled receipt
-// and the same person's committed choice can open a completion follow-up.
-
-function completionTarget(choice) {
-  try {
-    const ids = JSON.parse(choice);
-    if (Array.isArray(ids) && ids.length === 3 && Number.isSafeInteger(ids[1]) && ids[1] > 0 &&
-        [ids[0], ids[2]].every(id => typeof id === 'string' && /^[-a-zA-Z0-9_]+$/.test(id))) return ids;
-  } catch { /* Ignore an incomplete navigation. */ }
-  return null;
-}
-
-// Addresses may open UI, never execute a record-changing menu command.
-const UI_MENU_KEYS = new Set(['reply', 'Move to topic…', 'Move dossier to a new topic', 'Edit', 'Start a topic from this', 'Add to pipeline', 'Start a new dossier']);
-const dossierMenuRoute = key => key === 'rename' ? { act: 'rename' } : { act: UI_MENU_KEYS.has(key) ? 'ui' : 'menu', choice: key };
-function menuRouteValid(route) {
-  if (!route.act) return !route.choice;
-  if (route.act === 'agent-ask') return route.kind === 'conversation' &&
-    !route.member && !route.wait && Boolean(route.choice);
-  if (['topic-rename', 'topic-settings', 'topic-write'].includes(route.act)) return route.kind === 'topic' && !route.message && !route.page && !route.at && !route.land && !route.choice;
-  if (['wiki-tonight', 'wiki-page', 'wiki-deadline-fact', 'wiki-fact'].includes(route.act)) return route.kind === 'topic' &&
-    !route.message && !route.page && !route.at && !route.land &&
-    (route.act === 'wiki-page' ? /^[^:]+:[^:]+$/u.test(route.choice ?? '') : Boolean(route.choice));
-  if (['schedule', 'cover-confirm', 'cover-failure'].includes(route.act)) return route.kind === 'topic' &&
-    Boolean(route.message && route.choice) && route.land === 'dossier' && !route.at && !route.page;
-  if (route.act === 'discussion-answer') return route.kind === 'topic' && Boolean(route.message) &&
-    /^(fact|file):.+$/u.test(route.choice ?? '') && !route.land && !route.at && !route.page;
-  if (route.act === 'wiki-run') return route.kind === 'topic' && !route.message && !route.page &&
-    !route.at && !route.land && !route.wiki && !route.knowledge && Boolean(wikiRunTarget(route.choice));
-  if (route.act === 'wiki-completion') return route.kind === 'topic' && !route.message && !route.page &&
-    !route.at && !route.land && Boolean(completionTarget(route.choice));
-  if (route.act === 'wiki-contested') return route.kind === 'topic' && !route.message && !route.page &&
-    !route.at && !route.land && Boolean(contestedWikiTarget(route.choice));
-  if (['onboarding', 'outcome-rename'].includes(route.act)) return route.kind === 'workspace' && !route.page && !route.choice;
-  if (route.kind !== 'topic' || !route.message || route.land !== true) return false;
-  return route.act === 'rename' && !route.choice || route.act === 'ui' && UI_MENU_KEYS.has(route.choice) || route.act === 'menu' && typeof route.choice === 'string' && route.choice.length > 0 && route.choice.length <= 200;
-}
-
-function wikiRunTarget(choice) {
-  try {
-    const ids = JSON.parse(choice);
-    if (Array.isArray(ids) && ids.length === 3 && Number.isSafeInteger(ids[2]) && ids[2] > 0 &&
-        ids.slice(0, 2).every(id => typeof id === 'string' && /^[-a-zA-Z0-9_]+$/.test(id))) return ids;
-  } catch { /* Invalid or partial link. */ }
-  return null;
-}
-
-function contestedWikiTarget(choice) {
-  if (!choice) return null;
-  try {
-    const ids = JSON.parse(choice);
-    const valid = value => typeof value === 'string' && /^[-a-zA-Z0-9_]+$/.test(value);
-    if (Array.isArray(ids) && ids.length === 2 && valid(ids[0]) && (ids[1] === null || valid(ids[1]))) return ids;
-  } catch { /* The generated route must carry both slots. */ }
-  return null;
-}
-function menuRouteHash(route) {
-  return route.act ? '#' + new URLSearchParams({ act: route.act, ...(route.choice ? { choice: route.choice } : {}) }) : '';
-}
-function menuRouteRead(url) {
-  const params = new URLSearchParams(url.hash.slice(1));
-  if (!params.has('act')) return {};
-  if ([...params.keys()].some(key => !['act', 'choice'].includes(key)) || params.getAll('act').length !== 1 || params.getAll('choice').length > 1) return { act: 'invalid' };
-  return { act: params.get('act'), ...(params.has('choice') ? { choice: params.get('choice') } : {}) };
-}
-
-const validId = id => typeof id === 'string' && id.length > 0 && [...id].length <= 200 && !/[\x00-\x1f]/.test(id);
-const badRoute = () => { throw Error('This destination link is incomplete or ambiguous. Open Outcomes to choose a place.'); };
-// An opening may name the message its topic answers ('from'); a topic, the
-// message to open in the Reader when it opens ('message', docs/links.md), or
-// that it opens at the reader's oldest unread, latest message, or current wait;
-// a topic or an outcome can name a page of its
-// Notebook to open ('page'), at a revision ('revision') or as it stands.
-const OPTIONAL = {cards:['write','view','card'],opening:['from'],topic:['message','land','starRoot','at','page','revision','act','choice','view','knowledge','wiki','wikiPage','wikiSection'],workspace:['page','revision','act','person'],people:['person'],team:['member','newAgent'],conversation:['member','wait','act','choice']};
-const REVISION = /^[1-9][0-9]{0,17}$/;
-const isKnowledgeRoute = route => route?.kind === 'topic' && Boolean(route.knowledge || route.wiki);
-const topicAgentsTarget = id => ({ kind: 'topic', id, view: 'agents' });
-const topicWikiTarget = (id, wiki = null, page = null, section = null) => ({
-  kind: 'topic', id, ...(wiki === null ? { knowledge: '1' } : { wiki, ...(page === null ? {} : { wikiPage: page }) }),
-  ...(section === null ? {} : { wikiSection: section }),
-});
-function routeKey(route) {
-  const fields = {root:[],health:[],people:[],person:['id'],team:['id'],'work-through':[],image:['id','message'],'phone-check':['id'],topic:['id'],workspace:['id'],conversation:['id'],pipeline:['id'],measurements:['id'],tool:['id','tool'],cards:['id'],item:['id','item'],create:['intent'],opening:['workspace','opening','topic']}[route?.kind];
-  const optional = (OPTIONAL[route?.kind] ?? []).filter(key=>key in route);
-  const validField = key => {
-    if (key === 'land') return [true, 'dossier', 'waiting', 'question', 'cover', 'ask', 'preview'].includes(route[key]);
-    if (key === 'wikiSection') {
-      const section = route[key];
-      return typeof section === 'string' && section.trim().length > 0 && [...section].length <= 500;
-    }
-    if (key === 'choice' && route.act === 'discussion-answer')
-      return validId(route.choice.slice(route.choice.indexOf(':') + 1));
-    return validId(route[key]);
-  };
-  if (!fields || Object.keys(route).length !== fields.length + optional.length + 1 || ![...fields,...optional].every(validField)) badRoute();
-  if ('wikiPage' in route && (!route.wiki || !/^kp-.+$/u.test(route.wikiPage))) badRoute();
-  if ('wikiSection' in route && !route.wikiPage) badRoute();
-  if ('wiki' in route && !/^wiki-.+$/u.test(route.wiki)) badRoute();
-  if (route.kind === 'topic' && 'view' in route && (route.view !== 'agents' || optional.length !== 1)) badRoute();
-  if ('knowledge' in route && (route.knowledge !== '1' || route.wiki)) badRoute();
-  if (isKnowledgeRoute(route) && optional.some(key => !['knowledge', 'wiki', 'wikiPage', 'wikiSection'].includes(key))) badRoute();
-  // Landing links name a message. A waiting landing may need its Reader.
-  if ('land' in route && !('message' in route)) badRoute();
-  if ('starRoot' in route && (route.land !== true || optional.length !== 3)) badRoute();
-  if (!menuRouteValid(route)) badRoute();
-  if (route.newAgent !== undefined && (route.newAgent !== '1' || route.member)) badRoute();
-  if (route.wait && !route.member) badRoute();
-  if (route.person && (route.page || route.act)) badRoute();
-  if (route.kind === 'cards' && route.write !== undefined && route.write !== 'new') badRoute();
-  if (route.kind === 'cards' && route.view !== undefined && !['text','cards'].includes(route.view)) badRoute();
-  if ('card' in route && (!validCardId(route.card) || route.write || route.view === 'text')) badRoute();
-  // A page is named alone (not with a message), and a revision only with its page.
-  if (('page' in route && 'message' in route) || ('revision' in route && !('page' in route)) || ('revision' in route && !REVISION.test(route.revision))) badRoute();
-  if ('at' in route && (!['unread', 'latest', 'waiting'].includes(route.at) || 'message' in route || 'page' in route)) badRoute();
-  return JSON.stringify([route.kind,...fields.map(key=>route[key]),...optional.map(key=>[key,route[key]])]);
-}
-function routeHref(route) {
-  routeKey(route);
-  const page = route.page ? {page:route.page,...(route.revision?{revision:route.revision}:{})} : {};
-  if (route.kind === 'work-through') return '?work-through';
-  if (route.kind === 'person') return '?' + new URLSearchParams({ person: route.id });
-  if (route.kind === 'people') return route.person ? '?people&' + new URLSearchParams({person: route.person}) : '?people';
-  if (route.kind === 'team') return '?' + new URLSearchParams({ team: route.id, ...(route.member ? { member: route.member } : {}), ...(route.newAgent ? { new: 'agent' } : {}) });
-  if (route.kind === 'conversation') return '?' + new URLSearchParams({ conversation: route.id,
-    ...(route.member ? { member: route.member } : {}), ...(route.wait ? { wait: route.wait } : {}) }) + menuRouteHash(route);
-  if (route.kind === 'image') return '?' + new URLSearchParams({ image: route.id, message: route.message });
-  if (route.kind === 'topic' && route.view === 'agents') return '?' + new URLSearchParams({ topic: route.id, view: route.view });
-  if (isKnowledgeRoute(route)) return '?' + new URLSearchParams({
-    topic: route.id, ...(route.wiki ? { wiki: route.wiki, ...(route.wikiPage ? { page: route.wikiPage } : {}),
-      ...(route.wikiSection ? { section: route.wikiSection } : {}) } : { view: 'knowledge' }),
-  });
-  const params = route.kind === 'root' ? null : route.kind === 'health' ? {health:''} : route.kind === 'topic' ? {topic:route.id,...(route.message?{message:route.message}:{}),...(route.land?{land:route.land === true ? 'only' : route.land}:{}),...(route.at?{at:route.at}:{}),...page} :
-    route.kind === 'workspace' ? {workspace:route.id,...page,...(route.person?{person:route.person}:{})} : route.kind === 'pipeline' ? {pipeline:route.id} : route.kind === 'measurements' ? {measurements:route.id} : route.kind === 'tool' ? {workspace:route.id,tool:route.tool} : route.kind === 'cards' ? {cards:route.id,...(route.write?{write:route.write}:{}),...(route.view?{view:route.view}:{}),...(route.card?{card:route.card}:{})} :
-    route.kind === 'item' ? {pipeline:route.id,item:route.item} : route.kind === 'phone-check' ? {'phone-check':route.id} : route.kind === 'create' ? {new:'outcome',intent:route.intent} :
-      {workspace:route.workspace,opening:route.opening,opening_topic:route.topic,...(route.from?{opening_from:route.from}:{})};
-  if (route.starRoot) params.star = route.starRoot;
-  return (params ? '?' + new URLSearchParams(params) : '/') + menuRouteHash(route);
-}
-function parseRoute(url) {
-  const p=url.searchParams, keys=[...p.keys()];
-  if (new Set(keys).size !== keys.length) badRoute();
-  let route;
-  if (!keys.length) route={kind:'root'};
-  else if (keys.length===2 && p.has('image') && p.has('message')) route={kind:'image',id:p.get('image'),message:p.get('message')};
-  // The instance's Health page (docs/health.md).
-  else if (keys.length===1 && p.get('health')==='') route={kind:'health'};
-  else if (keys.length===1 && p.has('person')) route={kind:'person',id:p.get('person')};
-  else if (keys.length===1 && p.get('people')==='') route={kind:'people'};
-  else if (keys.length===2 && p.get('people')==='' && p.has('person')) route={kind:'people',person:p.get('person')};
-  else if (keys.length===1 && p.has('team')) route={kind:'team',id:p.get('team')};
-  else if (keys.length===2 && p.has('team') && p.get('new')==='agent') route={kind:'team',id:p.get('team'),newAgent:'1'};
-  else if (keys.length===2 && p.has('team') && p.has('member')) route={kind:'team',id:p.get('team'),member:p.get('member')};
-  else if (keys.length===1 && p.get('work-through')==='') route={kind:'work-through'};
-  else if (keys.length===1 && p.has('topic')) route={kind:'topic',id:p.get('topic')};
-  else if (keys.length===2 && p.has('topic') && p.has('message')) route={kind:'topic',id:p.get('topic'),message:p.get('message')};
-  else if (keys.length===4 && p.has('topic') && p.has('message') && p.get('land')==='only' && p.has('star'))
-    route={kind:'topic',id:p.get('topic'),message:p.get('message'),land:true,starRoot:p.get('star')};
-  else if (keys.length===3 && p.has('topic') && p.has('message') && ['only', 'dossier', 'waiting', 'question', 'cover', 'ask', 'preview'].includes(p.get('land')))
-    route={kind:'topic',id:p.get('topic'),message:p.get('message'),land:p.get('land') === 'only' ? true : p.get('land')};
-  // A topic opened at its oldest unread message: what its unread count leads to (item 613).
-  else if (keys.length===2 && p.has('topic') && p.has('at')) route={kind:'topic',id:p.get('topic'),at:p.get('at')};
-  else if (keys.length===2 && p.has('topic') && p.get('view')==='agents') route=topicAgentsTarget(p.get('topic'));
-  else if (keys.length===2 && p.has('topic') && p.get('view')==='knowledge') route=topicWikiTarget(p.get('topic'));
-  else if (p.has('topic') && p.has('wiki') && keys.every(key => ['topic','wiki','page','wiki_page','section'].includes(key))) {
-    if (p.has('page') && p.has('wiki_page')) badRoute();
-    route=topicWikiTarget(p.get('topic'), p.get('wiki'), p.get('page') ?? p.get('wiki_page'), p.get('section'));
-  }
-  // A Notebook page's link: its topic's or its outcome's, the page, and perhaps its revision.
-  else if ([2,3].includes(keys.length) && (p.has('topic') || p.has('workspace')) && p.has('page') && (keys.length===2 || p.has('revision')) && !(p.has('topic') && p.has('workspace'))) {
-    route={kind:p.has('topic')?'topic':'workspace',id:p.get('topic') ?? p.get('workspace'),page:p.get('page'),...(p.has('revision')?{revision:p.get('revision')}:{})};
-  }
-  else if (p.has('workspace') && (keys.length===1 || keys.length===2 && p.get('legacy')==='1'))
-    route={kind:'workspace',id:p.get('workspace')};
-  else if (keys.length===2 && p.has('workspace') && p.has('person')) route={kind:'workspace',id:p.get('workspace'),person:p.get('person')};
-  else if (p.has('conversation') && keys.every(key => ['conversation', 'member', 'wait'].includes(key)))
-    route={kind:'conversation',id:p.get('conversation'),...(p.has('member')?{member:p.get('member')}:{}),
-      ...(p.has('wait')?{wait:p.get('wait')}:{})};
-  // An outcome's pipeline, and one item's record in it (docs/pipeline.md).
-  else if (keys.length===1 && p.has('pipeline')) route={kind:'pipeline',id:p.get('pipeline')};
-  // An outcome's Measurements: every check's readings by release (docs/targets.md).
-  else if (keys.length===1 && p.has('measurements')) route={kind:'measurements',id:p.get('measurements')};
-  // A skill's or tool's page, in its home outcome (docs/skills-and-tools.md).
-  else if (keys.length===2 && p.has('workspace') && p.has('tool')) route={kind:'tool',id:p.get('workspace'),tool:p.get('tool')};
-  else if (keys.length===2 && p.has('pipeline') && /^[1-9][0-9]{0,8}$/.test(p.get('item') ?? '')) route={kind:'item',id:p.get('pipeline'),item:p.get('item')};
-  // A Notebook page as a deck of cards (docs/decks.md).
-  else if (p.has('cards') && keys.every(k=>['cards','write','view','card'].includes(k))) route={kind:'cards',id:p.get('cards'),...(p.has('write')?{write:p.get('write')}:{}),...(p.has('view')?{view:p.get('view')}:{}),...(p.has('card')?{card:p.get('card')}:{})};
-  else if (keys.length===2 && p.get('new')==='outcome' && p.has('intent')) route={kind:'create',intent:p.get('intent')};
-  // The phone check, posting what the phone did to one topic (docs/device-evidence.md).
-  else if (keys.length===1 && p.has('phone-check')) route={kind:'phone-check',id:p.get('phone-check')};
-  else if ([3,4].includes(keys.length) && ['workspace','opening','opening_topic'].every(k=>p.has(k)) && (keys.length===3 || p.has('opening_from'))) {
-    route={kind:'opening',workspace:p.get('workspace'),opening:p.get('opening'),topic:p.get('opening_topic'),...(p.has('opening_from')?{from:p.get('opening_from')}:{})};
-  }
-  else badRoute();
-  Object.assign(route, menuRouteRead(url));
-  routeKey(route);return route;
-}
-
-const OPENING_DOSSIERS = 8;
-// Core includes a root, up to two recent replies, and one moved reply per dossier.
-const OPENING_CARDS = OPENING_DOSSIERS * 4;
-
-function answerDismissalArgs(bootstrap, dismissals) {
-  const key = JSON.stringify([bootstrap.instance_id, bootstrap.actor, bootstrap.authority]);
-  return dismissals?.key === key && dismissals.answers?.size
-    ? { dismissed_answers: Object.fromEntries(dismissals.answers) } : {};
-}
-
-async function readTopicOpening(api, bootstrap, topicId, options, dismissals, messageId = null) {
-  if (!topicId || !supportsAdmission(bootstrap)) return null;
-  let answer;
-  try {
-    const args = { topic_id: topicId, ...answerDismissalArgs(bootstrap, dismissals) };
-    if (messageId !== null) args.message_id = messageId;
-    answer = checkedView(await displayView(api, 'topic_opening', args, options), bootstrap.instance_id);
-    // A reader with its own recovery policy must see refusals before
-    // confirmation turns an unusable snapshot into a plain null.
-    if (options?.propagateOpeningErrors) {
-      for (const part of [answer.header, answer.feed, answer.topic_changes, answer.actor_changes, answer.landing]) {
-        if (part?.error) checkedView(part, bootstrap.instance_id);
-      }
-    }
-  } catch (error) {
-    if (options?.propagateOpeningErrors) throw error;
-    // An earlier server or full page can still open
-    // through the ordinary reads. An access refusal follows the page's guard.
-    const code = error.details?.error?.code ?? error.code;
-    if (code === 'DATABASE_BUSY') {
-      api.openingTiming?.busyFallback?.();
-      return null;
-    }
-    if (['UNKNOWN_VIEW', 'INVALID_ARGUMENT', 'VIEW_TOO_LARGE', 'INVALID_FRESHNESS_VIEW'].includes(code)) return null;
-    throw error;
-  }
-  return confirmTopicOpening(answer, bootstrap, topicId, messageId);
-}
-
-// Record only authenticated terminal attempts. The refused destination is
-// deliberately absent, so the observation belongs solely to this reader.
-function reportFailedOpening(timing, api, bootstrap, error, current, shell) {
-  const attempt = attemptOf(error);
-  if (!timing?.reads.some(read => read.transport?.tries) || !api || !bootstrap?.actor || !bootstrap.authority ||
-      api.signedOut || !current() || sessionRefused(attempt) || attempt?.cancelled ||
-      isReadCancellation(error) || isReadCancellation(attempt?.cause)) return;
-  const status = attempt?.status;
-  const failure = readFailure(error);
-  if (['authority', 'reconnect', 'superseded'].includes(failure.kind)) return;
-  const outcome = failure.kind === 'forbidden' || status >= 400 && status < 500 ? 'refused' : 'failed';
-  const report = actionReporter({
-    instanceId: bootstrap.instance_id,
-    send: envelope => api.command(envelope),
-    authority: () => bootstrap.authority,
-  });
-  timing.finish({ outcome, build: bootstrap.build ?? 'unversioned',
-    serverBuild: bootstrap.build, confirmedBuild: () => shell?.build === bootstrap.build ? shell?.confirmedBuild : null,
-    current: () => !api.signedOut && current(), send: row => report([row], row.id) });
-}
-
-function openingPipeline(row, instance, workspace) {
-  if (!row || row.error || row.instance_id !== instance || row.workspace_id !== workspace) return null;
-  const pipeline = row.pipeline;
-  return pipeline === null || (typeof pipeline?.title === 'string' && Number.isSafeInteger(pipeline.asks) && pipeline.asks >= 0 &&
-    (pipeline.work === null || typeof pipeline.work?.observed === 'boolean')) ? row : null;
-}
-
-function confirmTopicOpening(answer, bootstrap, topicId, messageId = null) {
-  try {
-    checkedView(answer, bootstrap.instance_id);
-    const header = checkedView(answer.header, bootstrap.instance_id);
-    const feed = checkedView(answer.feed, bootstrap.instance_id);
-    const checkpoint = scopedChangesPage(answer.topic_changes, bootstrap, { kind: 'topic', id: topicId });
-    const actor = scopedChangesPage(answer.actor_changes, bootstrap, { kind: 'actor', id: bootstrap.actor });
-    if (answer.topic_id !== topicId || header.topic?.id !== topicId || !['topic', 'conversation'].includes(header.topic.kind) ||
-        typeof header.topic.workspace_id !== 'string' || header.summary?.topic_id !== topicId ||
-        !Array.isArray(header.participants) || feed.topic_id !== topicId ||
-        !Array.isArray(feed.dossiers) || feed.dossiers.length > OPENING_DOSSIERS ||
-        !Array.isArray(feed.items) || feed.items.length > OPENING_CARDS ||
-        feed.items.some(item => item?.topic_id !== topicId) ||
-        header.topic.version !== checkpoint.covered_versions.topic ||
-        header.topic.version !== feed.relevant_versions?.topic || checkpoint.checkpoint.after_seq !== actor.checkpoint.after_seq) return null;
-    const landing = answer.landing;
-    if (messageId !== null) {
-      checkedView(landing, bootstrap.instance_id);
-      if (!Number.isSafeInteger(answer.commit_seq) || answer.commit_seq < 0 ||
-          landing.topic_id !== topicId || landing.source_ref?.kind !== 'message' || landing.source_ref.id !== messageId ||
-          !Number.isSafeInteger(landing.seq) || landing.seq < 1 ||
-          typeof landing.dossier?.root_id !== 'string' || !landing.dossier.root_id) return null;
-    }
-    const editor = answer.editor;
-    if (editor !== null && (editor?.instance_id !== bootstrap.instance_id || editor.source_ref?.kind !== 'topic' ||
-        editor.source_ref.id !== topicId || editor.destination?.topic_id !== topicId)) return null;
-    return { header, feed, landing: messageId === null ? null : landing, checkpoint: checkpoint.checkpoint, actorCheckpoint: actor.checkpoint,
-      notebookVersion: checkpoint.covered_versions.notebook, commit: answer.commit_seq, editor, replyEditor: answer.reply_editor,
-      marks: answer.marks, // Marks validates this page just like a standalone read.
-      pipelineRow: openingPipeline(answer.pipeline_row, bootstrap.instance_id, header.topic.workspace_id) };
-  } catch {
-    return null;
-  }
-}
-
-// Use the running module's immutable URL. The original page has its own
-// stamp at /api/build, which says nothing about this module.
-const build = new URL(import.meta.url).pathname.match(/^\/b\/([0-9a-f]{20})\/app\.mjs$/)?.[1];
-
-function observeVisibility(doc, win, signal) {
-  const visibility = new OpeningVisibility(doc, win);
-  doc.addEventListener('visibilitychange', event => {
-    visibility.record(event.timeStamp ?? win.performance.now(), doc.visibilityState);
-  }, { signal });
-  return visibility;
-}
-
-class ClewOpening extends TopicOpeningTiming {
-  constructor(kind, visibility) {
-    super(kind, { doc: document, visibility });
-    this.modulesRan(kind === 'cold' ? import.meta.url : null);
-  }
-
-  // Include failed attempts without disclosing a refused destination.
-  // The shared recorder gives up if a later session changes the build.
-  finish({ send, ...options }) {
-    super.finish({ ...options, build, send: row => send({ ...row, page: 'clew' }) });
-  }
-
-  report({ api, bootstrap, confirmedBuild }, signal, opening, error) {
-    const current = () => api.openingTiming === this && !signal.aborted && !api.signedOut && !api.peopleChecking &&
-      Boolean(build) && build === bootstrap.clew_build && build === confirmedBuild();
-    if (!current() || this.finished) return;
-    if (error) {
-      const shell = { build, get confirmedBuild() { return confirmedBuild(); } };
-      return reportFailedOpening(this, api, { ...bootstrap, build }, error, current, shell);
-    }
-    const report = actionReporter({ instanceId: bootstrap.instance_id,
-      send: envelope => api.command(envelope), authority: () => bootstrap.authority });
-    this.finish({ topicId: opening.header.topic.id, messageCount: opening.header.summary.message_count,
-      serverBuild: bootstrap.clew_build, confirmedBuild, current, send: row => report([row], row.id) });
-  }
-}
-
-// A trace follows one press. Even a queued report must still belong to
-// this reader and to the copy of Clew which accepted the press.
-function sendClock({ api, bootstrap, confirmedBuild }, signal, build) {
-  const current = () => !signal.aborted && !api.signedOut && !api.peopleChecking &&
-    build && build === bootstrap.clew_build && build === confirmedBuild();
-  let actions;
-  return {
-    begin() {
-      if (!current()) return;
-      if (!actions) {
-        const instanceId = bootstrap.instance_id;
-        const report = actionReporter({ instanceId, authority: () => bootstrap.authority,
-          send: envelope => current() && api.command(envelope) });
-        actions = new ActionTimings({ instanceId, build, report });
-        signal.addEventListener('abort', () => actions.dispose({ departing: true }), { once: true });
-      }
-      const trace = actions.begin('send');
-      // Correlate requests only within this 4 KB row. Repeating UUIDs
-      // can evict the receipt when an opening also reads held messages.
-      // Keep normal API URLs and leave operation and submission IDs out.
-      let serial = 0;
-      const mark = requestMarks(trace);
-      return {
-        requestId: () => 'r' + ++serial,
-        wantsResourceTag: () => false,
-        mark,
-        count: name => trace.count(name),
-        span: name => trace.span(name),
-        paint: visible => confirmPaint(trace, actions, visible),
-        finish: (...args) => trace.finish(...args),
-        watch(owner) {
-          trace.releaseObserver();
-          if (trace.retired || trace.terminalAt !== undefined || !owner) return;
-          const retire = () => trace.finish('incomplete', 'retired');
-          if (owner.aborted) return retire();
-          owner.addEventListener('abort', retire, { once: true });
-          trace.onEnd = () => owner.removeEventListener('abort', retire);
-        },
-      };
-    },
-  };
-}
-
-// The 32-phase limit leaves room for five detailed requests. Keep the
-// latest attempt per call so a busy response cannot displace its retry.
-// Count all requests and retries, including additional pages of history.
-function requestMarks(trace) {
-  const latest = new Map([['submission.prepare', null], ['message.send', null], ['topic_opening', null]]);
-  let read;
-  return (name, fields = {}) => {
-    if (trace.retired || trace.terminalAt !== undefined) return;
-    const { request, call } = fields;
-    // The API marks a read immediately before naming it at dispatch.
-    if (name === 'followup_read') { read = request; return; }
-    if (name === 'fetch_dispatch' && (latest.has(call) || latest.size < 5)) {
-      const previous = latest.get(call);
-      if (previous) trace.change(() => {
-        const { phases } = trace.row;
-        trace.row.phases = phases.filter(phase => phase.request !== previous);
-        trace.row.dropped_phases += phases.length - trace.row.phases.length;
-      });
-      latest.set(call, request);
-      if (request === read) trace.mark('followup_read', { request });
-    }
-    if (request && ![...latest.values()].includes(request)) {
-      trace.change(() => { trace.row.dropped_phases += name === 'fetch_dispatch' && request === read ? 2 : 1; });
-      return;
-    }
-    trace.mark(name, { ...fields, operation: null });
-  };
-}
-
-// Begin before waiting for a prerequisite. A canceled wait never enters
-// EditorSession, which normally accounts for failures after preparation.
-async function timeSend(clock, signal, send) {
-  const timing = timingCall(clock, 'begin');
-  timingCall(timing, 'watch', signal);
-  try {
-    const item = await send(timing);
-    if (!item) timingCall(timing, 'finish', 'incomplete', 'cancelled');
-    else if (item.status !== 'confirmed') timingCall(timing, 'finish', 'failed', 'refused');
-    return item;
-  } catch (error) {
-    timingCall(timing, 'finish', 'failed', 'unknown');
-    throw error;
-  }
-}
-
-// The shared endpoint records its DOM mark immediately. Here a dialog
-// can cover the message between layout and the next paint. Save the
-// observation times and commit the marks only after seeing both frames.
-function confirmPaint(trace, actions, visible) {
-  const request = 'send_canonical_dom', times = [];
-  function sample() {
-    if (trace.retired || trace.terminalAt !== undefined) return;
-    try {
-      if (actions.frame && visible()) {
-        times.push(actions.now());
-        if (times.length < 3) return actions.frame(sample);
-        trace.observedMark(request, times[0]);
-        trace.observedMark('frame1', times[1], { request });
-        trace.observedMark('frame2', times[2], { request });
-        return trace.finish();
-      }
-    } catch { /* A missing observation cannot fail a read. */ }
-    trace.finish('incomplete', 'unknown');
-  }
-  sample();
-}
-
-// Hit-test the message contents. The article also includes its margin,
-// byline and unread divider, and may still exist after a retraction.
-function onScreen(body, doc) {
-  if (!body?.isConnected || doc.hidden || body.closest('[hidden]')) return false;
-  const view = doc.defaultView, viewport = view.visualViewport;
-  const x = viewport?.offsetLeft ?? 0, y = viewport?.offsetTop ?? 0;
-  const box = body.getBoundingClientRect();
-  const left = Math.max(x, box.left), right = Math.min(x + (viewport?.width ?? view.innerWidth), box.right);
-  const top = Math.max(y, box.top), bottom = Math.min(y + (viewport?.height ?? view.innerHeight), box.bottom);
-  // Match readingPlace's visible line. A strip of bubble padding can
-  // pass the hit test even when every word or picture is out of view.
-  if (bottom - top < Math.min(24, box.height) || right - left < Math.min(24, box.width)) return false;
-  return right > left && bottom > top && body.contains(doc.elementFromPoint((left + right) / 2, (top + bottom) / 2));
-}
-
-function sentCard(messages, sent, current) {
-  if (!sent) return;
-  const { timing, id } = sent;
-  timingCall(timing, 'paint', () => {
-    const item = id && current()?.get(id);
-    if (!item || item.removal || item.withheld) return false;
-    const card = messages.querySelector('.message-card[data-id="' + CSS.escape(id) + '"]');
-    return onScreen(card?.querySelector('.message-words'), messages.ownerDocument);
-  });
-}
-
-// Only the reader's three choices belong in the opening. The page, its
-// sections and their styles are loaded by You. Never store topic content.
-function readingOptions(win, { instance_id, actor }) {
-  const key = 'clew.reading.v1:' + JSON.stringify([instance_id, actor]);
-  const flags = ['shrink', 'unlit', 'expanded'];
-  let saved, temporary = false;
-  try { saved = win.localStorage.getItem(key); }
-  catch { temporary = true; }
-  let values;
-  try { values = JSON.parse(saved); } catch { /* Ignore malformed preferences. */ }
-  const root = win.document.documentElement;
-  for (const name of flags) root.toggleAttribute('data-' + name, values?.[name] === true);
-  return {
-    get temporary() { return temporary; },
-    get(name) { return root.hasAttribute('data-' + name); },
-    set(name, enabled) {
-      if (!flags.includes(name) || typeof enabled !== 'boolean') return;
-      const changed = this.get(name) !== enabled;
-      root.toggleAttribute('data-' + name, enabled);
-      if (changed) root.dispatchEvent(new win.CustomEvent('readingchoice', { detail: name }));
-      try {
-        win.localStorage.setItem(key, JSON.stringify(Object.fromEntries(flags.map(k => [k, this.get(k)]))));
-        temporary = false;
-      } catch { temporary = true; }
-    },
-  };
-}
-
-// Resolve page @mentions against active participants and enabled outcome
-// members. Keep the prose and token rules in step with aim_next/addressing.py.
-// The initial run also serves saved legacy whispers and the name picker.
-
-
-// The spaces both copies agree on (JavaScript's \s and Python's differ).
-const SPACE$1 = ' \\t\\n\\r\\f\\v\\u00a0';
-const LEAD = new RegExp(`[${SPACE$1}]*`, 'y');
-const WORD = new RegExp(`@([A-Za-z0-9_.\\-]+)(?=[${SPACE$1},:;!?]|$)[${SPACE$1},:;]*`, 'y');
-
-function namesOf(members) {
-  const byId = new Map(), byName = new Map();
-  for (const { id, name } of members) {
-    if (!byId.has(id.toLowerCase())) byId.set(id.toLowerCase(), id);
-    if (name) byName.set(name.toLowerCase(), new Set([...byName.get(name.toLowerCase()) ?? [], id]));
-  }
-  return { byId, byName };
-}
-
-function resolvedName(key, byId, byName) {
-  const shared = byName.get(key);
-  return byId.get(key) ?? (shared?.size === 1 ? [...shared][0] : undefined);
-}
-
-// members: [{ id, name? }]. Return the leading addressees once each, in order.
-// A composer can also report the first leading mention that has no recipient.
-function leadingNames(body, members, report, onMention, ignoreBroadcast = false) {
-  LEAD.lastIndex = 0; LEAD.exec(body);
-  let at = LEAD.lastIndex;
-  if (body?.[at] !== '@') {
-    return [];
-  }
-  const { byId, byName } = namesOf(members);
-  const named = [];
-  for (;;) {
-    WORD.lastIndex = at;
-    const word = WORD.exec(body);
-    if (!word) break;
-    const key = word[1].replace(/\.+$/, '').toLowerCase(); byName.get(key);
-    if (ignoreBroadcast && BROADCAST_NAMES.has(key)) {
-      at = WORD.lastIndex;
-      continue;
-    }
-    const member = resolvedName(key, byId, byName);
-    if (member === undefined) {
-      break;
-    }
-    if (!named.includes(member)) {
-      named.push(member);
-    }
-    at = WORD.lastIndex;
-  }
-  return named;
-}
-
-const QUOTE$1 = /^ {0,3}>/u;
-const BLANK = new RegExp(`^[${SPACE$1}]*$`, 'u');
-const PROSE_NAME = new RegExp(`(?<![\\p{L}\\p{N}_.@/=\\\\-])@([A-Za-z0-9_.-]+)(?=[${SPACE$1},:;!?)\\]}>*]|$)`, 'gu');
-const BROADCAST_NAMES = new Set(['everyone', 'all', 'here']);
-const broadcastName = token => BROADCAST_NAMES.has(token.toLowerCase());
-
-function escaped(prose, at) {
-  let before = at;
-  while (before > 0 && prose[before - 1] === '\\') before--;
-  return (at - before) % 2 === 1;
-}
-
-function* outsideCode(prose) {
-  const runs = [...prose.matchAll(/`+/gu)];
-  const nextRun = new Map(), closesAt = new Map();
-  for (let i = runs.length - 1; i >= 0; i--) {
-    const run = runs[i], length = run[0].length;
-    closesAt.set(run.index, nextRun.get(length));
-    nextRun.set(length, run);
-  }
-  let start = 0;
-  for (const run of runs) {
-    if (run.index < start || escaped(prose, run.index)) continue;
-    const close = closesAt.get(run.index);
-    if (close) {
-      yield prose.slice(start, run.index);
-      start = close.index + close[0].length;
-    }
-  }
-  yield prose.slice(start);
-}
-
-function* proseParts(body) {
-  let fence = null;
-  const lines = [];
-  const source = body.split(/\r\n|[\r\n]/u);
-  for (const [index, line] of source.entries()) {
-    if (fence !== null) {
-      if (fenceEnd(line, fence) >= 0) fence = null;
-      continue;
-    }
-    const marker = fenceOpen(line, source[index + 1]);
-    if (marker) {
-      fence = marker.end >= 0 ? null : marker;
-    } else if (!QUOTE$1.test(line) && !BLANK.test(line)) {
-      lines.push(line);
-      continue;
-    }
-    if (lines.length) {
-      yield* outsideCode(lines.join('\n'));
-      lines.length = 0;
-    }
-  }
-  if (lines.length) yield* outsideCode(lines.join('\n'));
-}
-
-function* proseTokens(body) {
-  for (const text of proseParts(body)) {
-    for (const word of text.matchAll(PROSE_NAME)) yield word[1].replace(/\.+$/u, '');
-  }
-}
-
-function broadcasts(body) {
-  if (!body?.includes('@')) return false;
-  for (const token of proseTokens(body)) if (BROADCAST_NAMES.has(token.toLowerCase())) return true;
-  return false;
-}
-
-// Exact source ranges for the displayed aliases. Block/inline code and
-// quotes stay literal in the message renderer.
-function broadcastTokens(text) {
-  const spans = [];
-  for (const word of text.matchAll(PROSE_NAME)) {
-    const token = word[1].replace(/\.+$/u, '');
-    if (BROADCAST_NAMES.has(token.toLowerCase())) spans.push([word.index, word.index + token.length + 1]);
-  }
-  return spans;
-}
-
-function element(doc, tag, className, text) {
-  const node = doc.createElement(tag);
-  node.className = className;
-  if (text) node.textContent = text;
-  return node;
-}
-
-function outsideOwner(person) {
-  if (person?.outside !== true) return '';
-  const owner = person.outside_owner;
-  if (!owner) return 'Outside agent';
-  if (/ agent$/i.test(owner)) return owner;
-  return /['’]s$/i.test(owner) || /['’]$/.test(owner) ? owner + ' agent' : owner + '’s agent';
-}
-
-function outsideMark(doc, person) {
-  if (person?.outside !== true) return null;
-  const mark = element(doc, 'span', 'outside-provenance');
-  mark.append(element(doc, 'span', 'outside-tag', 'OUTSIDE'),
-    element(doc, 'span', 'outside-owner', outsideOwner(person)));
-  return mark;
-}
-
-function appendOutside(node, person) {
-  const previous = node.querySelector?.(':scope > .outside-provenance');
-  const owner = outsideOwner(person);
-  if (previous?.dataset.owner === owner) return;
-  if (!owner) {
-    previous?.remove();
-    return;
-  }
-  const mark = outsideMark(node.ownerDocument, person);
-  mark.dataset.owner = owner;
-  if (previous) previous.replaceWith(mark);
-  else node.append(mark);
-}
-
-// Who can be named. Two lists feed every input that names someone, as a
-// datalist the browser offers while the person types: the instance's
-// directory, for teams and participants, and those who can receive a message
-// in the open topic, for the composer. Core decides what a name may do; these
-// lists only save typing.
-
-const PAGE = 100;
-function markSeatEnded(node, ended, description = '') {
-  if (ended) node.setAttribute('data-seat-ended', '');
-  else if (node.hasAttribute?.('data-seat-ended')) node.removeAttribute('data-seat-ended');
-  const words = ended ? 'Seat ended' : description;
-  if (words) node.setAttribute('aria-description', words);
-  else node.removeAttribute('aria-description');
-}
-
-// Every member of an outcome; the team limit keeps this to a few pages.
-async function readMembers(api, instanceId, workspaceId) {
-  const items = [];
-  let cursor = null;
-  do {
-    const answer = checkedView(await api.view('workspace_members', { workspace_id: workspaceId, limit: PAGE, ...(cursor === null ? {} : { cursor }) }, { readClass: 'background' }), instanceId);
-    for (const item of answer.items) items.push(item);
-    cursor = answer.next_cursor;
-  } while (cursor !== null);
-  return items;
-}
-
-function markMentionSeat(row, ended) {
-  markSeatEnded(row, ended);
-}
-
-// Completion changes only writing. Core still owns leading-@ addressing.
-function mentionQuery(value, start, end = start) {
-  if (start !== end) return null;
-  const match = /(?:^|[\s([{,:;!?])@([A-Za-z0-9_.-]*)$/.exec(value.slice(0, start));
-  if (!match) return null;
-  return { start: start - match[1].length - 1,
-    end: start + (value.slice(start).match(/^[A-Za-z0-9_.-]*/)?.[0].length ?? 0), filter: match[1].toLowerCase() };
-}
-function mentionChoices(members, filter) {
-  const unique = new Map();
-  for (const person of members) if (person.enabled !== false && !unique.has(person.id)) unique.set(person.id, person);
-  const prefix = filter.toLowerCase();
-  return [...unique.values()].filter(({id, name}) => id.toLowerCase().startsWith(prefix) || name?.toLowerCase().startsWith(prefix))
-    .sort((a, b) => a.id.localeCompare(b.id));
-}
-
-function mentionToken({ id, name, preferName }, members, allowOpaqueId, reserveBroadcast) {
-  const fallback = !allowOpaqueId && opaquePersonId(id) || reserveBroadcast && broadcastName(id) ? null : id;
-  if (!preferName || !name || /[^A-Za-z0-9_.-]/.test(name) || name.endsWith('.') ||
-      !allowOpaqueId && opaquePersonId(name) || reserveBroadcast && broadcastName(name)) return fallback;
-  const enabled = members.filter(person => person.enabled !== false);
-  const key = name.toLowerCase();
-  // Shared names must be chosen in To when there is no public handle.
-  if (enabled.some(other => other.id !== id && (other.id.toLowerCase() === key || other.name?.toLowerCase() === key))) return fallback;
-  return leadingNames(`@${name}`, enabled)[0] === id ? name : fallback;
-}
-
-class MentionPick {
-  constructor({field, members, admits, insert, broadcast, allowOpaqueId = false, onQueryChange}) {
-    Object.assign(this, {field, members, admits, insert, broadcast, allowOpaqueId, onQueryChange});
-    this.active = 0; this.query = null; this.list = null; this.listeners = [];
-    const on = (type, handler, capture = false) => {
-      field.addEventListener(type, handler, capture); this.listeners.push([type, handler, capture]);
-    };
-    on('click', () => this.update());
-    // Composers also need to restore the warning when the caret moves
-    // without a click or keyup. Leave standalone pickers alone.
-    if (onQueryChange) on('selectionchange', () => {
-      if (this.open && (field.selectionStart !== field.selectionEnd ||
-          field.selectionStart !== this.query.start + 1 + this.query.filter.length)) this.update();
-    });
-    on('keyup', event => { if (['ArrowLeft','ArrowRight','Home','End'].includes(event.key)) this.update(); });
-    on('blur', event => { if (!this.list?.contains(event.relatedTarget)) this.close(); });
-    on('compositionstart', () => { this.composing = true; this.close(); });
-    on('compositionend', () => { this.composing = false; this.update(); });
-    // Take completion keys/Escape before the surface can send, indent or close.
-    on('keydown', event => this.key(event), true);
-  }
-  get open() { return Boolean(this.query && this.list && !this.list.hidden); }
-  current() {
-    return !this.composing && this.admits() && !this.field.disabled
-      ? mentionQuery(this.field.value, this.field.selectionStart, this.field.selectionEnd) : null;
-  }
-  update(selectedId) {
-    const query = this.current();
-    if (!query) { this.close(); return; }
-    if (!this.query || this.query.start !== query.start || this.query.filter !== query.filter) {
-      this.active = 0;
-      this.chosenByArrow = false;
-      selectedId = undefined;
-    }
-    this.query = query;
-    this.paint(selectedId);
-  }
-  refresh() {
-    // An empty query result can become a match when the team arrives.
-    // Blur, Escape and composition dismiss the query, even while hidden.
-    if (!this.query) return;
-    if (this.open) this.update(this.list.children[this.active]?.dataset.actorId);
-    else if (this.field.ownerDocument.activeElement === this.field) this.update();
-  }
-  ensureList() {
-    if (this.list) return;
-    this.doc = this.field.ownerDocument;
-    this.list = this.doc.createElement('div'); this.list.className = 'mention-pick';
-    this.list.id = `${this.field.id}-mentions`; this.list.setAttribute('role', 'listbox');
-    this.list.setAttribute('aria-label', 'People to mention');
-    // Keep mouse focus in the field. Touch must retain its native click.
-    this.list.addEventListener('mousedown', event => event.preventDefault());
-    this.field.after(this.list);
-  }
-  broadcastMatch(query) {
-    const choice = this.broadcast?.();
-    if (!choice || !['everyone', 'all', 'here'].some(token => token.startsWith(query.filter))) return null;
-    const value = this.field.value;
-    const before = value.slice(0, query.start).replaceAll('@', 'a');
-    const after = value.slice(query.end).replaceAll('@', 'a');
-    return broadcasts(`${before}@everyone${after}`) ? choice : null;
-  }
-  paint(selectedId) {
-    const members = this.members();
-    const choices = mentionChoices(members, this.query.filter)
-      .map(person => ({ person, token: mentionToken(person, members, this.allowOpaqueId, Boolean(this.broadcast)) })).filter(({ token }) => token);
-    const broadcast = this.broadcastMatch(this.query);
-    if (!choices.length && !broadcast) {
-      if (selectedId !== undefined) this.active = -1;
-      this.hide();
-      return;
-    }
-    this.ensureList();
-    if (broadcast) choices.push({ person: { id: '' }, token: 'everyone' });
-    const selected = choices.findIndex(({ person }) => person.id === selectedId);
-    // Never transfer a lost highlight to a different recipient on refresh.
-    this.active = selectedId !== undefined ? selected : Math.min(this.active, choices.length - 1);
-    if (broadcast && choices.length === 1 && !this.query.filter && !this.chosenByArrow) this.active = -1;
-    const rows = choices.map(({ person, token }, index) => {
-      const row = this.doc.createElement('button'); row.type = 'button'; row.tabIndex = -1;
-      row.dataset.actorId = person.id;
-      row.id = `${this.list.id}-${index}`; row.setAttribute('role', 'option');
-      row.setAttribute('aria-selected', String(index === this.active));
-      row.dataset.token = token;
-      if (!person.id) {
-        row.append('@everyone');
-        if (Number.isInteger(broadcast.count)) {
-          const detail = this.doc.createElement('span');
-          detail.className = 'mention-broadcast-note';
-          detail.textContent = `all ${broadcast.count} in this topic, this once`;
-          row.append(detail);
-        }
-        row.onclick = () => this.pick(row);
-        return row;
-      }
-      const detail = person.choiceLabel || opaquePersonId(person.id) ? '' : token === person.id ? person.name : person.id;
-      const label = person.choiceLabel?.() ?? token;
-      row.dataset.label = label;
-      paintActorChoice(row, person.id, `@${label}${detail && detail !== token ? ' · ' + detail : ''}`);
-      appendOutside(row, person);
-      markMentionSeat(row, person.seat_ended);
-      row.onclick = () => this.pick(row); return row;
-    });
-    this.list.replaceChildren(...rows); this.list.hidden = false;
-    this.field.setAttribute('aria-controls', this.list.id); this.field.setAttribute('aria-expanded', 'true');
-    this.field.setAttribute('aria-autocomplete', 'list');
-    if (this.active >= 0) this.field.setAttribute('aria-activedescendant', `${this.list.id}-${this.active}`);
-    else this.field.removeAttribute('aria-activedescendant');
-    this.onQueryChange?.();
-    rows[this.active]?.scrollIntoView?.({block:'nearest'});
-  }
-  close() {
-    this.query = null;
-    this.hide();
-  }
-  hide() {
-    this.chosenByArrow = false;
-    if (!this.list) return;
-    if (!this.list.hidden) this.list.hidden = true;
-    if (this.list.children.length) this.list.replaceChildren();
-    this.onQueryChange?.();
-    if (this.field.getAttribute('aria-controls') === this.list.id) {
-      for (const attribute of ['aria-controls','aria-activedescendant','aria-autocomplete']) this.field.removeAttribute(attribute);
-      this.field.setAttribute('aria-expanded', 'false');
-    }
-  }
-  replace(start, end, text) {
-    this.close();
-    this.field.focus({preventScroll:true});
-    // Keep the caret at the query for Undo in a rendered field.
-    if (this.field.applyRangeEdit) this.field.applyRangeEdit(text, start, end);
-    else {
-      this.field.setSelectionRange(start, end);
-      this.insert(text);
-    }
-    this.close();
-  }
-  pick(row) {
-    const query = this.current();
-    if (!query || !this.query || query.start !== this.query.start) { this.close(); return; }
-    const members = this.members();
-    const { actorId, token, label } = row.dataset;
-    if (!actorId) {
-      if (!this.broadcastMatch(query)) { this.paint(); return; }
-      const tail = this.field.value.slice(0, query.start) + this.field.value.slice(query.end);
-      const body = broadcasts(tail) ? tail : tail ? '@everyone\n\n' + tail : '@everyone ';
-      this.replace(0, this.field.value.length, body);
-      return;
-    }
-    const person = mentionChoices(members, query.filter).find(person => person.id === actorId);
-    if (!person || mentionToken(person, members, this.allowOpaqueId, Boolean(this.broadcast)) !== token || (person.choiceLabel?.() ?? token) !== label) {
-      this.field.focus({preventScroll:true});
-      this.query = query;
-      this.paint(actorId);
-      return;
-    }
-    const tail = this.field.value.slice(query.end);
-    const text = `@${token}${!tail || !/^[\s),:;!?\]}]/.test(tail) ? ' ' : ''}`;
-    this.replace(query.start, query.end, text);
-  }
-  key(event) {
-    if (!this.open && event.key === 'Escape') this.close();
-    if (!this.open || event.defaultPrevented || event.isComposing || this.composing || event.keyCode === 229 || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return false;
-    if (!this.current()) { this.close(); return false; }
-    if (event.key === 'Escape') this.close();
-    else if (['Enter','Tab'].includes(event.key)) {
-      if (this.active < 0) { this.close(); return false; }
-      this.pick(this.list.children[this.active]);
-    }
-    else if (['ArrowDown','ArrowUp'].includes(event.key)) {
-      const count = this.list.children.length;
-      this.chosenByArrow = true;
-      this.active = this.active < 0 ? event.key === 'ArrowDown' ? 0 : count - 1 :
-        (this.active + (event.key === 'ArrowDown' ? 1 : -1) + count) % count;
-      this.paint();
-    } else return false;
-    event.preventDefault(); event.stopPropagation(); return true;
-  }
-  dispose() {
-    this.close(); this.list?.remove();
-    for (const args of this.listeners) this.field.removeEventListener(...args);
-    this.listeners = [];
-  }
-}
-
-// Whether the page runs on a Mac, where ⌘ is the command key and Ctrl-A moves
-// to the start of a line; elsewhere Ctrl is the command key.
-const onMac = (nav = globalThis.navigator) => /mac|iphone|ipad|ipod/i.test(nav?.userAgentData?.platform || nav?.platform || '');
-// The command key with a letter and no other modifier: ⌘ on a Mac, Ctrl
-// elsewhere. The letter is the key the layout names so; on a layout with no
-// Latin letters, it is the key in its place, as the browser's own shortcut takes it.
-const latinLetter = key => /^[a-z]$/i.test(key ?? '');
-const commandLetter = (event, letter, mac) => (latinLetter(event.key) ? event.key.toLowerCase() === letter : event.code === 'Key' + letter.toUpperCase()) &&
-  !event.altKey && !event.shiftKey && (mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey);
-
-// A field the person types words into: a textarea, an editable element, or an
-// input that takes typed text. A checkbox, radio, button, range, colour or
-// file control is not, nor is a select: those are pressed, not typed in.
-const TYPED_INPUTS = new Set(['text', 'search', 'email', 'url', 'tel', 'password', 'number', 'date', 'datetime-local', 'month', 'time', 'week']);
-const typingField = node => Boolean(node && (node.tagName === 'TEXTAREA' || node.isContentEditable || node.tagName === 'INPUT' && TYPED_INPUTS.has(node.type)));
-
-// The topic's pencil owns these keys, including before a mode button's native
-// Return activation. Sending still goes through InlineComposer's normal guards.
-
-function pencilShortcut(event, outcome = false) {
-  if (!outcome && event.code === 'KeyN' && event.metaKey && !event.ctrlKey &&
-      !event.shiftKey && !event.altKey && !event.isComposing) return 'message';
-  if (!event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return null;
-  return { KeyN: 'note-card', KeyD: 'message', KeyM: 'message', KeyS: 'search' }[event.code] ?? null;
-}
-
-// Each main pencil field owns a short-lived input-method tail.
-// Input capture corrects an exact residue before WritingInput sees its value.
-class PencilInput {
-  constructor(composer, { field = composer.field, now = () => performance.now() } = {}) {
-    this.composer = composer; this.field = field; this.doc = composer.root.ownerDocument; this.now = now;
-    this.listeners = []; this.tail = null; this.resetting = false;
-    const on = (node, name, fn) => { node.addEventListener(name, fn, true); this.listeners.push([node, name, fn]); };
-    on(this.doc, 'pointerdown', () => this.clear());
-    on(this.field, 'keydown', () => this.clear()); // Consumed chords stop at document capture.
-    on(this.field, 'blur', () => { if (!this.resetting) this.clear(); });
-    on(this.field, 'compositionstart', () => { if (this.eligible()) this.tail.composing = true; else this.clear(); });
-    on(this.field, 'compositionend', () => {
-      if (this.eligible()) { this.tail.composing = false; this.tail.until = this.now() + 500; } else this.clear();
-    });
-    on(this.field, 'input', event => this.input(event));
-  }
-  clear() { this.tail = null; }
-  valid(t) {
-    const c = this.composer;
-    return Boolean(t && !c.disposed && !c.root.hidden && c.root.isConnected && !this.field.readOnly &&
-      c.editor === t.editor && c.presentation === t.presentation && c.opening === t.opening);
-  }
-  current() { return this.valid(this.tail) && (this.resetting || this.doc.activeElement === this.field); }
-  eligible() { return this.current() && (this.tail.composing || this.now() <= this.tail.until); }
-  take() {
-    const c = this.composer, f = this.field;
-    if (this.doc.activeElement !== f || f.readOnly || c.disposed || c.root.hidden || !c.root.isConnected) return;
-    this.tail = { editor: c.editor, presentation: c.presentation, opening: c.opening, value: f.value,
-      start: f.selectionStart, end: f.selectionEnd, direction: f.selectionDirection, until: this.now() + 500, composing: false };
-    const saved = this.tail;
-    this.resetting = true;
-    try {
-      f.blur?.();
-      if (!this.valid(saved) || ![f, this.doc.body, null].includes(this.doc.activeElement)) { this.clear(); return false; }
-      const selection = f.value === saved.value ? saved : { start: f.selectionStart, end: f.selectionEnd, direction: f.selectionDirection };
-      f.focus({ preventScroll: true }); f.setSelectionRange(selection.start, selection.end, selection.direction);
-      if (!this.valid(saved)) { this.clear(); return false; }
-      return true;
-    } finally { this.resetting = false; }
-  }
-  input(event) {
-    if (!this.eligible()) { this.clear(); return; }
-    const glyph = event.data, f = this.field, t = this.tail;
-    if (!['insertCompositionText', 'insertText'].includes(event.inputType) || !['\u02dc', '~', '\u0303', '\u00b5', '\u2202', '\u00df', '\u00e7'].includes(glyph)) { this.clear(); return; }
-    const caret = f.selectionStart;
-    if (caret !== f.selectionEnd || f.value.slice(caret - 1, caret) !== glyph) { this.clear(); return; }
-    const removed = f.value.slice(0, caret - 1) + f.value.slice(caret);
-    const replaced = t.value.slice(0, t.start) + glyph + t.value.slice(t.end);
-    if (removed !== t.value && !(f.value === replaced && caret === t.start + 1)) { this.clear(); return; }
-    f.value = t.value; f.setSelectionRange(t.start, t.end, t.direction);
-    if (!t.composing) this.clear();
-  }
-  dispose() {
-    this.clear();
-    for (const [node, name, fn] of this.listeners) node.removeEventListener(name, fn, true);
-    this.listeners = [];
-  }
-}
-
-// This entry belongs to the existing visit. Never replace the journal,
-// reader, scroll surface or an open thread list just to show preferences.
-function settingsPage(page, signal, session, outline, dismiss, restoreTab, cancelPendingSearch) {
-  const doc = page.ownerDocument, win = doc.defaultView, history = win.history;
-  const button = doc.getElementById('you'), host = doc.getElementById('settings');
-  const phone = doc.querySelector('#phone-nav [aria-controls=topic-panel]');
-  const list = doc.getElementById('all-threads'), forYou = doc.getElementById('for-you');
-  let active, behind, restore, next, uncovered;
-  function hide() {
-    if (!active) return;
-    cancelPendingSearch();
-    active.stop?.();
-    active = null;
-    outline.close();
-    doc.documentElement.classList.remove('show-settings');
-    host.hidden = true;
-    for (const node of uncovered) node.inert = true;
-    host.replaceChildren();
-    button.setAttribute('aria-expanded', 'false');
-    button.removeAttribute('aria-busy');
-    for (const node of behind) node.inert = false;
-    const resume = next;
-    next = null;
-    if (!signal.aborted) {
-      // On reload the covered tab was never mounted. Restore its history
-      // entry before replaying a click in the thread column.
-      restoreTab();
-      if (Boolean(history.state?.clewThreads) !== !list.hidden) {
-        list.dispatchEvent(new Event('restore'));
-      } else {
-        // The writer reveals its box on focus, even with preventScroll.
-        // When the reader has moved away, return to the visible opener.
-        const box = restore?.closest('.reply-box')?.getBoundingClientRect();
-        const viewport = win.visualViewport, top = viewport?.offsetTop ?? 0;
-        const fits = box?.height && box.top >= top && box.bottom <= top + (viewport?.height ?? win.innerHeight);
-        const held = doc.querySelector('.held-back');
-        const opener = button.getClientRects().length ? button : held?.getClientRects().length ? held : phone;
-        (fits ? restore : opener).focus({ preventScroll: true });
-      }
-      resume?.();
-    }
-  }
-  function close(then) {
-    if (!active || next) return;
-    next = then ?? (() => {});
-    if (history.state?.clewSettings) history.back();
-    else hide();
-  }
-  async function show(push) {
-    if (active || signal.aborted || session.api.peopleChecking || page.hidden) return;
-    cancelPendingSearch();
-    dismiss();
-    outline.close();
-    const opening = active = {};
-    if (push) {
-      try { history.pushState({ ...history.state, clewSettings: true }, ''); }
-      catch { /* The topic button and Escape still close the page. */ }
-    }
-    button.setAttribute('aria-expanded', 'true');
-    button.setAttribute('aria-busy', 'true');
-    uncovered = [host, forYou].filter(node => node.inert);
-    for (const node of uncovered) node.inert = false;
-    behind = [...page.children].filter(node => node.tagName !== 'HEADER' && node !== host &&
-      !['phone-nav', 'for-you'].includes(node.id) && !node.inert);
-    for (const node of behind) node.inert = true;
-    try {
-      const module = await import('./settings.mjs');
-      if (active !== opening) return;
-      await module.loadStyle();
-      if (active !== opening) return;
-      button.removeAttribute('aria-busy');
-      doc.documentElement.classList.add('show-settings');
-      opening.stop = module.renderSettings(host, session, () => close());
-    } catch {
-      if (active === opening) close(() => {
-        pieceFailed('Settings', signal);
-      });
-    }
-  }
-  // Capture the field before either the phone drawer or You takes focus.
-  page.addEventListener('pointerdown', event => {
-    if (!active && event.target.closest('#you, [aria-controls=topic-panel], .held-back')) {
-      const field = doc.activeElement;
-      if (!page.dataset.panel) restore = field.closest('#reply') ? field : null;
-    }
-  }, { capture: true, signal });
-  button.addEventListener('click', () => active ? close() : show(true), { signal });
-  page.addEventListener('click', event => {
-    if (!active) return;
-    const control = event.target.closest('[data-pins=large], .pin-row, #thread-heading button, #phone-nav [aria-controls=all-threads]');
-    if (!control) return;
-    event.preventDefault();
-    event.stopPropagation();
-    close(() => control.click());
-  }, { capture: true, signal });
-  doc.addEventListener('keydown', event => {
-    if (!active || event.defaultPrevented || event.isComposing || page.dataset.panel ||
-        doc.querySelector('dialog[open], .fold-menu:not([hidden])')) return;
-    if (event.key === 'Escape') {
-      event.preventDefault();
-      close();
-    } else if (pencilShortcut(event) === 'message' && !doc.getElementById('new-thread').hidden) {
-      event.preventDefault();
-      if (!event.repeat) close(() => doc.getElementById('new-thread').click());
-    }
-  }, { capture: true, signal });
-  signal.addEventListener('abort', hide, { once: true });
-  return () => {
-    if (history.state?.clewSettings) void show(false);
-    else if (active) hide();
-    else return false;
-    return true;
-  };
-}
-
-// A restarted server hands out a new session, and the open page's old one is
-// refused everywhere (reads, saves, the live feed). The page's own address
-// carries the server's current session, as a Reload would read it, so the page
-// reads it again and goes on with the same writing, lists and Reader.
-//
-// renew() settles 'renewed' when the page now holds a newer session, 'current'
-// when the session it holds is the server's, and null when the server cannot
-// be reached or offers no session for this instance and person (so nothing
-// changed). Renewals asked for while one runs share it.
-
-const PLACEHOLDER = '__AIM_SESSION_TOKEN__';
-// The server writes the token HTML-escaped (Python's html.escape with quotes).
-const ESCAPED = { '&amp;': '&', '&lt;': '<', '&gt;': '>', '&quot;': '"', '&#x27;': "'" };
-
-const peopleSignInPage = html => html.includes('<meta name="theseus-sign-in" content="required">');
-
-function sessionIn(html) {
-  const found = /<meta name="aim-next-session" content="([^"]*)">/.exec(html);
-  const token = found?.[1].replace(/&(?:amp|lt|gt|quot|#x27);/g, entity => ESCAPED[entity]);
-  return token && token !== PLACEHOLDER ? token : null;
-}
-
-class SessionRenewal {
-  // adopted(token) is told each newer session the page takes, after api and live hold it.
-  constructor({ api, live = () => null, bootstrap, makeApi, adopted = () => {}, unavailable = () => {},
-    fetcher = (...args) => globalThis.fetch(...args), personChange = () => 0 }) {
-    Object.assign(this, { api, live, bootstrap, makeApi, adopted, unavailable, fetcher, personChange });
-    this.running = null;
-  }
-  renew({ signal, ...options } = {}) {
-    if (signal?.aborted) return Promise.resolve(null);
-    if (!this.running) {
-      const deadline = new Deadline(options.passiveSession ? 5000 : 10000, 'The session check did not finish.');
-      const abort = () => deadline.controller.abort();
-      signal?.addEventListener('abort', abort, { once: true });
-      const connection = this.api.connectionFence;
-      this.running = deadline.bound(this.read({ ...options, signal: deadline.signal })).then(result => {
-        if (result) this.api.connectionAnswered?.(this.bootstrap, connection);
-        return result;
-      }).catch(error => {
-        if (!deadline.signal.aborted) throw error;
-        return null;
-      }).finally(() => {
-        signal?.removeEventListener('abort', abort);
-        this.running = null;
-      });
-    }
-    return this.running;
-  }
-  async read({ passiveSession, signal, onRefused } = {}) {
-    const change = this.personChange();
-    const options = { signal, ...(passiveSession ? { passiveSession, readClass: 'background' } : {}) };
-    if (this.bootstrap.person) {
-      const current = this.api.token;
-      try {
-        const answer = await this.makeApi(current).bootstrap(options);
-        return signal?.aborted ? null : this.confirm(answer, current, change);
-      } catch (error) {
-        if (signal?.aborted || !sessionRefused(error) || change !== this.personChange()) return null;
-        onRefused?.();
-      }
-    }
-    let token, html;
-    try {
-      const response = await this.fetcher('/', { credentials: 'same-origin', cache: 'no-store', signal,
-        headers: { 'X-AIM-Session-Check': passiveSession ? 'passive' : 'active' } });
-      if (!response.ok) return null;
-      html = await response.text();
-      token = sessionIn(html);
-    } catch { return null; }
-    if (signal?.aborted || change !== this.personChange()) return null;
-    if (!token) {
-      if (this.bootstrap.person && peopleSignInPage(html)) this.unavailable('signed-out');
-      return null;
-    }
-    // The server answered with its session (api.mjs contact).
-    answered();
-    if (token === this.api.token && !this.bootstrap.person) return 'current';
-    // The new session must speak for the same instance and person before any
-    // writing or read goes through it.
-    try {
-      const answer = await this.makeApi(token).bootstrap(options);
-      return signal?.aborted ? null : this.confirm(answer, token, change);
-    }
-    catch { return null; }
-  }
-  confirm(answer, token, change) {
-    if (change !== this.personChange()) return null;
-    if (!answer?.instance_id || !answer.actor || answer.error) return null;
-    if (answer.instance_id !== this.bootstrap.instance_id || answer.actor !== this.bootstrap.actor ||
-        (this.bootstrap.person && !answer.person)) {
-      if (this.bootstrap.person) this.unavailable('other-person');
-      return null;
-    }
-    if (this.api.peopleCheck) this.api.peopleCheck.confirmedAuthority = answer.authority ?? null;
-    if (token === this.api.token) return 'current';
-    this.api.adoptReadFormats?.(answer);
-    this.api.token = token;
-    const live = this.live();
-    if (live) live.token = token;
-    this.adopted(token, answer);
-    return 'renewed';
-  }
-}
-
-const notice$1 = 'theseus-people-session-change';
-const pendingPrefix = notice$1 + ':pending:';
-
-function readPeopleSessionMarker(win) {
-  try {
-    const storage = win.localStorage;
-    const value = storage.getItem(notice$1);
-    let pending = false, recheckAt = null;
-    for (let index = 0; index < storage.length; index++) {
-      const key = storage.key(index);
-      if (!key?.startsWith(pendingPrefix)) continue;
-      const deadline = Number(storage.getItem(key));
-      pending = true;
-      if (Number.isFinite(deadline) && deadline > 0) recheckAt = recheckAt === null ? deadline : Math.min(recheckAt, deadline);
-    }
-    return { value, pending, recheckAt };
-  } catch {
-    return undefined;
-  }
-}
-
-function samePeopleSessionMarker(left, right) {
-  return left?.value === right?.value && left?.pending === right?.pending && left?.recheckAt === right?.recheckAt;
-}
-
-function isPeopleSessionChange(event) {
-  return event.key === null || event.key === notice$1 || Boolean(event.key?.startsWith(pendingPrefix));
-}
-
-// Older servers offer position tables on message reads alone. Follow the
-// separate feed offer on every authenticated bootstrap, including renewals.
-class ClewApi extends Api {
-  adoptReadFormats(answer) {
-    super.adoptReadFormats(answer);
-    const formats = answer?.read_formats?.topic_feed_positions;
-    this.packFeeds = Boolean(answer?.instance_id && answer.actor && !answer.error &&
-      Array.isArray(formats) && formats.includes(POSITION_FORMAT));
-  }
-
-  // A queued or replayed read can outlive its session. Choose the wire
-  // format alongside the bearer on every attempt, leaving shared args alone.
-  attempt(path, data, options, observation) {
-    if (path === '/api/view' && this.packFeeds &&
-        (data.name === 'topic_opening' || data.name === 'topic_dossiers') &&
-        !Object.hasOwn(data.args, 'position_format')) {
-      data = { ...data, args: { ...data.args, position_format: POSITION_FORMAT } };
-    }
-    return super.attempt(path, data, options, observation);
-  }
-
-  view(name, args, options) {
-    const read = super.view(name, args, options);
-    if (name !== 'topic_opening' && name !== 'topic_dossiers') return read;
-    if (name === 'topic_dossiers') return read.then(expandPositions);
-    return read.then(answer => answer?.feed && !answer.error
-      ? { ...answer, feed: expandPositions(answer.feed) } : answer);
-  }
-}
-
-// Only the authenticated listener can establish a reader. Never carry the
-// old reader's DOM, live connection or writer across a change of identity.
-async function connect({ token, signal, refresh, reading, expired, cover, reconnecting, timing }) {
-  if (!token) throw Error('Missing session.');
-  const marker = readPeopleSessionMarker(window);
-  const makeApi = token => new ClewApi(token, (url, options) => {
-    if (!options.headers?.['X-AIM-Read-Cause']) return fetch(url, options);
-    return fetch(url, { ...options, headers: { ...options.headers, 'X-AIM-Page': 'clew' } });
-  });
-  const api = makeApi(token);
-  api.openingTiming = timing;
-  const bootstrap = await api.bootstrap({ signal });
-  if (!bootstrap?.instance_id || !bootstrap.actor || !bootstrap.authority || bootstrap.error) {
-    throw Error('Reader unavailable.');
-  }
-  signal.throwIfAborted();
-  const person = Boolean(bootstrap.person);
-  if (person && (marker?.pending || !samePeopleSessionMarker(marker, readPeopleSessionMarker(window)))) {
-    throw Error('Reader changed while opening.');
-  }
-  // A people session can confirm the same token on a different build.
-  // Only use a stamp after the shared identity check succeeds.
-  let live, generation = 0, confirmed = bootstrap.clew_build;
-  class ClewRenewal extends SessionRenewal {
-    confirm(answer, token, change) {
-      const result = super.confirm(answer, token, change);
-      if (result === 'current') api.adoptReadFormats(answer);
-      if (result) confirmed = answer.clew_build;
-      return result;
-    }
-  }
-  const renewal = new ClewRenewal({ api, bootstrap, live: () => live,
-    makeApi, personChange: () => generation, unavailable: expired, adopted: () => live?.reopen() });
-  live = liveOffered(bootstrap) ? new Live({ token, initialSeq: bootstrap.transport.live.seq,
-    renewing: () => Boolean(renewal.running) }) : null;
-  // The People gate protects reads and commands. Its lifetime spans all
-  // unanswered probes. Only a confirmed identity or retirement releases it.
-  let checking = false, retry, note, ready, delay = 1000;
-  function clearWait() {
-    clearTimeout(retry);
-    clearTimeout(note);
-    retry = note = undefined;
-    delay = 1000;
-    reconnecting(false);
-  }
-  function changedReader() {
-    if (samePeopleSessionMarker(marker, readPeopleSessionMarker(window))) return false;
-    expired();
-    return true;
-  }
-  async function probe() {
-    if (signal.aborted || document.hidden || changedReader() || checking) return;
-    const turn = generation;
-    checking = true;
-    if (note === undefined) note = setTimeout(() => reconnecting(true), 5000);
-    const result = await renewal.renew({ signal, passiveSession: true }).catch(() => null);
-    checking = false;
-    if (signal.aborted || document.hidden || changedReader()) return;
-    // An answer from before the tab was hidden cannot confirm its return.
-    if (turn !== generation) return probe();
-    if (!result) {
-      retry = setTimeout(() => { retry = undefined; void probe(); }, delay);
-      delay = Math.min(15000, delay * 2);
-      return;
-    }
-    clearWait();
-    ready = undefined;
-    api.peopleChecking = false;
-    cover(false);
-  }
-  function confirm() {
-    if (signal.aborted) return Promise.resolve(null);
-    if (!person) return renewal.renew({ signal, passiveSession: true }).catch(() => null);
-    api.peopleChecking = true;
-    const waiting = ready ??= api.peopleCheck.ready.then(() => signal.aborted ? null : 'current');
-    if (retry === undefined) void probe();
-    return waiting;
-  }
-  if (person) {
-    api.connectionMissed = confirm;
-    window.addEventListener('offline', confirm, { signal });
-  }
-  api.live = live;
-  api.refused = confirm;
-  live?.listen(event => {
-    if (signal.aborted) return;
-    if (event.kind === 'refused' || (person && event.state === 'down')) void confirm();
-    else if (refreshesContent(event)) {
-      api.invalidateViews();
-      if (!document.hidden) refresh();
-    } else if (refreshesReading(event)) {
-      // Another tab can clear an unread badge without changing content.
-      // Only wake the projection. The current visit and draft stay put.
-      api.invalidateViews();
-      if (!document.hidden) reading();
-    }
-  });
-  const wake = async () => {
-    if (document.hidden) {
-      if (person) {
-        generation++;
-        clearWait();
-        api.peopleChecking = true;
-        // Without readable storage there is no way to rule out an
-        // intervening account switch until the cookie is checked.
-        if (!marker) cover(true);
-      }
-      return;
-    }
-    clearTimeout(retry);
-    retry = undefined;
-    if ((person && !await confirm()) || signal.aborted || document.hidden) return;
-    live?.wake();
-    refresh();
-  };
-  if (person) window.addEventListener('storage', event => {
-    if (isPeopleSessionChange(event)) expired();
-  }, { signal });
-  document.addEventListener('visibilitychange', wake, { signal });
-  window.addEventListener('online', wake, { signal });
-  const poll = setInterval(() => {
-    if (!document.hidden && !api.peopleChecking && !live?.connected) refresh();
-  }, 15000);
-  signal.addEventListener('abort', () => {
-    clearInterval(poll);
-    clearWait();
-    live?.stop();
-    follow(null);
-    api.signedOut = true;
-    api.peopleChecking = false;
-    api.invalidateViews();
-  }, { once: true });
-  if (person && document.hidden) wake();
-  follow(live);
-  live?.start();
-  // A failed stamped asset can be the first sign of a Clew-only release.
-  // Even a server retaining the very same token must supply a fresh stamp.
-  async function updated() {
-    if (!build || signal.aborted || person && changedReader()) return false;
-    if (!confirmed || confirmed === build) {
-      const turn = generation, current = api.token;
-      try {
-        const answer = await makeApi(current).bootstrap({ signal, passiveSession: true });
-        if (signal.aborted || current !== api.token || !renewal.confirm(answer, current, turn)) return false;
-      } catch {
-        if (signal.aborted || !await confirm()) return false;
-      }
-    }
-    return Boolean(confirmed && confirmed !== build && !signal.aborted && (!person || !changedReader()));
-  }
-  return { api, bootstrap, live, confirm, updated, confirmedBuild: () => confirmed };
-}
-
-// The panel can report a global count only in Everywhere. An answer in
-// either scope needs a fresh global snapshot, even if Live got there first.
-function waitingCount(signal, read, paint) {
-  let revision = 0, pending;
-
-  function show(count) {
-    if (signal.aborted || !Number.isSafeInteger(count) || count < 0) return;
-    paint(count);
-  }
-
-  async function refresh(readClass = 'background') {
-    const foreground = readClass === 'foreground';
-    if (signal.aborted) return;
-    if (!foreground && pending?.foreground) {
-      pending.again = true;
-      return;
-    }
-    if (foreground) revision++;
-    pending?.controller.abort();
-    const controller = new AbortController();
-    const current = pending = { controller, foreground };
-    const request = AbortSignal.any([signal, controller.signal]);
-    try {
-      // A busy foreground count must eventually yield to healthy Live reads.
-      const count = await read({ signal: request, readClass,
-        ...(!foreground && { whileBusy: () => !request.aborted }) });
-      if (!request.aborted) show(count);
-    } catch {
-      // Keep the last confirmed count. Give a refused answer one passive retry.
-      if (foreground && !request.aborted) current.again = true;
-    } finally {
-      if (pending === current) {
-        pending = null;
-        if (current.again) void refresh();
-      }
-    }
-  }
-
-  function panelRead() {
-    const started = revision;
-    return count => {
-      if (started !== revision) return;
-      if (pending?.foreground) {
-        pending.again = true;
-        return;
-      }
-      pending?.controller.abort();
-      show(count);
-    };
-  }
-  return { refresh, panelRead };
-}
-
-// The red New line in a topic ("New above"): just below the oldest message
-// the reader has not read (docs/attention.md, "The New line"). Messages are
-// newest first, so the line sits under that message's card, with every
-// message newer than it above.
-
-const integer$3 = n => Number.isSafeInteger(n) && n >= 1;
-
-// What a topic_messages or topic_unread answer says of the line: {value, at},
-// value the oldest unread message ({seq, id, sent_ms}, or null when everything
-// is read) and at the commit the answer reflects; undefined from a server that
-// does not say. sent_ms is null for a message from before times were kept, and
-// absent from a server that does not send it.
-function oldestUnreadOf(answer) {
-  if (!Object.hasOwn(answer, 'oldest_unread')) return undefined;
-  const value = answer.oldest_unread, at = answer.commit_seq, sent = value?.sent_ms;
-  if (value !== null && !(value && integer$3(value.seq) && typeof value.id === 'string' && value.id &&
-    (sent === undefined || sent === null || Number.isSafeInteger(sent))) || !Number.isSafeInteger(at) || at < 0)
-    throw Object.assign(Error('The oldest unread message is malformed.'), { code: 'INVALID_FRESHNESS_VIEW' });
-  return { value, at };
-}
-
-const currentQuestionCover = (cover, topicId) => cover;
-
-function coverWithChoices({ cover, cover_revision, answered_choices, answered_choices_at_ms } = {}) {
-  if (!answered_choices?.length) return cover ?? null;
-  return { ...(cover ?? { revision: cover_revision }), waiting: cover?.waiting ?? [],
-    at_ms: cover?.at_ms ?? answered_choices_at_ms, answered_choices };
 }
 
 // A caller may replace only its own waiting write at the tail of a queue.
@@ -10123,6 +6486,192 @@ function imageChoices(uploads, active = true) {
   return choices;
 }
 
+// Shared fence boundaries for rendering and Notebook card/stack splitting.
+// Inputs are lines without their CRLF ending; offsets refer to those lines.
+const FENCE_OPEN = /^ {0,3}(`{3,}|~{3,})(.*)$/;
+
+// Find complete marker runs without counting the shorter runs inside a longer fence.
+function firstRun(text, fence, from) {
+  let at = text.indexOf(fence.marker, from);
+  while (at !== -1) {
+    let end = at + 1;
+    while (text[end] === fence.marker) end++;
+    if (end - at >= fence.length) return { at, end };
+    at = text.indexOf(fence.marker, end);
+  }
+  return null;
+}
+
+const endsLine = (text, run) => run && /^[ \t]*$/.test(text.slice(run.end));
+
+function fenceEnd(text, fence) {
+  // A pasted inline span owns its closing run. A subsequent unmatched
+  // terminal run still closes the outer block ("see ```x``` done```").
+  let inlineLength = 0;
+  for (let run = firstRun(text, fence, 0); run; run = firstRun(text, fence, run.end)) {
+    const length = run.end - run.at;
+    if (endsLine(text, run)) return inlineLength === length ? -1 : run.at;
+    if (!inlineLength) inlineLength = length;
+    else if (inlineLength === length) inlineLength = 0;
+  }
+  return -1;
+}
+
+// At block-line start, a same-line pair is literal fenced text. Otherwise the
+// opener's remainder is conventional info, except an address is always payload.
+function fenceOpen(text, next = '') {
+  const match = FENCE_OPEN.exec(text);
+  if (!match) return null;
+  const info = match[2].trim(), after = match[0].length - match[2].length;
+  const fence = { marker: match[1][0], length: match[1].length, after, info };
+  const run = firstRun(text, fence, after);
+  if (run) {
+    // A compact pair followed by prose stays inline, even if more pairs follow.
+    if (endsLine(text, run)) return { ...fence, end: run.at, payloadAt: after, lang: '' };
+    // Backtick info cannot contain backticks. Tilde info can contain tildes.
+    if (fence.marker === '`') return null;
+  }
+  const payloadAt = /https?:\/\//i.test(info) ? after : null;
+  const nextEnd = info.includes('`') ? fenceEnd(next, fence) : -1;
+  const immediateClose = nextEnd >= 0 && !next.slice(0, nextEnd).trim();
+  if (match[1][0] === '`' && info.includes('`') && !immediateClose && payloadAt === null) return null;
+  return { ...fence, end: -1, payloadAt, lang: payloadAt !== null ? '' : /^[\w.+-]{0,40}/.exec(info.split(/\s/, 1)[0])[0] };
+}
+
+// Resolve page @mentions against active participants and enabled outcome
+// members. Keep the prose and token rules in step with aim_next/addressing.py.
+// The initial run also serves saved legacy whispers and the name picker.
+
+
+// The spaces both copies agree on (JavaScript's \s and Python's differ).
+const SPACE$1 = ' \\t\\n\\r\\f\\v\\u00a0';
+const LEAD = new RegExp(`[${SPACE$1}]*`, 'y');
+const WORD = new RegExp(`@([A-Za-z0-9_.\\-]+)(?=[${SPACE$1},:;!?]|$)[${SPACE$1},:;]*`, 'y');
+
+function namesOf(members) {
+  const byId = new Map(), byName = new Map();
+  for (const { id, name } of members) {
+    if (!byId.has(id.toLowerCase())) byId.set(id.toLowerCase(), id);
+    if (name) byName.set(name.toLowerCase(), new Set([...byName.get(name.toLowerCase()) ?? [], id]));
+  }
+  return { byId, byName };
+}
+
+function resolvedName(key, byId, byName) {
+  const shared = byName.get(key);
+  return byId.get(key) ?? (shared?.size === 1 ? [...shared][0] : undefined);
+}
+
+// members: [{ id, name? }]. Return the leading addressees once each, in order.
+// A composer can also report the first leading mention that has no recipient.
+function leadingNames(body, members, report, onMention, ignoreBroadcast = false) {
+  LEAD.lastIndex = 0; LEAD.exec(body);
+  let at = LEAD.lastIndex;
+  if (body?.[at] !== '@') {
+    return [];
+  }
+  const { byId, byName } = namesOf(members);
+  const named = [];
+  for (;;) {
+    WORD.lastIndex = at;
+    const word = WORD.exec(body);
+    if (!word) break;
+    const key = word[1].replace(/\.+$/, '').toLowerCase(); byName.get(key);
+    if (ignoreBroadcast && BROADCAST_NAMES.has(key)) {
+      at = WORD.lastIndex;
+      continue;
+    }
+    const member = resolvedName(key, byId, byName);
+    if (member === undefined) {
+      break;
+    }
+    if (!named.includes(member)) {
+      named.push(member);
+    }
+    at = WORD.lastIndex;
+  }
+  return named;
+}
+
+const QUOTE$1 = /^ {0,3}>/u;
+const BLANK = new RegExp(`^[${SPACE$1}]*$`, 'u');
+const PROSE_NAME = new RegExp(`(?<![\\p{L}\\p{N}_.@/=\\\\-])@([A-Za-z0-9_.-]+)(?=[${SPACE$1},:;!?)\\]}>*]|$)`, 'gu');
+const BROADCAST_NAMES = new Set(['everyone', 'all', 'here']);
+const broadcastName = token => BROADCAST_NAMES.has(token.toLowerCase());
+
+function escaped(prose, at) {
+  let before = at;
+  while (before > 0 && prose[before - 1] === '\\') before--;
+  return (at - before) % 2 === 1;
+}
+
+function* outsideCode(prose) {
+  const runs = [...prose.matchAll(/`+/gu)];
+  const nextRun = new Map(), closesAt = new Map();
+  for (let i = runs.length - 1; i >= 0; i--) {
+    const run = runs[i], length = run[0].length;
+    closesAt.set(run.index, nextRun.get(length));
+    nextRun.set(length, run);
+  }
+  let start = 0;
+  for (const run of runs) {
+    if (run.index < start || escaped(prose, run.index)) continue;
+    const close = closesAt.get(run.index);
+    if (close) {
+      yield prose.slice(start, run.index);
+      start = close.index + close[0].length;
+    }
+  }
+  yield prose.slice(start);
+}
+
+function* proseParts(body) {
+  let fence = null;
+  const lines = [];
+  const source = body.split(/\r\n|[\r\n]/u);
+  for (const [index, line] of source.entries()) {
+    if (fence !== null) {
+      if (fenceEnd(line, fence) >= 0) fence = null;
+      continue;
+    }
+    const marker = fenceOpen(line, source[index + 1]);
+    if (marker) {
+      fence = marker.end >= 0 ? null : marker;
+    } else if (!QUOTE$1.test(line) && !BLANK.test(line)) {
+      lines.push(line);
+      continue;
+    }
+    if (lines.length) {
+      yield* outsideCode(lines.join('\n'));
+      lines.length = 0;
+    }
+  }
+  if (lines.length) yield* outsideCode(lines.join('\n'));
+}
+
+function* proseTokens(body) {
+  for (const text of proseParts(body)) {
+    for (const word of text.matchAll(PROSE_NAME)) yield word[1].replace(/\.+$/u, '');
+  }
+}
+
+function broadcasts(body) {
+  if (!body?.includes('@')) return false;
+  for (const token of proseTokens(body)) if (BROADCAST_NAMES.has(token.toLowerCase())) return true;
+  return false;
+}
+
+// Exact source ranges for the displayed aliases. Block/inline code and
+// quotes stay literal in the message renderer.
+function broadcastTokens(text) {
+  const spans = [];
+  for (const word of text.matchAll(PROSE_NAME)) {
+    const token = word[1].replace(/\.+$/u, '');
+    if (BROADCAST_NAMES.has(token.toLowerCase())) spans.push([word.index, word.index + token.length + 1]);
+  }
+  return spans;
+}
+
 // Editing a message the person sent (docs/message-edit.md): the writing behind
 // the Reader's edit mode (message-edit.mjs). Modelled on NotebookWriting
 // (notebook-writing.mjs): the device keeps only writing Core has not
@@ -10141,23 +6690,23 @@ function imageChoices(uploads, active = true) {
 // it. Only "Save mine" after a conflict makes a new operation, on the newer base.
 
 structuredClone;
-const integer$2 = n => Number.isSafeInteger(n) && n >= 1;
+const integer$3 = n => Number.isSafeInteger(n) && n >= 1;
 // The revision a message's item or source carries: 1 when never edited, and
 // for an item from before revisions were kept, which never was.
-const revisionOf = item => (integer$2(item?.revision) ? item.revision : 1);
+const revisionOf = item => (integer$3(item?.revision) ? item.revision : 1);
 
 const EMPTY = Object.freeze({ version: 0, thumbs: [], answers: [], thumb_revision: 0, answer_revision: 0 });
-const integer$1 = n => Number.isSafeInteger(n) && n >= 0;
+const integer$2 = n => Number.isSafeInteger(n) && n >= 0;
 
 // What a message's reactions say for one reader, from its item or source.
 function reactionsOf(item) {
   const value = item?.reactions;
   if (value === undefined) return EMPTY;
-  if (!value || !integer$1(value.version) || !Array.isArray(value.thumbs) || !Array.isArray(value.answers) ||
-      !integer$1(value.thumb_revision) || !integer$1(value.answer_revision)) throw Error('The reactions on this message are malformed.');
+  if (!value || !integer$2(value.version) || !Array.isArray(value.thumbs) || !Array.isArray(value.answers) ||
+      !integer$2(value.thumb_revision) || !integer$2(value.answer_revision)) throw Error('The reactions on this message are malformed.');
   return value;
 }
-const beforeEdit = (item, thumb) => integer$1(item?.edited_ms) && integer$1(thumb.at_ms) && thumb.at_ms < item.edited_ms;
+const beforeEdit = (item, thumb) => integer$2(item?.edited_ms) && integer$2(thumb.at_ms) && thumb.at_ms < item.edited_ms;
 const currentThumbs = item => reactionsOf(item).thumbs.filter(thumb => !beforeEdit(item, thumb));
 const thumbed = (item, viewer) => currentThumbs(item).some(thumb => thumb.actor_id === viewer);
 
@@ -10169,6 +6718,4155 @@ function learnReactions(messages, answer) {
   if (answer.go_ahead) next.go_ahead = true; else delete next.go_ahead;
   messages.set(item.id, next);
   return true;
+}
+
+const emojiKey = emoji => emoji.replaceAll('\ufe0f', '');
+
+function mayReact(item, viewer) {
+  return Boolean(item && !item.removal && !item.withheld && item.author_id !== viewer);
+}
+
+function emojiGroups(item, viewer, nameOf, pending = []) {
+  const groups = new Map();
+  if (item?.removal || item?.withheld) return groups;
+  const newer = new Set(pending.map(({ emoji }) => emojiKey(emoji)));
+  const add = (emoji, id, name) => {
+    if (!groups.has(emoji)) groups.set(emoji, { names: [], mine: false });
+    const group = groups.get(emoji);
+    group.names.push(id === viewer ? 'You' : (name || nameOf(id)));
+    group.mine ||= id === viewer;
+  };
+  for (const { emoji, actor_id: id, actor_name: name } of item?.reactions?.emoji ?? []) {
+    if (id !== viewer || !newer.has(emojiKey(emoji))) add(emoji, id, name);
+  }
+  for (const { emoji, reacted } of pending) {
+    if (!reacted) continue;
+    const shown = [...groups.keys()].find(value => emojiKey(value) === emojiKey(emoji));
+    add(shown ?? emoji, viewer);
+  }
+  return groups;
+}
+
+const label = (button, text) => {
+  button.title = text;
+  button.setAttribute('aria-label', text);
+};
+
+function reactionChips(doc, viewer, pending = new Map()) {
+  const on = item => pending.get(item.id)?.emoji === '👍' ? pending.get(item.id).reacted : thumbed(item, viewer);
+  const groups = item => {
+    const change = pending.get(item.id);
+    return emojiGroups(item, viewer, id => id, change && change.emoji !== '👍' ? [change] : []);
+  };
+  function chips(card, item) {
+    let line = card.querySelector('.message-reactions');
+    const part = pending.get(item?.id);
+    if (!item || !(item.reactions?.emoji?.length || item.reactions?.thumbs?.length || part)) return line?.remove();
+    const rows = groups(item), names = [];
+    for (const row of currentThumbs(item)) {
+      if (row.actor_id !== viewer) names.push(row.actor_name ?? row.actor_id);
+    }
+    if (on(item)) names.push('You');
+    if (names.length) rows.set('👍', { names, mine: on(item) });
+    if (!rows.size) return line?.remove();
+    if (!line) {
+      line = doc.createElement('div');
+      line.className = 'message-reactions';
+      card.append(line);
+    }
+    const old = new Map(Array.from(line.children, node => [node.dataset.emoji, node]));
+    for (const [emoji, group] of rows) {
+      const node = old.get(emoji) ?? doc.createElement('button');
+      node.type = 'button';
+      node.dataset.emoji = emoji;
+      node.textContent = emoji + (group.names.length > 1 ? ' ' + group.names.length : '');
+      node.setAttribute('aria-pressed', String(group.mine));
+      node.setAttribute('aria-disabled', String(!mayReact(item, viewer) || !!part));
+      label(node, emoji + ' ' + group.names.join(', '));
+      if (!node.parentNode) line.append(node);
+      old.delete(emoji);
+    }
+    for (const node of old.values()) node.remove();
+  }
+  return { chips, groups, on };
+}
+
+// Listen immediately and keep the latest view while the menu code loads.
+// Only the current visit and the original target may consume an early press.
+let ready, retryNumber = 0;
+function loadMenus() {
+  // A cached failure or stalled module cannot be retried at the same URL.
+  // Resolve against this build's app, never a newer release.
+  if (ready) return Promise.resolve(ready);
+  if (!retryNumber) return import('./menus.mjs');
+  const url = new URL('./menus.mjs', import.meta.url);
+  url.searchParams.set('again', retryNumber);
+  return import(url.href);
+}
+function mountMenus(page, signal, session, actions) {
+  const doc = page.ownerDocument, win = doc.defaultView;
+  page.toggleAttribute('data-inline-rename', Boolean(actions.renamePlace));
+  const current = () => !signal.aborted && !session.api.peopleChecking && !page.hidden;
+  const initial = reactionChips(doc, session.bootstrap.actor);
+  let live, loading, pending, lit, messages, tools, topics, point;
+  // Reader notices sit behind the phone panels. Keep action failures visible
+  // above either rail, including when no messages were loaded on this visit.
+  let notice, until;
+  function clearNotice() {
+    win.clearTimeout(until);
+    notice?.remove();
+  }
+  function explain(text) {
+    clearNotice();
+    if (signal.aborted || page.hidden) return;
+    notice ??= doc.createElement('div');
+    notice.className = 'fold-note action-notice';
+    notice.setAttribute('role', 'status');
+    notice.textContent = text;
+    doc.body.append(notice);
+    until = win.setTimeout(clearNotice, 4000);
+  }
+  // The budget starts at the press, even if a speculative import is already
+  // running. Keep no live press after a timeout, only an explicit retry.
+  let opening, deadline, note, returnFocus;
+  function forget() {
+    point = null;
+    win.clearTimeout(opening);
+    win.clearTimeout(deadline);
+    note?.remove();
+    pending?.controller?.abort();
+    if (pending) lit = null;
+    note = pending = returnFocus = null;
+  }
+  function failed() {
+    const press = pending;
+    forget();
+    if (!press?.read) {
+      if (!ready) retryNumber++;
+      loading?.abort();
+      loading = live = null;
+    }
+    if (!press || signal.aborted || page.hidden || doc.hidden) return;
+    const { anchor, point, invoke, retryable, retried, read, keyboard, intended } = press;
+    const retry = retryable && !retried ? () => {
+      returnFocus?.focus({ preventScroll: true });
+      request(anchor, invoke, { point, retryable, retried: true, read, keyboard, intended });
+    } : null;
+    note = menuNote(anchor, point, true, retry, actions.keepDraft);
+    if (retry && keyboard && keyboard === doc.activeElement) {
+      returnFocus = keyboard;
+      note.querySelector('button').focus({ preventScroll: true });
+    }
+  }
+  function request(anchor, invoke, { point, retryable, retried, read, keyboard, intended, expires = win.performance.now() + 5000 } = {}) {
+    forget();
+    if (!current()) return explain('Checking your access. Try again shortly.');
+    if (!anchor.isConnected) return explain('The list changed. Open actions again.');
+    const press = pending = { anchor, invoke, point, retryable, retried, read, keyboard, intended, expires };
+    press.origin = anchor.getBoundingClientRect();
+    const left = expires - win.performance.now();
+    opening = win.setTimeout(() => { note = menuNote(anchor, point, false); }, Math.max(0, left - 4000));
+    deadline = win.setTimeout(failed, Math.max(0, left));
+    if (!read) return start();
+    // Missing thread openers share the original press's budget, retry and
+    // cancellation rules. Never tear down a working menu module on read failure.
+    press.controller = new AbortController();
+    void read(press.controller.signal).then(item => {
+      if (pending !== press) return;
+      if (win.performance.now() >= expires) return failed();
+      forget();
+      if (current() && !doc.hidden) invoke(press, item);
+    }, () => { if (pending === press) failed(); });
+  }
+  function start() {
+    if (live || loading || note && !pending || signal.aborted) return;
+    const attempt = loading = new AbortController();
+    function mount(module) {
+      if (loading !== attempt || signal.aborted) return;
+      ready = module;
+      if (pending && win.performance.now() >= pending.expires) return failed();
+      try {
+        const scope = AbortSignal.any([signal, attempt.signal]);
+        live = module.mountMenus(page, scope, session, { ...actions, explain, request });
+        if (messages) live.messages(messages, tools);
+        if (topics) live.topics(topics);
+        if (current() && !doc.hidden && lit?.isConnected && !pending) {
+          live.light(lit);
+          if (point && hover.matches && lit.contains(point.target) &&
+              doc.elementFromPoint(point.clientX, point.clientY) === point.target) live.point(point);
+        }
+      } catch {
+        return failed();
+      }
+      // The main thread may have been busy during mount. A queued timer
+      // alone cannot enforce the deadline before the next paint.
+      const press = pending;
+      if (press && win.performance.now() >= press.expires) return failed();
+      forget();
+      loading = null;
+      if (current() && !doc.hidden) {
+        if (press?.anchor.getClientRects().length && !press.anchor.closest('[hidden], [inert]')) {
+          press.invoke(press);
+        }
+      } else if (press) explain('Checking your access. Try again shortly.');
+      lit = messages = topics = tools = null;
+    }
+    if (ready) mount(ready);
+    else void loadMenus().then(mount, async () => {
+      if (loading !== attempt) return;
+      // Keep the original deadline and cancellation while checking the build.
+      // Only a confirmed change can replace Retry with a return to this view.
+      const press = pending;
+      const updated = press?.intended && await session.updated().catch(() => false);
+      if (loading !== attempt) return;
+      if (!updated || pending !== press || !current() || doc.hidden ||
+          win.performance.now() >= press.expires) return failed();
+      forget();
+      retryNumber++;
+      attempt.abort();
+      loading = null;
+      pieceFailed('Menu', signal, press.intended);
+    });
+  }
+  function open(event, key) {
+    if (signal.aborted || page.hidden || event.defaultPrevented) return;
+    const { target, type, clientX, clientY } = event;
+    const rail = target.closest(rails), card = target.closest('.message-card');
+    if (!rail && !card || rail?.hasAttribute('data-conversation')) return;
+    clearNotice();
+    if (session.api.peopleChecking) {
+      event.preventDefault();
+      return explain('Checking your access. Try again shortly.');
+    }
+    if (doc.querySelector('dialog[open]')) {
+      if (rail) {
+        event.preventDefault();
+        explain('A dialog is open. Close it or reload to use actions.');
+      }
+      return;
+    }
+    if (live) return live.invoke(event, key);
+    const identity = () => card?.dataset.id ?? rail?.dataset.topicId ?? threadId(rail);
+    const id = identity(), revision = messages?.get(id)?.revision;
+    event.preventDefault();
+    if (!id) return explain('Open the thread first to use its actions.');
+    const intended = { id, rail: rail?.id, topic: rail?.dataset.topicId, thread: rail?.dataset.threadId };
+    if (intended.topic) Object.assign(intended, actions.topicPlace(rail));
+    if (key === 'reader' && card) intended.name = 'Reader';
+    request(rail ?? card, ({ retried, expires }) => {
+      if (!retried && type === 'keydown' && target !== doc.activeElement) return;
+      if (!target.isConnected || !page.contains(target) || target.closest('[hidden], [inert]') ||
+          identity() !== id || messages?.get(id)?.revision !== revision) {
+        explain('The list changed. Open actions again.');
+        return;
+      }
+      live.invoke({ target, type, clientX, clientY, expires, retried, preventDefault() {} }, key);
+    }, { point: type === 'contextmenu' ? { x: clientX, y: clientY } : null,
+      keyboard: type === 'keydown' ? target : null, retryable: !key, intended });
+  }
+  function pinMenu(anchor, label, pin, valid) {
+    if (!current() || !anchor.isConnected || !valid()) return;
+    if (live) return live.pinMenu(anchor, label, pin, valid);
+    request(anchor, () => {
+      if (anchor.isConnected && valid()) live.pinMenu(anchor, label, pin, valid);
+    }, { intended: { id: pin.id } });
+  }
+  doc.addEventListener('click', event => {
+    const anchor = event.target.closest('[data-attachment-menu]');
+    if (!anchor || event.defaultPrevented || page.dataset.topic !== anchor.dataset.pinTopic) return;
+    event.preventDefault();
+    const { attachmentMenu: kind, pinMessage, pinAttachment } = anchor.dataset;
+    pinMenu(anchor, kind === 'picture' ? 'Picture' : 'File',
+      { kind, id: pinMessage, attachment_id: pinAttachment },
+      () => anchor.dataset.pinMessage === pinMessage && anchor.dataset.pinAttachment === pinAttachment &&
+        anchor.dataset.attachmentMenu === kind);
+  }, { signal });
+  function dismiss() {
+    cancelHold();
+    clearNotice();
+    forget();
+    lit = null;
+    live?.dismiss();
+  }
+  function finish(id, key, source) {
+    if (!id || !current()) return;
+    const row = actions.threadRows.get(source);
+    if (live) return live.finish(id, key, source, row);
+    const prior = messages?.get(id);
+    const focus = selected();
+    request(source ?? doc.getElementById('messages'), () => {
+      if (selected() === focus && (key === 'close-thread' || messages?.get(id) === prior)) live.finish(id, key, source, row);
+    }, { intended: { id } });
+  }
+  const selected = () => doc.getElementById('messages').dataset.threadId;
+  for (const id of ['close-thread', 'held-close-thread']) {
+    doc.getElementById(id).addEventListener('click', () => finish(selected(), 'close-thread'), { signal });
+  }
+  // Escape, a different press or a new editing gesture supersedes the request.
+  function supersede(event) {
+    if (!pending && !note) return;
+    if (event.key !== 'Escape' && (note?.contains(event.target) || event.key === 'Tab' && !pending)) return;
+    const back = event.key === 'Escape' && note?.contains(event.target) && returnFocus;
+    if (event.key === 'Escape') event.preventDefault();
+    forget();
+    if (back) back.focus({ preventScroll: true });
+  }
+  for (const type of ['pointerdown', 'keydown', 'input']) doc.addEventListener(type, supersede, { signal, capture: true });
+  doc.addEventListener('keydown', event => {
+    if (event.key !== 'ArrowRight' || !event.metaKey || event.altKey || event.ctrlKey && event.shiftKey ||
+        event.defaultPrevented || event.isComposing || event.keyCode === 229 || !current() || doc.querySelector('[role=menu]:not([hidden])') ||
+        page.hasAttribute('data-new-thread') || doc.querySelector('dialog[open], [aria-modal=true]:not([hidden])') ||
+        doc.documentElement.matches('.show-team, .show-knowledge, .show-pins, .show-threads') ||
+        event.target.closest('input, textarea, select, [contenteditable], [role=textbox], #outline, #reply')) return;
+    const source = event.target.closest('a[data-thread-id]');
+    const id = source?.dataset.threadId || selected();
+    if (!id) return;
+    event.preventDefault();
+    if (!event.repeat) finish(id, event.shiftKey ? 'mark-done' : event.ctrlKey ? 'aside' : 'close-thread', source);
+  }, { signal, capture: true });
+  const hover = win.matchMedia('(hover: hover) and (pointer: fine)');
+  page.addEventListener('pointermove', event => {
+    if (live) return;
+    point = null;
+    if (!hover.matches || event.pointerType === 'touch' || event.buttons) return;
+    // A stationary pointer won't send the lazy passage listener a second move.
+    const { target, clientX, clientY, pointerType, shiftKey } = event;
+    const card = target.closest('.message-card');
+    if (card && !pending && !note) point = { target, clientX, clientY, pointerType, shiftKey };
+    const changed = lit !== card;
+    lit = card;
+    if (card && changed && !note) start();
+  }, { signal });
+  const cancelPoint = () => { point = null; };
+  for (const type of ['pointerdown', 'pointercancel', 'focusin', 'keydown']) {
+    doc.addEventListener(type, cancelPoint, { signal, capture: true });
+  }
+  win.addEventListener('blur', cancelPoint, { signal });
+  page.addEventListener('pointerleave', () => { lit = point = null; }, { signal });
+  page.addEventListener('focusin', event => {
+    if (live) return;
+    lit = event.target.matches('.message-card') ? event.target : null;
+    if (lit && !note) start();
+  }, { signal });
+  // Ignore momentum events if the anchor is stationary. A delayed menu
+  // must never appear at the old pointer position after scrolling away.
+  doc.addEventListener('scroll', event => {
+    if (point && event.target.contains(point.target)) cancelPoint();
+    if (!pending || !event.target.contains(pending.anchor)) return;
+    const { anchor, origin } = pending;
+    const rect = anchor.getBoundingClientRect();
+    if (rect.left !== origin.left || rect.top !== origin.top) forget();
+  }, { signal, capture: true });
+  win.addEventListener('resize', forget, { signal });
+  doc.addEventListener('visibilitychange', () => { if (doc.hidden) dismiss(); }, { signal });
+  signal.addEventListener('abort', () => { cancelHold(); clearNotice(); forget(); loading = lit = null; }, { once: true });
+  page.addEventListener('click', event => {
+    if (live || event.defaultPrevented || !current()) return;
+    const chip = event.target.closest('.message-reactions button');
+    if (!chip || chip.getAttribute('aria-disabled') === 'true') return;
+    const card = chip.closest('.message-card'), id = card.dataset.id;
+    const item = messages?.get(id), pressed = chip.getAttribute('aria-pressed'), emoji = chip.dataset.emoji;
+    if (!item) return;
+    event.preventDefault();
+    request(card, () => {
+      const next = messages?.get(id);
+      if (next?.revision === item.revision && next.reactions?.version === item.reactions?.version &&
+          chip.isConnected && page.contains(chip) && card.dataset.id === id && chip.dataset.emoji === emoji &&
+          chip.getAttribute('aria-pressed') === pressed && !chip.closest('[hidden], [inert]')) chip.click();
+    }, { intended: { id } });
+  }, { signal });
+  const narrow = win.matchMedia('(max-width: 760px)');
+  let hold, held;
+  function cancelHold() {
+    if (hold) win.clearTimeout(hold.timer);
+    hold = null;
+  }
+  page.addEventListener('pointerdown', event => {
+    cancelHold();
+    held = null;
+    const row = event.target.closest(rails);
+    if (!narrow.matches || !row || row.matches('button, .thread-title-button') || !event.isPrimary || event.button) return;
+    const timer = win.setTimeout(() => {
+      cancelHold();
+      if (!row.isConnected || !narrow.matches) return;
+      held = row;
+      open(event);
+    }, 460);
+    hold = { timer, x: event.clientX, y: event.clientY };
+  }, { signal });
+  doc.addEventListener('pointermove', event => {
+    if (hold && Math.hypot(event.clientX - hold.x, event.clientY - hold.y) > 8) cancelHold();
+  }, { signal, passive: true });
+  for (const type of ['pointerup', 'pointercancel', 'scroll']) doc.addEventListener(type, cancelHold, { signal, capture: true });
+  page.addEventListener('click', event => {
+    if (held?.contains(event.target) && event.detail) {
+      held = null;
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
+    if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    const rail = event.target.closest(rails);
+    if (rail?.matches('[data-thread-choice]')) return open(event, rail.dataset.threadChoice);
+    if (rail?.matches('#thread-more, #held-more, #window-actions')) return open(event);
+    if (!rail || !event.detail) return;
+    if (event.target.closest('.rail-actions')) return open(event);
+  }, { signal, capture: true });
+  // WebKit selects the word under a secondary press before contextmenu.
+  // Respect an earlier selection, and leave native link and text tools alone.
+  let secondary;
+  page.addEventListener('pointerdown', event => {
+    secondary = event.button === 2 && doc.getSelection()?.isCollapsed ? event.target : null;
+  }, { signal });
+  page.addEventListener('contextmenu', event => {
+    if (held?.contains(event.target)) return event.preventDefault();
+    cancelHold();
+    const picked = secondary === event.target;
+    secondary = null;
+    if (!picked && doc.getSelection()?.isCollapsed === false && !event.target.closest(rails) || event.target.closest('input, textarea, select, [contenteditable], .message-words a, .message-link, .md-code, .md-pre')) return;
+    open(event);
+    if (picked && event.defaultPrevented) doc.getSelection()?.removeAllRanges();
+  }, { signal });
+  page.addEventListener('keydown', event => {
+    if (event.defaultPrevented || event.repeat || event.isComposing || event.keyCode === 229 ||
+        event.metaKey || event.ctrlKey || !event.target.matches(rails) && doc.getSelection()?.isCollapsed === false) return;
+    const node = event.target;
+    if (!node.matches(rails + ', .message-actions, .message-card') || node !== doc.activeElement) return;
+    if (!event.altKey && (event.key === 'ContextMenu' || event.shiftKey && event.key === 'F10')) return open(event);
+    if (!node.matches('.message-card') || event.shiftKey) return;
+    if (fileDossierKey(event)) return open(event, 'wiki');
+    if (event.altKey) return;
+    if (event.key === 'Enter' || event.key.toLowerCase() === 'r') open(event, 'reply');
+    if (event.key === ' ') open(event, 'reader');
+  }, { signal });
+  page.addEventListener('keydown', event => {
+    if (live || event.key !== 'Tab' || event.shiftKey || event.defaultPrevented || !current() ||
+        !event.target.matches('.message-card')) return;
+    const card = event.target, id = card.dataset.id;
+    event.preventDefault();
+    request(card, () => {
+      if (doc.activeElement !== card || card.dataset.id !== id) return;
+      live.light(card);
+      card.querySelector('.message-bar button:enabled')?.focus();
+    }, { intended: { id } });
+  }, { signal });
+  if (ready) start();
+  return {
+    start, dismiss,
+    resume(piece, row) {
+      const target = piece.rail || piece.thread ? [...doc.querySelectorAll(rails)].find(node =>
+        piece.rail ? node.id === piece.rail : node.dataset.threadId === piece.thread) : row;
+      if (!target) return;
+      const show = () => {
+        if (!current() || !target.isConnected) return;
+        if (piece.name === 'Reactions') {
+          live.light(target);
+          target.querySelector('[data-action=react]:enabled')?.click();
+        } else live.invoke({ target, type: 'keydown', preventDefault() {} });
+      };
+      if (live) show();
+      else request(target, show, { intended: piece, retryable: true });
+    },
+    pinMenu,
+    more(event, card) {
+      if (live) return live.more(event, card);
+      if (!current() || event.defaultPrevented) return;
+      const { target, currentTarget, type, clientX, clientY } = event;
+      const id = card.dataset.id, revision = messages?.get(id)?.revision;
+      event.preventDefault();
+      request(currentTarget, () => {
+        if (currentTarget.isConnected && card.isConnected && card.dataset.id === id &&
+            messages?.get(id)?.revision === revision) {
+          live.more({ target, currentTarget, type, clientX, clientY, preventDefault() {} }, card);
+        }
+      }, { retryable: true, intended: { id } });
+    },
+    get open() { return !!pending || !!live?.open; },
+    light(card, tapped) {
+      if (live) return live.light(card);
+      lit = card;
+      if (tapped) {
+        const id = card.dataset.id, revision = messages?.get(id)?.revision;
+        request(card, () => {
+          if (card.dataset.id === id && messages?.get(id)?.revision === revision) live.light(card);
+        }, { retryable: true, intended: { id } });
+      }
+    },
+    controls(card, item) {
+      if (live) live.controls(card, item);
+      else initial.chips(card, item);
+    },
+    topics(rows) {
+      if (live) live.topics(rows);
+      else topics = rows;
+    },
+    messages(rows, handlers) {
+      if (live) live.messages(rows, handlers);
+      else { messages = rows; tools = handlers; }
+    },
+  };
+}
+
+const pinKey = pin => JSON.stringify([pin.kind, pin.id, pin.attachment_id]);
+const attachmentPin = kind => kind === 'picture' || kind === 'file';
+
+function pinTarget(topic_id, pin) {
+  switch (pin.kind) {
+    case 'link': return { topic_id, link_seq: Number(pin.id) };
+    case 'wiki_page': return { topic_id, page_id: pin.id };
+    case 'page': return { topic_id, item_id: pin.id };
+    default: return { topic_id, message_id: pin.id, ...(attachmentPin(pin.kind) && { attachment_id: pin.attachment_id }) };
+  }
+}
+
+function attachmentToPin(messageId, attachment) {
+  return { kind: attachment.inline === true && isPictureAttachment(attachment) ? 'picture' : 'file', id: messageId, attachment_id: attachment.id };
+}
+
+function pinIsSaved(pins, pin) {
+  return pins.some(saved => saved.kind === pin.kind && saved.id === pin.id && (saved.attachment_id ?? null) === (pin.attachment_id ?? null));
+}
+
+function attachmentMenu(doc, item, attachment) {
+  if (item.whisper || item.withdrawal || item.acts?.trashed || item.stack_position?.trashed) return null;
+  const pin = attachmentToPin(item.id, attachment), title = pin.kind === 'picture' ? 'Picture' : 'File';
+  const button = doc.createElement('button');
+  button.type = 'button';
+  button.className = 'pin-piece-menu';
+  button.textContent = '⋯';
+  button.setAttribute('aria-label', title + ' menu for ' + (attachment.name || title.toLowerCase()));
+  button.setAttribute('aria-haspopup', 'menu');
+  button.dataset.pinKind = pin.kind;
+  button.dataset.attachmentMenu = pin.kind;
+  button.dataset.pinMessage = item.id;
+  button.dataset.pinAttachment = pin.attachment_id;
+  button.dataset.pinTopic = item.topic_id;
+  return button;
+}
+
+const savedPinSummaries = new WeakMap();
+
+// Core receipts identify the operation but carry no ordering field.
+// Stamp the first send, keeping retries of that operation in their place.
+const attempts = new WeakMap();
+let lastAttempt = 0;
+function pinAttempt(request) {
+  if (!attempts.has(request)) attempts.set(request, ++lastAttempt);
+  return attempts.get(request);
+}
+
+function pinTime(pin, doc) {
+  const stamp = pin.edited_ms ?? (pin.kind === 'message' ? pin.sent_ms : null);
+  if (!Number.isSafeInteger(stamp)) return null;
+  const time = spokenNode(stamp, 'short', doc);
+  time.title = (pin.edited_ms == null ? 'Sent ' : 'Edited ') + new Date(stamp).toLocaleString();
+  return time;
+}
+
+// Delete retired keys first. Removing one pin must not detach the next
+// button (and its focus), or move a retained iframe through the document.
+function syncPins(parent, pieces, patch) {
+  const rows = new Map([...parent.children].map(row => [row.dataset.pin, row]));
+  const keys = new Set(pieces.map(pinKey));
+  for (const [key, row] of rows) if (!keys.has(key)) row.remove();
+  let next = parent.firstElementChild;
+  for (const pin of pieces) {
+    const key = pinKey(pin), row = patch(pin, rows.get(key));
+    if (row !== next) {
+      row.dataset.pin = key;
+      parent.insertBefore(row, next);
+    }
+    next = row.nextElementSibling;
+  }
+}
+
+function pinHeading(row, name, pin) {
+  const title = pin.title || (pin.gone ? 'Link removed' : 'Pinned piece');
+  if (name.textContent !== title) name.textContent = title;
+  const old = row.querySelector('time'), time = pinTime(pin, row.ownerDocument);
+  if (!time) old?.remove();
+  else if (!old) row.append(time);
+  else if (old.dateTime !== time.dateTime || old.title !== time.title) old.replaceWith(time);
+}
+
+function syncPinRows(list, pieces, previousPieces) {
+  const previous = new Map(previousPieces?.map(pin => [pinKey(pin), pin]));
+  let changed = previousPieces?.length !== pieces.length;
+  syncPins(list, pieces, (pin, row) => {
+    const old = row && previous.get(pinKey(pin));
+    if (!row) {
+      row = list.ownerDocument.createElement('button');
+      row.type = 'button';
+      row.className = 'pin-row';
+      row.append(list.ownerDocument.createElement('span'));
+    }
+    if (!old || old.title !== pin.title || old.gone !== pin.gone ||
+        old.sent_ms !== pin.sent_ms || old.edited_ms !== pin.edited_ms) {
+      pinHeading(row, row.firstElementChild, pin);
+      changed = true;
+    }
+    return row;
+  });
+  return changed;
+}
+
+function restorePinSummary(page, session, topicId) {
+  if (session.api.peopleChecking || page.hidden || session.windowView) return;
+  const pieces = savedPinSummaries.get(session)?.get(topicId);
+  if (!pieces?.length) return;
+  const doc = page.ownerDocument;
+  const list = doc.getElementById('pins-list'), rail = doc.getElementById('pins-rail'), entry = doc.getElementById('open-pins');
+  list.hidden = false;
+  syncPinRows(list, pieces);
+  rail.hidden = !window.matchMedia('(min-width: 1200px)').matches;
+  entry.hidden = false;
+  entry.textContent = 'Pinned ' + pieces.length;
+}
+
+function clearRenderedPins(page) {
+  const doc = page.ownerDocument;
+  const rail = doc.getElementById('pins-rail'), entry = doc.getElementById('open-pins');
+  rail.hidden = entry.hidden = true;
+  rail.style.minHeight = '';
+  entry.textContent = 'Pinned';
+  doc.getElementById('pins-list').replaceChildren();
+}
+
+function clearPinSummaries(page, session) {
+  savedPinSummaries.delete(session);
+  clearRenderedPins(page);
+}
+
+// The rail needs only the summary. Keep body readers and media out of the
+// first visit, even when the desktop has room to show every saved pin.
+function offerPins(page, signal, session, actions) {
+  const { topicId, dismissMenus, cancelPendingSearch, place } = actions;
+  const { api, bootstrap } = session, doc = page.ownerDocument;
+  const get = id => doc.getElementById(id);
+  const rail = get('pins-rail'), list = get('pins-list'), entry = get('open-pins');
+  const small = rail.querySelector('[data-pins=small]'), large = rail.querySelector('[data-pins=large]');
+  const tabs = page.querySelector('#topic-views .topic-tabs'), feed = tabs.querySelector('.open-feed');
+  list.hidden = false;
+  const desktop = window.matchMedia('(min-width: 1200px)');
+  small.setAttribute('aria-expanded', 'true');
+  const current = () => !signal.aborted && !api.peopleChecking && !page.hidden && page.dataset.topic === topicId;
+  let summary = savedPinSummaries.get(session)?.get(topicId);
+  let reading, owner, selected, view, afterClose, opener, undo, lastRemoval;
+
+  async function savePin(pin, pinned) {
+    const menus = await loadMenus();
+    return menus.writePin(session, signal, current, topicId, pin, pinned);
+  }
+
+  function focusTopic() {
+    const controls = [opener, get('thread-title'), get('new-thread'), feed];
+    const focus = controls.find(node => node?.getClientRects().length && !node.disabled &&
+      !node.closest('[hidden], [inert]') && getComputedStyle(node).visibility === 'visible');
+    if (focus) focus.focus({ preventScroll: true });
+    else {
+      tabs.tabIndex = -1;
+      tabs.focus({ preventScroll: true });
+    }
+  }
+
+  function layout() {
+    const count = summary?.length ?? 0;
+    const held = !count && (reserved || undo?.height);
+    const hideRail = !desktop.matches || (!count && !held);
+    const hideTab = !count && !owner;
+    const focused = doc.activeElement;
+    const paint = () => {
+      rail.hidden = hideRail;
+      entry.hidden = hideTab;
+      rail.style.minHeight = held ? held + 'px' : '';
+      entry.textContent = count ? 'Pinned ' + count : 'Pinned';
+    };
+    if (entry.hidden !== hideTab && !owner) place.paint(paint);
+    else paint();
+    if (hideRail && rail.contains(focused) || hideTab && entry === focused) focusTopic();
+  }
+
+  async function offerUndo(pin) {
+    undo?.dismiss?.();
+    const ticket = undo = { height: rail.hidden ? 0 : rail.getBoundingClientRect().height };
+    const finish = () => {
+      if (undo !== ticket) return;
+      undo = null;
+      if (current()) layout();
+    };
+    try {
+      const { showPinUndo } = await loadMenus();
+      if (!current() || undo !== ticket) return;
+      ticket.dismiss = showPinUndo(doc, async () => {
+        try {
+          if (undo === ticket && await savePin(pin, true)) ticket.dismiss();
+        } catch (error) {
+          if (current()) get('reader-status').textContent = error.message;
+        }
+      }, finish);
+    } catch { finish(); }
+  }
+
+  const dirty = new Set();
+  const notebookIds = new Set(summary?.filter(pin => pin.kind === 'page').map(pin => pin.id));
+  let refusedThrough = 0;
+  const confirmedAt = new Map();
+
+  // Both the pin rail above the threads and the marks inside them can
+  // move a pressed row. Let the click land before applying a late read.
+  let press, release, releaseTimer, reserved;
+  function endPress() {
+    clearTimeout(releaseTimer);
+    release?.();
+    press = release = null;
+  }
+  page.addEventListener('pointerdown', event => {
+    if (!event.isPrimary) return;
+    clearTimeout(releaseTimer);
+    if (!event.target.closest('#current-thread, a[data-thread-id]')) return endPress();
+    press ??= new Promise(resolve => { release = resolve; });
+  }, { signal, capture: true });
+  for (const type of ['pointerup', 'pointercancel']) doc.addEventListener(type, event => {
+    if (press && event.isPrimary) releaseTimer = setTimeout(endPress, 0);
+  }, { signal, capture: true });
+  window.addEventListener('blur', endPress, { signal });
+  signal.addEventListener('abort', endPress, { once: true });
+
+  const markThreads = pieces => rail.dispatchEvent(new CustomEvent('thread-pins', { detail: pieces }));
+  // Keep the thread badges in step with the restored rail while the next read is pending.
+  if (summary?.length && current()) markThreads(summary);
+
+  let timer;
+  function refresh(hits) {
+    if (!current()) return;
+    for (const kind of hits) dirty.add(kind);
+    if (timer) return;
+    timer = setTimeout(() => {
+      timer = null;
+      if (current()) void readSummary(true, true).catch(() => {});
+    }, 100);
+  }
+
+  function paint(pieces) {
+    const removed = lastRemoval;
+    lastRemoval = null;
+    if (!pieces.length && removed) void offerUndo(removed);
+    const changed = syncPinRows(list, pieces, summary);
+    // A deleted page is absent from the summary but can be restored
+    // under its saved identity. Remember only IDs, for this visit.
+    for (const pin of pieces) if (pin.kind === 'page') notebookIds.add(pin.id);
+    summary = pieces;
+    let topics = savedPinSummaries.get(session);
+    if (!topics) savedPinSummaries.set(session, topics = new Map());
+    topics.set(topicId, pieces);
+    markThreads(pieces);
+    layout();
+    if (changed) rail.dispatchEvent(new Event('pins-layout'));
+    view?.update(pieces, dirty);
+  }
+  // A refusal must clear every pin immediately, even during a press.
+  // Keep only the space the rail and marked links occupied until release.
+  function reserveSpace() {
+    if (!press || !summary?.length) return;
+    reserved = !rail.hidden && rail.getBoundingClientRect().height;
+    const rows = [rail, list];
+    for (const mark of page.querySelectorAll('.thread-pin')) {
+      rows.push(mark.closest('#current-thread, a[data-thread-id]'));
+    }
+    // The rail has already shrunk. A rounded CSS height followed by a
+    // second flex pass can move the pressed thread before its click.
+    const shrink = rail.style.flexShrink;
+    const sizes = rows.map(row => [row, row.style.height,
+      row === rail ? rail.getBoundingClientRect().height + 'px' : getComputedStyle(row).height]);
+    rail.style.flexShrink = '0';
+    for (const [row, , height] of sizes) row.style.height = height;
+    void press.then(() => {
+      for (const [row, original] of sizes) row.style.height = original;
+      rail.style.flexShrink = shrink;
+      reserved = null;
+      if (current()) layout();
+    });
+  }
+
+  function readSummary(fresh = false, background = false) {
+    if (reading && !fresh) return reading;
+    clearTimeout(timer);
+    timer = null;
+    const pending = api.view('topic_pins', { topic_id: topicId },
+      { signal, readClass: owner && !background ? undefined : 'background', whileBusy: current }).then(async answer => {
+      if (press) await press;
+      if (!current()) return;
+      if (reading !== pending) return reading;
+      const result = checkedView(answer, bootstrap.instance_id);
+      if (result.topic_id !== topicId || !Array.isArray(result.pins)) throw Error('Couldn’t verify pinned pieces.');
+      paint(result.pins);
+      if (!timer) dirty.clear();
+    }).catch(error => {
+      // The first opening may be waiting on a rail request superseded
+      // by a live refresh. Only the current request can fail that open.
+      if (reading === pending) {
+        // A refused read retires every saved row and body. A transient
+        // failure cannot undo a confirmed change or move existing rows.
+        if (current() && (error.status === 403 || error.details?.error?.code === 'FORBIDDEN')) {
+          refusedThrough = lastAttempt;
+          confirmedAt.clear();
+          notebookIds.clear();
+          lastRemoval = null;
+          reserveSpace();
+          undo?.dismiss?.();
+          paint([]);
+        }
+        throw error;
+      }
+      return reading;
+    }).finally(() => { if (reading === pending) reading = null; });
+    return reading = pending;
+  }
+
+  // Both command paths call this only after verifying the receipt.
+  // Use the visible piece until the next summary supplies full metadata.
+  function confirmed(pin, pinned, order, changed) {
+    const key = pinKey(pin);
+    if (!current() || !(order > (confirmedAt.get(key) ?? refusedThrough))) return;
+    confirmedAt.set(key, order);
+    function apply() {
+      if (!current() || confirmedAt.get(key) !== order) return;
+      if (pinned) lastRemoval = null;
+      else if (changed) lastRemoval = pin;
+      const pieces = summary ?? [];
+      const index = pieces.findIndex(piece => pinKey(piece) === key);
+      if (pinned && index < 0) paint([...pieces, pin]);
+      if (!pinned && index >= 0) paint(pieces.filter((_, i) => i !== index));
+    }
+    if (press) void press.then(apply);
+    else apply();
+    void readSummary(true).catch(() => {});
+  }
+
+  function hide() {
+    if (!owner) return;
+    owner.abort();
+    owner = null;
+    cancelPendingSearch();
+    view?.hide();
+    if (current()) layout();
+    entry.removeAttribute('aria-busy');
+    const resume = afterClose;
+    afterClose = null;
+    if (!signal.aborted) {
+      focusTopic();
+      resume?.();
+    }
+  }
+  function close(then) {
+    if (!owner || afterClose) return;
+    afterClose = then ?? (() => {});
+    if (history.state?.clewPins) history.back();
+    else hide();
+  }
+  async function open(key, { restore = false, focusTitle = false, from } = {}) {
+    if (!current()) return;
+    if (owner) {
+      if (!key || afterClose) return;
+      selected = key;
+      if (history.state?.clewPins) {
+        try { history.replaceState({ ...history.state, clewPins: { key } }, ''); }
+        catch { /* The current page still honors the selection. */ }
+      }
+      view?.focus(key);
+      return;
+    }
+    selected = key;
+    opener = from ?? doc.activeElement;
+    const visit = owner = new AbortController();
+    layout();
+    cancelPendingSearch();
+    dismissMenus();
+    if (!restore) {
+      try { history.pushState({ ...history.state, clewPins: { key } }, ''); }
+      catch { /* Feed and Escape still work without a history entry. */ }
+    }
+    entry.setAttribute('aria-busy', 'true');
+    try {
+      if (!view) {
+        const module = await import('./pinned-pieces.mjs');
+        await module.loadStyle(doc);
+        if (owner !== visit) return;
+        if (!current()) return close();
+        view = module.mountPins({ ...actions, page, signal, session, current, entry, tabs, close,
+          savePin, searchSignal: () => owner.signal });
+      }
+      view.show(summary, { focusTitle });
+      if (summary) {
+        if (selected) view.focus(selected);
+        // Never let a late refresh move focus or close the cached page.
+        void readSummary(false, true).catch(() => {});
+      } else {
+        await readSummary();
+        if (owner !== visit) return;
+        if (!summary) throw Error('Couldn’t confirm pinned pieces.');
+        if (selected) view.focus(selected);
+      }
+    } catch {
+      if (owner === visit) {
+        const key = selected;
+        close(() => pieceFailed('Pinned', signal, { key }));
+      }
+    } finally {
+      if (owner === visit) entry.removeAttribute('aria-busy');
+    }
+  }
+
+  for (const button of [entry, large]) button.addEventListener('click', () => void open(undefined, { from: button }), { signal });
+  list.addEventListener('click', event => {
+    const row = event.target.closest('.pin-row');
+    if (row) void open(row.dataset.pin, { from: row });
+  }, { signal });
+  small.addEventListener('click', () => {
+    list.hidden = !list.hidden;
+    small.setAttribute('aria-expanded', String(!list.hidden));
+    if (!list.hidden && !summary) void readSummary().catch(() => {});
+    rail.dispatchEvent(new Event('pins-layout'));
+  }, { signal });
+  feed.addEventListener('click', () => { if (owner) close(); }, { signal });
+  page.addEventListener('click', event => {
+    if (!owner || event.defaultPrevented) return;
+    const button = event.target.closest('#thread-heading button, button.open-team, button[data-knowledge]');
+    if (!button) return;
+    event.preventDefault();
+    event.stopPropagation();
+    close(() => button.click());
+  }, { capture: true, signal });
+  doc.addEventListener('keydown', event => {
+    if (!owner || event.defaultPrevented || event.isComposing || event.key !== 'Escape' ||
+        doc.querySelector('dialog[open]') || event.target.closest('.fold-menu')) return;
+    event.preventDefault();
+    close();
+  }, { signal });
+  window.addEventListener('clew:pins', event => {
+    if (!current() || event.detail !== topicId) return;
+    const change = event.pinChange;
+    if (change) confirmed(change.pin, change.pinned, change.order, change.changed);
+    else void readSummary(true).catch(() => {});
+  }, { signal });
+  desktop.addEventListener('change', layout, { signal });
+  const cancel = afterPaint(window, () => {
+    if (current()) void readSummary().catch(() => {});
+  });
+  signal.addEventListener('abort', () => {
+    cancel();
+    clearTimeout(timer);
+    undo?.dismiss?.();
+    hide();
+  }, { once: true });
+  // Topic Notebook changes name the page. A linked wiki fact can
+  // identify only its workspace, even on the private change cursor.
+  function watches(item) {
+    const { resource_kind: kind, resource_id: id } = item;
+    if (!['memory', 'knowledge_page', 'linked_knowledge'].includes(kind)) return false;
+    if (!summary && reading) {
+      // The opening snapshot might predate this page change. Check its
+      // identity once we know which pages the reader actually pinned.
+      void reading.then(() => {
+        if (summary && current() && watches(item)) refresh([kind]);
+      }).catch(() => {});
+      return false;
+    }
+    if (kind === 'memory') return notebookIds.has(id);
+    if (kind === 'knowledge_page') return summary?.some(pin => pin.kind === 'wiki_page' && pin.id === id);
+    if (kind === 'linked_knowledge' && id === actions.workspaceId) return summary?.some(pin => pin.kind === 'wiki_page');
+    return false;
+  }
+  return { open, refresh, watches, updateTopic: () => view?.updateTopic(), authorityChanged() {
+    refusedThrough = lastAttempt;
+    confirmedAt.clear();
+    markThreads([]);
+    reading = summary = lastRemoval = undefined;
+    clearTimeout(timer);
+    timer = null;
+    dirty.clear();
+    notebookIds.clear();
+    undo?.dismiss?.();
+    undo = null;
+    layout();
+    rail.dispatchEvent(new Event('pins-layout'));
+    view?.update([]);
+    void api.waitForPeople(signal).then(() => {
+      if (current()) return readSummary();
+    }).catch(() => {});
+  }, restoreEntry() {
+    if (history.state?.clewPins) void open(history.state.clewPins.key, { restore: true });
+    else if (owner) hide();
+    else return false;
+    return true;
+  } };
+}
+
+// The form belongs to the selected outcome, which can differ from the
+// conversation in the reader. Only a confirmed topic goes through navigate.
+function mountNewTopic(session, signal, openTopic, refresh) {
+  const button = document.getElementById('new-topic'), form = document.getElementById('topic-form');
+  const field = document.getElementById('topic-name'), choices = form.elements.kind;
+  const submit = form.querySelector('button'), note = form.querySelector('[role=status]');
+  const pending = new Map();
+  let workspace, active;
+
+  function dismiss(restore = false) {
+    active = null;
+    form.hidden = true;
+    button.setAttribute('aria-expanded', 'false');
+    form.reset();
+    if (restore) button.focus({ preventScroll: true });
+  }
+  function paint() {
+    field.placeholder = choices.value === 'topic' ? 'Topic name' : 'Folder name';
+    field.setAttribute('aria-label', field.placeholder);
+    // An uncertain request may have committed. Confirm it before accepting
+    // a different name, even after switching outcomes and coming back.
+    field.readOnly = Boolean(active?.busy || active?.send);
+    for (const radio of choices) radio.disabled = field.readOnly;
+    submit.disabled = Boolean(active?.busy) || !field.value.trim();
+    submit.textContent = active?.busy ? 'Creating…' : active?.error ? 'Retry' : 'Create';
+    note.textContent = active?.error || '';
+  }
+  button.addEventListener('click', () => {
+    if (!form.hidden) return dismiss(true);
+    active = pending.get(workspace);
+    field.value = active?.name ?? '';
+    choices.value = active?.folder ? 'folder' : 'topic';
+    paint();
+    form.hidden = false;
+    button.setAttribute('aria-expanded', 'true');
+    field.focus({ preventScroll: true });
+  }, { signal });
+  form.addEventListener('input', () => {
+    if (!field.readOnly) active = null;
+    paint();
+  }, { signal });
+  form.addEventListener('keydown', event => {
+    if (event.isComposing || event.keyCode === 229) return;
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      dismiss(true);
+    } else if (event.key === 'Enter' && event.repeat) event.preventDefault();
+  }, { signal });
+  form.addEventListener('submit', async event => {
+    event.preventDefault();
+    const name = field.value.trim();
+    if (!workspace || form.hidden || active?.busy || !name) return;
+    const attempt = active ??= { workspace, name, folder: choices.value === 'folder' };
+    pending.set(workspace, attempt);
+    attempt.busy = true;
+    attempt.error = '';
+    paint();
+    let id;
+    try {
+      if (!attempt.send) {
+        const { creation } = await import('./create.mjs');
+        attempt.send = creation(session, signal, attempt);
+      }
+      id = await attempt.send();
+    } catch (error) {
+      if (signal.aborted) return;
+      attempt.busy = false;
+      if (!attempt.send && active === attempt) pieceFailed('New topic', signal, {
+        workspace, folder: attempt.folder, nameDraft: attempt.name,
+      });
+      if (error.refused || !attempt.send) {
+        pending.delete(attempt.workspace);
+        attempt.send = null;
+        attempt.error = 'Couldn’t create it. Check the name and try again.';
+      } else attempt.error = 'Creation not confirmed. Retry to check.';
+      if (active === attempt) paint();
+      return;
+    }
+    pending.delete(attempt.workspace);
+    if (signal.aborted || workspace !== attempt.workspace) return;
+    void refresh();
+    if (active !== attempt) return;
+    dismiss(attempt.folder);
+    if (!attempt.folder) openTopic(id);
+  }, { signal });
+  return {
+    dismiss,
+    workspace(id) {
+      if (id === workspace) return;
+      dismiss();
+      workspace = id;
+      button.hidden = !id;
+    },
+    restore(piece) {
+      if (!workspace || workspace !== piece.workspace || !form.hidden) return;
+      if (matchMedia('(max-width: 1199px)').matches) document.querySelector('#phone-nav [aria-controls=topic-panel]').click();
+      button.click();
+      field.value = piece.nameDraft;
+      choices.value = piece.folder ? 'folder' : 'topic';
+      paint();
+    },
+  };
+}
+
+// The order a person keeps their outcomes in, and each outcome's topics
+// (docs/outline-order.md). Core keeps it for them alone (outline.order_set)
+// and hands it back on every outcome list and topic list (`order`). What the
+// outline shows is worked out here, from what Core lists and what the person
+// placed:
+//
+// - what they placed keeps their order;
+// - what they never placed goes where it goes today relative to the rest:
+//   right after whatever Core lists just before it (or first, when nothing
+//   is), so a new outcome or topic never moves the placed ones around;
+// - what Core no longer lists (gone, left, archived out of the list) simply
+//   drops out, and an id this page does not know is passed over.
+//
+// Nothing else moves a row: only the person's own move changes the order.
+
+// Ids in the order to show: saved ones first in their order, each unplaced
+// one right after the one listed before it.
+function placeIn(listed, saved = []) {
+  const present = new Set(listed), seen = new Set(), out = [];
+  for (const id of saved) if (present.has(id) && !seen.has(id)) { out.push(id); seen.add(id); }
+  if (!out.length) return [...listed];
+  let previous = null;
+  for (const id of listed) {
+    if (!seen.has(id)) { out.splice(previous === null ? 0 : out.indexOf(previous) + 1, 0, id); seen.add(id); }
+    previous = id;
+  }
+  return out;
+}
+
+// Once folders have personal ranks, a newly arrived topic has no preceding
+// topic to attach to. Keep that leading run ahead of the mixed order.
+function placeLevel(folders, topics, saved) {
+  if (folders.length && saved.length) {
+    const placed = new Set(saved);
+    if (folders.some(id => placed.has(id))) {
+      const firstPlacedTopic = topics.findIndex(id => placed.has(id));
+      const arrivals = firstPlacedTopic === -1 ? topics.length : firstPlacedTopic;
+      return placeIn([...topics.slice(0, arrivals), ...folders, ...topics.slice(arrivals)], saved);
+    }
+  }
+  return placeIn([...folders, ...topics], saved);
+}
+
+// Items (each with an id) in the order to show.
+function arrangeItems(items, saved) {
+  const byId = new Map(items.map(item => [item.id, item]));
+  return placeIn(items.map(item => item.id), saved).map(id => byId.get(id));
+}
+
+// The order shown after moving id one place (delta -1 up, +1 down), or null
+// when it cannot move that way. visible: the ids on screen, when some are not
+// (only what is new is shown, say): id then trades places with the next one
+// on screen, and those out of sight between stay where they are.
+function moved(shown, id, delta, visible = null) {
+  const at = shown.indexOf(id);
+  if (at < 0 || ![-1, 1].includes(delta)) return null;
+  let to = at + delta;
+  while (visible && to >= 0 && to < shown.length && !visible.has(shown[to])) to += delta;
+  if (to < 0 || to >= shown.length) return null;
+  const next = [...shown];
+  [next[at], next[to]] = [next[to], next[at]];
+  return next;
+}
+
+// What to save once the person has placed what is shown: everything shown,
+// in its order, and what an earlier save placed that is not shown here (a
+// page not loaded on this device, say) kept after the place it had, at most
+// max places in all.
+function toSave(previous, shown, max = 500) {
+  const kept = new Set(shown), listed = [...previous, ...shown.filter(id => !previous.includes(id))];
+  const whole = placeIn(listed, shown);
+  // Over the bound, what this page does not show goes first, then the end of the list.
+  return whole.length <= max ? whole : [...whole.filter(id => kept.has(id)), ...whole.filter(id => !kept.has(id))].slice(0, max);
+}
+
+// The order Core sent, or null when it sent none (an older Core). A shape
+// with more than it knows is read for what it knows; one it cannot read is
+// refused, as the rest of the list would be.
+function orderOf(answer, allowLevel = false) {
+  if (!answer || !Object.hasOwn(answer, 'order')) return null;
+  const order = answer.order;
+  const invalid = () => { throw Error('The saved order could not be confirmed.'); };
+  if (!order || !Number.isSafeInteger(order.revision) || order.revision < 0) invalid();
+  if (allowLevel && Object.hasOwn(order, 'entries')) {
+    if (!Array.isArray(order.entries) || !order.entries.every(entry => ['folder', 'topic'].includes(entry?.kind) &&
+        typeof entry.id === 'string' && entry.id)) invalid();
+    const ids = order.entries.map(({ kind, id }) => rowKey(kind, id));
+    if (new Set(ids).size !== ids.length) invalid();
+    return { ids, revision: order.revision, level: true };
+  }
+  if (!Array.isArray(order.ids) || !order.ids.every(id => typeof id === 'string' && id)) invalid();
+  return { ids: [...order.ids], revision: order.revision };
+}
+
+const rowKey = (kind, id) => `${kind}:${id}`;
+
+// One WebSocket from the server that names each new commit number as soon as
+// it is saved. It carries no records: whoever listens reads the views it shows.
+// While it is down, listeners fall back to their own schedule. A WebSocket
+// rather than a streamed fetch, because the browser keeps WebSockets apart from
+// its few HTTP connections per host: open pages never queue reads behind it.
+const timers = { setTimeout: (f, ms) => setTimeout(f, ms), clearTimeout: t => clearTimeout(t) };
+const PROTOCOL = 'theseus-live.v1';
+const LONGEST_WAIT = 30000;
+
+function liveOffered(bootstrap) {
+  const live = bootstrap?.transport?.live;
+  return live?.version === 2 && live.path === '/api/live' && live.protocol === PROTOCOL;
+}
+
+function refreshesContent(event) {
+  return event.kind === 'commit' ? event.contentChanged !== false : event.state === 'live' && !event.initial;
+}
+
+function refreshesReading(event) {
+  return event.kind === 'commit' && event.readingChanged === true;
+}
+
+class Live {
+  constructor({ token, initialSeq = null, socket = (url, protocols) => new WebSocket(url, protocols), origin = globalThis.location?.origin,
+    timers: clock = timers, random = Math.random, now = () => Date.now(), renewing }) {
+    Object.assign(this, { token, initialSeq, socket, origin, timers: clock, random, now, renewing });
+    this.listeners = new Set();
+    this.connected = false; this.seq = null; this.state = 'idle';
+    this.browserVersions = this.forYouVersion = null;
+    this.failures = 0; this.timer = null; this.current = null; this.stopped = false; this.opened = 0;
+  }
+  // listener({ kind: 'commit', seq, health }) on each new number, and
+  // listener({ kind: 'state', state }) with 'live' or 'down'; 'live' also names
+  // the number the feed came back with, and health. health is what is red at
+  // that commit, {red, seq}, when the server sends it (docs/health.md), else
+  // undefined.
+  // listener({ kind: 'refused' }) when a socket ends before its first number.
+  listen(listener) { this.listeners.add(listener); return () => this.listeners.delete(listener); }
+  emit(event) { for (const listener of [...this.listeners]) listener(event); }
+  // A save and its socket announcement can arrive in either order. Only
+  // this tab has the opt-in response. A second write, gap or reconnect
+  // discards the match and delivers any waiting announcement normally.
+  beginDraft() {
+    this.cancelDraft();
+    if (!this.connected || !this.forYouVersion || !Number.isSafeInteger(this.seq)) return;
+    const pending = this.draftEcho = { seq: this.seq + 1 };
+    return seq => {
+      if (this.draftEcho !== pending) return;
+      if (seq !== pending.seq) this.cancelDraft();
+      else {
+        pending.confirmed = true;
+        if (pending.event) this.finishDraft();
+      }
+    };
+  }
+  cancelDraft() { this.finishDraft(false); }
+  finishDraft(confirmed = true) {
+    const pending = this.draftEcho;
+    this.draftEcho = null;
+    if (!pending?.event) return;
+    if (pending.timer !== undefined) this.timers.clearTimeout(pending.timer);
+    this.emit(confirmed && pending.confirmed ? { ...pending.event, contentChanged: false } : pending.event);
+  }
+  announce(event) {
+    const pending = this.draftEcho;
+    if (!pending || pending.seq !== event.seq || this.browserVersions?.content !== event.seq ||
+        !event.contentChanged || event.readingChanged !== false || event.forYouChanged !== false) {
+      this.cancelDraft();
+      this.emit(event);
+      return;
+    }
+    pending.event = event;
+    if (pending.confirmed) this.finishDraft();
+    else pending.timer = this.timers.setTimeout(() => this.cancelDraft(), 150);
+  }
+  contentCurrentAt(seq) {
+    return this.connected && Number.isSafeInteger(seq) && seq <= this.seq &&
+      (this.browserVersions?.content ?? this.seq) <= seq;
+  }
+  setState(state, detail = {}) {
+    if (state !== 'live') this.cancelDraft();
+    this.connected = state === 'live';
+    if (!this.connected) this.forYouVersion = null;
+    if (state !== this.state) { this.state = state; this.emit({ kind: 'state', state, ...detail }); }
+  }
+  start() {
+    if (this.stopped || this.current) return;
+    if (this.timer !== null) { this.timers.clearTimeout(this.timer); this.timer = null; }
+    const url = new URL('/api/live', this.origin); url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
+    let socket;
+    try { socket = this.socket(url.href, [PROTOCOL, `bearer.${this.token}`]); }
+    catch { this.retry(false); return; }
+    this.opened++;
+    // clean: the socket said the server stopped, as a restart does, or closed
+    // after announcing a commit or after staying up as long as the longest
+    // wait (a quiet instance announces nothing after the first number).
+    // Anything else (refused, unreadable, the feed ended for another reason,
+    // or closed soon after only its first number) backs off, so a broken feed
+    // is not asked in a loop.
+    const attempt = this.current = { socket, lines: 0, clean: false, done: false, started: this.now() };
+    const finish = () => {
+      if (attempt.done) return;
+      attempt.done = true;
+      if (this.current === attempt) this.current = null;
+      socket.onmessage = socket.onclose = socket.onerror = null;
+      // Leave nothing open behind a socket this page has stopped listening to.
+      try { socket.close(); } catch { /* already closing */ }
+      if (this.stopped) return;
+      if (attempt.lines && this.now() - attempt.started >= LONGEST_WAIT) this.downAt = null;
+      this.retry(attempt.clean, attempt.serverStopped);
+      // Ended before its first number: refused, or the server is not there.
+      // A restarted server refuses the page's old session, so whoever holds
+      // the session hears it and may renew it (then wake() tries at once).
+      if (!attempt.lines) this.emit({ kind: 'refused' });
+    };
+    socket.onmessage = event => {
+      let message = null;
+      try { message = typeof event.data === 'string' ? JSON.parse(event.data) : null; } catch { /* unreadable: below */ }
+      if (Number.isSafeInteger(message?.seq) && message.seq >= 0) {
+        if (this.draftEcho?.event) this.cancelDraft();
+        // A socket that went on to announce a commit has worked, so a later
+        // ending backs off from one second again. One that ends after only its
+        // first number keeps counting, so a broken feed is not asked in a loop.
+        if (++attempt.lines === 2) { this.failures = 0; this.downAt = null; }
+        const said = message.health === undefined ? { seq: message.seq } : { seq: message.seq, health: message.health };
+        if (message.attention !== undefined) said.attention = message.attention;
+        if (typeof message.outcomes === 'string' && message.outcomes.length <= 64) {
+          this.outcomes = message.outcomes; said.outcomes = message.outcomes;
+        }
+        const next = message.browser_versions;
+        const first = this.seq === null;
+        const through = first ? this.initialSeq : this.seq;
+        const known = Number.isSafeInteger(through) && through <= message.seq;
+        if (next && [next.content, next.reading].every(value => Number.isSafeInteger(value) && value >= 0 && value <= message.seq)) {
+          const previous = this.browserVersions;
+          said.initial = first;
+          // The bootstrap sample predates the page views. A legacy frame
+          // already asked them to refresh. Neither covers a later change.
+          said.contentChanged = previous ? next.content !== previous.content : !known || next.content > through;
+          said.readingChanged = previous ? next.reading !== previous.reading : known && next.reading > through;
+          // Only reuse reads within one uninterrupted, stamped stream.
+          // A later unrelated commit carries the last possible arrival,
+          // including when the socket skipped intermediate frames.
+          const stamp = next.for_you;
+          if (Number.isSafeInteger(stamp) && stamp >= 0 && stamp <= next.content) {
+            said.forYouChanged = !this.forYouVersion || previous?.for_you !== stamp;
+            if (said.forYouChanged || said.readingChanged) this.forYouVersion = {};
+          } else this.forYouVersion = null;
+          this.browserVersions = next;
+        } else {
+          this.browserVersions = this.forYouVersion = null;
+          if (first && through === message.seq) Object.assign(said, { initial: true, contentChanged: false });
+        }
+        this.setState('live', said);
+        if (message.seq !== this.seq) { this.seq = message.seq; this.announce({ kind: 'commit', ...said }); }
+      } else {
+        attempt.clean = attempt.serverStopped = attempt.lines > 0 && message?.end === 'stopped';
+        finish();
+      }
+    };
+    // A close after a commit, or after a long quiet spell, is a restart or a
+    // network change. A close before any number is a refusal, and one soon
+    // after the first is a feed that cannot stay up.
+    socket.onclose = () => {
+      attempt.clean = attempt.lines > 1 || (attempt.lines > 0 && this.now() - attempt.started >= LONGEST_WAIT);
+      finish();
+    };
+    socket.onerror = () => finish();
+  }
+  retry(clean, stopped) {
+    this.setState('down', stopped ? { stopped: true } : {});
+    if (clean) { this.failures = 0; this.downAt = null; }
+    // A one-frame socket can still be broken. Give a warm page one quick
+    // retry window until a stable feed or a graceful stop resets it.
+    if (this.seq !== null) this.downAt ??= this.now();
+    const quick = this.renewing && this.seq !== null && this.now() - this.downAt < 20000;
+    const delay = quick ? 500 : (clean ? 1000 : Math.min(LONGEST_WAIT, 1000 * 2 ** Math.min(this.failures++, 5)))
+      + Math.floor(this.random() * 250);
+    this.timer = this.timers.setTimeout(() => {
+      this.timer = null;
+      if (this.renewing?.()) this.retry(false);
+      else this.start();
+    }, delay);
+  }
+  // Stop listening to the socket under way and close it.
+  drop() {
+    const socket = this.current?.socket; this.current = null;
+    if (socket) { socket.onmessage = socket.onclose = socket.onerror = null; try { socket.close(); } catch { /* closing */ } }
+  }
+  stop() {
+    this.stopped = true;
+    if (this.timer !== null) this.timers.clearTimeout(this.timer);
+    this.timer = null;
+    this.drop();
+    this.setState('down');
+  }
+  // A page that becomes visible or comes back online tries at once.
+  wake() { if (!this.stopped && this.state !== 'live' && !this.current && !this.renewing?.()) this.start(); }
+  // The page doubts the socket it holds, whatever it reads: an attempt got no
+  // answer, or the session it was opened under was renewed. It lets that
+  // socket go and opens another at once, under the session it holds now; until
+  // the new one answers, the feed is down.
+  reopen() {
+    if (this.stopped) return;
+    this.drop();
+    this.setState('down');
+    this.start();
+  }
+}
+
+// A load asked for while one runs is run once more after it, so a commit that
+// lands during a load is still read; any number of such asks make one more.
+// A load that fails does not cancel the one asked for after it; the run
+// settles as its last load did.
+function reloader(load) {
+  let running = null, again = false;
+  return () => {
+    if (running) { again = true; return running; }
+    running = (async () => {
+      let failed = false, failure = null;
+      do {
+        again = false; failed = false;
+        try { await load(); } catch (error) { failed = true; failure = error; }
+      } while (again);
+      if (failed) throw failure;
+    })().finally(() => { running = null; });
+    return running;
+  };
+}
+
+const text$4 = (node, value) => { if (node.textContent !== value) node.textContent = value; };
+const get$2 = id => document.getElementById(id);
+const initials$1 = name => name.trim().split(/\s+/).slice(0, 2).map(word => Array.from(word)[0]).join('').toUpperCase();
+// For you keeps only Asks nobody took over on an unfollowed outcome.
+const waiting$1 = row => row.uncovered_waiting ?? (row.wait_counts ?
+  row.wait_counts.questions + row.wait_counts.to_accept : row.rail_badges?.asks ?? 0);
+
+// The directory belongs to the signed-in session. Only the topic column
+// changes when browsing other outcomes. Never send a draft along with it.
+function mountOutcomes({ api, bootstrap, live }, signal, choose, moved, expired) {
+  const nav = get$2('outcomes'), people = get$2('people'), toggle = get$2('show-people');
+  const retry = get$2('retry-outcomes'), name = get$2('outcome-name');
+  const buttons = new Map();
+  const limit = Math.min(50, bootstrap.limits.page_max);
+  let rows, selected, stamp, controller, version = 0;
+  let needList = false, needCounts = false, needPeople = false, members;
+  const begin = () => {
+    if (!controller) controller = new AbortController();
+    return controller.signal;
+  };
+  async function read(view, args) {
+    const pending = begin();
+    const result = await api.view(view, args, { signal: pending, readClass: 'background' });
+    pending.throwIfAborted();
+    return checkedView(result, bootstrap.instance_id);
+  }
+  function paint() {
+    const keep = new Set(), focused = document.activeElement;
+    let before = nav.firstChild;
+    for (const row of rows ?? []) {
+      keep.add(row.id);
+      let button = buttons.get(row.id);
+      if (!button) {
+        button = document.createElement('button');
+        button.type = 'button';
+        button.dataset.outcome = row.id;
+        button.append(document.createElement('span'), document.createElement('small'));
+        buttons.set(row.id, button);
+      }
+      const number = waiting$1(row);
+      text$4(button.firstChild, initials$1(row.title));
+      text$4(button.lastChild, number > 0 ? String(number) : '');
+      button.title = row.title;
+      button.setAttribute('aria-label', [row.title, row.unread && row.unread + ' new',
+        number && number + ' waiting for you'].filter(Boolean).join(', '));
+      button.classList.toggle('fresh', row.unread > 0 || number > 0);
+      button.setAttribute('aria-pressed', String(selected === row.id));
+      if (button !== before) nav.insertBefore(button, before);
+      before = button.nextSibling;
+    }
+    for (const [id, node] of buttons) if (!keep.has(id)) {
+      node.remove();
+      buttons.delete(id);
+    }
+    if (focused?.isConnected && nav.contains(focused) && document.activeElement !== focused)
+      focused.focus({ preventScroll: true });
+    const choice = rows?.find(row => row.id === selected);
+    text$4(name.firstChild, choice?.title ?? '');
+    if (choice) {
+      name.href = '/clew/?' + new URLSearchParams({ outcome: choice.id });
+      name.dataset.workspaceId = choice.id;
+    } else {
+      name.removeAttribute('href');
+      delete name.dataset.workspaceId;
+    }
+    moved();
+  }
+  function showPeople() {
+    const focused = document.activeElement;
+    const entries = members.map(person => {
+      const link = document.createElement('a');
+      link.dataset.person = person.id;
+      // A person without a direct conversation opens today's Person page.
+      link.href = person.dm_topic_id ? '/clew/?' + new URLSearchParams({ topic: person.dm_topic_id }) :
+        '/?' + new URLSearchParams({ person: person.id });
+      link.append(document.createElement('span'), document.createElement('small'));
+      text$4(link.firstChild, person.name);
+      text$4(link.lastChild, person.asks_waiting ? String(person.asks_waiting) : '');
+      link.classList.toggle('fresh', !!(person.new || person.asks_waiting));
+      return link;
+    });
+    people.replaceChildren(...entries);
+    if (!entries.length) people.textContent = 'No people to show.';
+    if (focused?.dataset.person) entries.find(link => link.dataset.person === focused.dataset.person)?.focus({ preventScroll: true });
+  }
+  const load = reloader(async () => {
+    const current = version;
+    const full = !rows || needList;
+    const badges = needCounts;
+    needList = needCounts = false;
+    try {
+      if (full) {
+        const items = [], seen = new Set();
+        const observed = live?.outcomes;
+        let cursor, order;
+        do {
+          const page = await read('workspaces', { limit, ...(cursor && { cursor }) });
+          order = orderOf(page)?.ids;
+          for (const item of page.items) {
+            if (!item?.id || typeof item.title !== 'string' || seen.has(item.id)) throw Error('Invalid outcome.');
+            seen.add(item.id);
+            items.push(item);
+          }
+          const next = page.next_cursor;
+          if (next != null && (!page.items.length || typeof next !== 'string' || !next || next === cursor))
+            throw Error('Invalid outcome continuation.');
+          cursor = next;
+        } while (cursor);
+        if (current !== version) return;
+        rows = arrangeItems(items, order);
+        stamp = observed;
+        paint();
+      } else if (badges) {
+        const updates = new Map();
+        for (let i = 0; i < rows.length; i += limit) {
+          const ids = rows.slice(i, i + limit).map(row => row.id);
+          const page = await read('workspace_counts', { workspace_ids: ids });
+          if (page.items.length !== ids.length || page.items.some(row => !ids.includes(row.id)))
+            throw Error('Invalid outcome counts.');
+          for (const row of page.items) updates.set(row.id, row);
+        }
+        if (current !== version) return;
+        // Following again removes the field from the next counts response.
+        rows = rows.map(({ uncovered_waiting, ...row }) => ({ ...row, ...updates.get(row.id) }));
+        paint();
+      }
+      if (!people.hidden && (!members || needPeople)) {
+        needPeople = false;
+        const page = await read('people', {});
+        if (current !== version) return;
+        members = page.items;
+        showPeople();
+      }
+      retry.hidden = true;
+    } catch (error) {
+      if (current !== version || signal.aborted || expired(error)) return;
+      needList ||= full;
+      needCounts ||= badges;
+      needPeople ||= !people.hidden;
+      retry.hidden = false;
+    }
+  });
+  function select(id) {
+    if (id === selected) return;
+    selected = id;
+    paint();
+    buttons.get(id)?.scrollIntoView({ block: 'nearest' });
+  }
+  nav.addEventListener('click', event => {
+    const button = event.target.closest('[data-outcome]');
+    if (!button) return;
+    select(button.dataset.outcome);
+    choose(selected);
+  }, { signal });
+  toggle.hidden = bootstrap.actor_kind !== 'human';
+  toggle.addEventListener('click', () => {
+    people.hidden = !people.hidden;
+    toggle.setAttribute('aria-expanded', String(!people.hidden));
+    if (!people.hidden) void load();
+  }, { signal });
+  retry.addEventListener('click', load, { signal });
+  function clear() {
+    version++;
+    controller?.abort();
+    controller = rows = members = selected = stamp = null;
+    needList = needCounts = needPeople = false;
+    retry.hidden = people.hidden = true;
+    toggle.setAttribute('aria-expanded', 'false');
+    people.replaceChildren();
+    paint();
+  }
+  signal.addEventListener('abort', clear, { once: true });
+  return {
+    clear, select,
+    async first() { await load(); return rows?.[0]; },
+    async lookup(id, fromFirst) {
+      if (!rows || needList) await load();
+      else if (!fromFirst) {
+        // A switch may have cancelled the only poll that saw a follow
+        // change. On first discovery the list itself is already fresh.
+        needCounts = true;
+        void load();
+      }
+      return rows?.find(row => row.id === id);
+    },
+    changed(keys, recheckCounts) {
+      const kinds = new Set(keys.map(key => key.resource_kind));
+      needList ||= ['outcome_order', 'workspace', 'participation'].some(k => kinds.has(k)) ||
+        stamp != null && stamp !== live?.outcomes;
+      needCounts ||= recheckCounts || ['topic', 'delivery', 'waiting', 'mark', 'whisper', 'acts', 'pipeline',
+        'dossier_move', 'checks', 'outcome_color', 'unfollowed_outcomes'].some(k => kinds.has(k));
+      needPeople ||= kinds.has('actors') || kinds.has('color') || needCounts && !keys.some(k => k.plain_agent_post);
+      if (!rows || needList || needCounts || needPeople && !people.hidden) void load();
+    },
+  };
+}
+
+// One backoff for the painted topic and outline in this tab. Each owner
+// still checks its own cursors and folds arrivals into one follow-up pass.
+// Rotate after a refusal so neither owner can starve the other.
+function refreshQueue(api) {
+  const pending = new Set();
+  let running, sleeping = false;
+  async function drain() {
+    sleeping = false;
+    for (const turn of pending) {
+      let answer, failed = false;
+      try { answer = await turn.dispatch(); }
+      catch (error) { answer = error; failed = true; }
+      if (!pending.delete(turn)) continue; // navigation during dispatch
+      if (isBusy(answer)) {
+        pending.add(turn);
+        turn.refused(answer);
+        sleeping = true;
+        return answer;
+      }
+      turn.finish(failed, answer);
+    }
+  }
+  async function run() {
+    if (running || !pending.size) return;
+    running = new AbortController();
+    const { signal } = running;
+    try {
+      await api.retryBusy(drain, signal, null, { read: true, current: () => pending.size > 0 });
+    } catch (error) {
+      if (!signal.aborted) {
+        for (const turn of pending) turn.finish(true, error);
+        pending.clear();
+      }
+    } finally {
+      running = null;
+      if (pending.size) void run();
+    }
+  }
+  function enqueue(dispatch, signal, refused) {
+    return new Promise((resolve, reject) => {
+      signal.throwIfAborted();
+      const turn = { dispatch, signal, refused, finish(failed, value) {
+        signal.removeEventListener('abort', cancel);
+        if (failed) reject(value);
+        else resolve(value);
+      } };
+      function cancel() {
+        pending.delete(turn);
+        turn.finish(true, signal.reason);
+        if (!pending.size) running?.abort();
+      }
+      signal.addEventListener('abort', cancel, { once: true });
+      pending.add(turn);
+      void run();
+    });
+  }
+  return {
+    owner(signal, warn) {
+      // One deadline spans all the reads needed to confirm this refresh,
+      // including continuations, a fresh opening and held messages.
+      let timer;
+      function refused(answer) {
+        timer ??= setTimeout(() => warn(answer), 30000);
+      }
+      function finish() {
+        clearTimeout(timer);
+        timer = undefined;
+      }
+      signal.addEventListener('abort', finish, { once: true });
+      // Only the shared loop owns the delay. Dispatch still goes through
+      // the API's session check, background admission and transport bound.
+      // A folder press can preempt transport without confirming the
+      // outstanding list cursors. Keep the deadline with the owner.
+      const forPass = pass => ({ signal: pass, readClass: 'background', quietBusy: true, retryBusy: false,
+        whileBusy: () => !pass.aborted, readTurn: dispatch => enqueue(dispatch, pass, refused) });
+      return { options: forPass(signal), forPass, finish };
+    },
+    retry(signal) {
+      const turn = [...pending].find(row => row.signal === signal);
+      if (!turn) return false;
+      if (sleeping) {
+        // Wake the same work, without cancelling any active transport.
+        for (const other of [...pending]) {
+          if (other !== turn) { pending.delete(other); pending.add(other); }
+        }
+        running.abort();
+      }
+      return true;
+    },
+  };
+}
+
+// Same tab, reader, key and schema as Opened in web/outline-rail.mjs.
+// A failed storage write still changes the open folders in this tab.
+function folderState(bootstrap, tab) {
+  const key = 'aim-next.folder-open.' + JSON.stringify([bootstrap.instance_id, bootstrap.actor]);
+  let every = null;
+  const marks = new Map();
+  try {
+    const saved = JSON.parse(tab().getItem(key) ?? '{}');
+    const wrapped = saved?.marks && typeof saved.marks === 'object' && !Array.isArray(saved.marks);
+    if (wrapped && typeof saved.every === 'boolean') every = saved.every;
+    for (const [id, open] of Object.entries(wrapped ? saved.marks : saved)) {
+      if (typeof open === 'boolean') marks.set(id, open);
+    }
+  } catch { /* No saved disclosure. */ }
+  return {
+    open: id => marks.get(id) ?? every ?? false,
+    set(id, open) {
+      marks.set(id, open);
+      try { tab().setItem(key, JSON.stringify({ every, marks: Object.fromEntries(marks) })); }
+      catch { /* Storage can be full or disabled. */ }
+    },
+  };
+}
+
+function folderTree(rows) {
+  const tree = new Map([[null, []]]);
+  const depth = new Map([[null, 0]]);
+  for (const row of rows) {
+    if (!row?.id || typeof row.id !== 'string' || typeof row.name !== 'string' ||
+        tree.has(row.id) || !tree.has(row.parent_id) || depth.get(row.parent_id) >= 8) {
+      throw Error('Invalid folder tree.');
+    }
+    tree.get(row.parent_id).push(row);
+    tree.set(row.id, []);
+    depth.set(row.id, depth.get(row.parent_id) + 1);
+  }
+  return tree;
+}
+
+// A topic may have a home and aliases. Keep the containing level in each
+// row's identity. The Core rank distinguishes even identical folder/topic IDs.
+function outlineRows(tree, levels, state) {
+  const items = [];
+  function append(id, depth) {
+    const page = levels.get(id);
+    if (!page) return;
+    const folders = new Map(tree.get(id).map(row => [rowKey('folder', row.id), row]));
+    const topics = new Map([...page.rows].map(([key, item]) => [rowKey('topic', key), item]));
+    const saved = page.order?.ids ?? [];
+    const order = page.order?.level ? saved : saved.map(key => rowKey('topic', key));
+    for (const key of placeLevel([...folders.keys()], [...topics.keys()], order)) {
+      const folder = folders.get(key);
+      if (folder) {
+        const expanded = state.open(folder.id);
+        items.push({ folder, expanded, depth });
+        if (expanded) append(folder.id, depth + 1);
+      } else {
+        const row = topics.get(key);
+        items.push(id === null ? row : { ...row, parentFolder: id, depth });
+      }
+    }
+    if (id && page.next) items.push({ more: id, depth });
+  }
+  append(null, 0);
+  return items;
+}
+
+// One projection for the authenticated reader's current outcome. Visits can
+// come and go while a check is in flight. Manual page reads can interrupt
+// a passive check without advancing either of its cursors.
+
+const valid = (row, workspace) => row?.workspace_id === workspace &&
+  typeof row.id === 'string' && row.id && typeof row.title === 'string';
+
+async function topicPage(read, workspace, limit, cursor, folder, selected, flat) {
+  const args = { workspace_id: workspace, limit, ...(cursor && { cursor }) };
+  const page = await read('workspace_topics', flat ? args : { ...args, order_scope: 'level',
+    ...(folder ? { folder_id: folder } : { scope: 'root' }),
+    ...(!folder && !cursor && selected && { selected_topic_id: selected }) });
+  // Match the existing outline. A partial folder tree would hide every
+  // topic in an omitted folder. Fall back to the complete, flat projection.
+  if (!flat && !folder && !cursor && page.folders_truncated)
+    return topicPage(read, workspace, limit, cursor, folder, selected, true);
+  const rows = [page.conversation_topic, ...page.items].filter(item => valid(item, workspace));
+  if (page.next_cursor != null && (!page.next_cursor || typeof page.next_cursor !== 'string' ||
+      page.next_cursor === cursor || !page.items.length)) throw Error('Invalid topic continuation.');
+  return { rows, next: page.next_cursor, order: orderOf(page, true),
+    folders: flat ? [] : page.folders, flat, selected: page.selected_home };
+}
+
+// Core projects changed rows in the same snapshot as the workspace and
+// private checkpoints. A post changes the badges, not the list order.
+// Re-read a page for membership/order changes or a private wait without
+// a projection. Unrelated work and notebook changes only advance cursors.
+function patch(snapshot, answer, keys) {
+  const levels = new Map(snapshot.levels), changed = new Set();
+  for (const row of answer.topics) {
+    if (!valid(row, snapshot.id)) throw Error('Invalid topic update.');
+    let found = false;
+    for (const [id, page] of levels) {
+      const old = page.rows.get(row.id);
+      if (!old) continue;
+      if (row.list_position !== old.list_position || 'home' in row && row.home !== old.home ||
+          row.archived || row.state === 'done') return null;
+      found = true;
+      if (page === snapshot.levels.get(id)) levels.set(id, { ...page, rows: new Map(page.rows) });
+      // Changes omit the personal folder placement. Only a folder event
+      // or a fresh level page can invalidate the saved home and aliases.
+      levels.get(id).rows.set(row.id, { ...old, ...row });
+    }
+    if (!found && row.kind !== 'conversation' && !row.archived && row.state !== 'done') {
+      const home = levels.get(row.home ?? null);
+      if (home && (!home.next || row.list_position >= home.last)) return null;
+    }
+    changed.add(row.id);
+  }
+  for (const { resource_kind: kind, resource_id: id } of keys) {
+    if (kind === 'folder' || kind === 'topic_order' && id === snapshot.id) return null;
+    if (['waiting', 'whisper', 'topic'].includes(kind) && !changed.has(id) &&
+        [...levels.values()].some(page => page.rows.has(id))) return null;
+  }
+  return changed.size ? { ...snapshot, levels } : snapshot;
+}
+
+function topicList({ api, refreshes = refreshQueue(api), bootstrap, paint, failed, busy, changes, selected, first, lookup,
+  folders = folderState(bootstrap, () => window.sessionStorage) }) {
+  const limit = Math.min(30, bootstrap.limits.page_max);
+  // Keep only recently visited outcomes in this session. Revalidate both
+  // scopes before showing any saved rows, even when Back was immediate.
+  const recent = new Map();
+  let current;
+  function start(workspace, returning) {
+    let pass, reload, behind = false, warning = null;
+    const lifetime = new AbortController(), loading = new Map(), missed = new Map();
+    const owner = refreshes.owner(lifetime.signal, error => {
+      warning = error;
+      busy(true, !loading.size, actions());
+      failed(error);
+    });
+    let { snapshot, checkpoints } = recent.get(workspace) ?? {};
+    let disclosure = 0, painted = false;
+    let countsBeforeBaseline = !workspace && Boolean(first);
+    const requested = new Map();
+    // On Reload a menu may belong to a row behind More topics. Restore
+    // only the pages previously shown for that one level.
+    if (returning?.pages > 1) requested.set(returning.parentFolder ?? null, returning.pages);
+    if (snapshot) {
+      disclosure = snapshot.disclosure + 1;
+      for (const [id, page] of snapshot.levels) requested.set(id, page.loaded);
+    }
+    const info = async (read, signal) => {
+      // The directory already loads outcome names and conversation IDs.
+      // Reuse it on opening so the pinned row costs no extra request.
+      const listed = !checkpoints && await lookup?.(workspace, countsBeforeBaseline);
+      signal.throwIfAborted();
+      const found = listed || (await read('workspace', { workspace_id: workspace })).workspace;
+      if (found?.id !== workspace || typeof found.title !== 'string') throw Error('Invalid outcome.');
+      // Conversation is separate from the ordinary open list. Keep Build
+      // topics and folder ordering in the unfiltered level pages.
+      let conversation;
+      if (found.conversation_id) {
+        const page = await read('workspace_topics', { workspace_id: workspace, build: false, limit: 1 });
+        conversation = page.conversation_topic;
+        if (!valid(conversation, workspace) || conversation.kind !== 'conversation' ||
+            conversation.id !== found.conversation_id) throw Error('Invalid conversation.');
+      }
+      return { title: found.title, conversation };
+    };
+    const pages = async (read, id, previous) => {
+      const rows = new Map(previous?.rows);
+      let next = previous?.next, order, last, root = previous?.root, loaded = previous?.loaded ?? 0;
+      const count = requested.get(id) ?? 1;
+      do {
+        const part = await topicPage(read, workspace, limit, next, id, selected?.(), root?.flat ?? false);
+        if (!loaded) root = part;
+        for (const row of part.rows) rows.set(row.id, row);
+        order = part.order;
+        next = part.next;
+        last = part.rows.at(-1)?.list_position;
+        loaded++;
+      } while (next && loaded < count);
+      return { rows, next, order, last, loaded, root };
+    };
+    async function roots(read) {
+      const page = await pages(read, null);
+      const { folders: rows = [], selected: home } = page.root;
+      return { id: workspace, tree: folderTree(rows), names: new Map(rows.map(row => [row.id, row])), home,
+        levels: new Map([[null, page]]) };
+    }
+    async function initial(read, signal) {
+      // Once painted, keep one outstanding turn for this list even
+      // when a projection needs rebuilding. Keep first load parallel.
+      const [{ title, conversation }, loaded] = painted ? [await info(read, signal), await roots(read)] :
+        await Promise.all([info(read, signal), roots(read)]);
+      if (conversation) loaded.levels.get(null).rows.set(conversation.id, conversation);
+      // The tab may have failed to persist an expanded folder. Recover
+      // the menu's path once, using only the freshly validated tree.
+      if (!painted && returning?.topic && returning.parentFolder) {
+        signal.throwIfAborted();
+        for (let row = loaded.names.get(returning.parentFolder); row; row = loaded.names.get(row.parent_id)) {
+          if (!folders.open(row.id)) folders.set(row.id, true);
+        }
+      }
+      return { ...loaded, title };
+    }
+    async function expand(read, next, id = null) {
+      for (const row of next.tree.get(id)) {
+        if (!folders.open(row.id)) continue;
+        if (!next.levels.has(row.id)) next.levels.set(row.id, await pages(read, row.id));
+        await expand(read, next, row.id);
+      }
+    }
+    function missingHome(next, id) {
+      return id && next?.names.size && next.home?.topic_id !== id &&
+        ![...next.levels.values()].some(level => level.rows.has(id));
+    }
+    async function update(read, signal) {
+      if (!workspace) {
+        const choice = first ? await first() : (await read('workspaces', { limit: 1 })).items[0];
+        signal.throwIfAborted();
+        if (!choice) return paint([], '', false);
+        workspace = choice.id;
+      }
+      let next = snapshot, saved;
+      const observed = [];
+      if (!checkpoints) {
+        // Obtain a baseline before loading, so a commit during either read
+        // is covered by the queued refresh, even across a topic switch.
+        const windows = [{ scope: { kind: 'workspace', id: workspace } },
+          { scope: { kind: 'actor', id: bootstrap.actor } }];
+        const answer = await read('changes', { windows, limit });
+        const baseline = windows.map(({ scope }, i) =>
+          scopedChangesPage(answer.windows[i], bootstrap, scope).checkpoint);
+        next = await initial(read, signal);
+        saved = baseline;
+      } else {
+        let cursors = checkpoints;
+        const finished = [];
+        let renamed = false;
+        while (cursors.length) {
+          const windows = cursors.map(cursor => ({ scope: cursor.scope, cursor }));
+          // Core needs a workspace to project private delivery/mark rows.
+          // Supply a baseline only as context on actor-only continuations.
+          // Never advance the completed workspace checkpoint past its window.
+          if (!windows.some(window => window.scope.kind === 'workspace')) {
+            windows.push({ scope: { kind: 'workspace', id: workspace } });
+          }
+          const answer = await read('changes', { windows, limit, project: true });
+          const keys = [];
+          cursors = [];
+          for (const [i, { scope, cursor }] of windows.entries()) {
+            const page = scopedChangesPage(answer.windows[i], bootstrap, scope, cursor);
+            if (!cursor) continue;
+            keys.push(...page.items);
+            if (page.has_more) cursors.push(page.continuation);
+            else finished.push(page.checkpoint);
+          }
+          observed.push(...keys);
+          renamed ||= keys.some(k => k.resource_kind === 'workspace' && k.resource_id === workspace);
+          if (next) next = patch(next, answer, keys);
+        }
+        if (!next || renamed) next = await initial(read, signal);
+        saved = finished;
+      }
+      const revision = disclosure;
+      if (missed.size || next.disclosure !== revision) {
+        next = { ...next, disclosure: revision, levels: new Map(next.levels) };
+        await expand(read, next);
+        for (const { more } of missed.values()) {
+          if (more === undefined) continue;
+          const page = next.levels.get(more);
+          if (page?.next) next.levels.set(more, await pages(read, more, page));
+        }
+      }
+      // Search, Back and direct links can select a topic in an unopened
+      // folder without changing outcomes. Keep the loaded pages and cursors.
+      const id = selected?.();
+      if (missingHome(next, id)) {
+        const { selected_home: home } = await read('workspace_topics', { workspace_id: workspace,
+          limit: 1, order_scope: 'level', scope: 'root', selected_topic_id: id });
+        if (selected() === id && home?.topic_id === id) next = { ...next, home };
+      }
+      signal.throwIfAborted();
+      if (revision !== disclosure) return;
+      // When the directory chose the workspace, a follow change between
+      // that list and the baseline has no projected key. Recheck counts
+      // on the first refresh, whether Live arrived early or late.
+      changes?.(observed, countsBeforeBaseline && painted);
+      if (painted) countsBeforeBaseline = false;
+      checkpoints = saved;
+      missed.clear();
+      save(next);
+    }
+    function save(next) {
+      if (snapshot !== next) {
+        for (const [id, page] of next.levels) requested.set(id, page.loaded);
+      }
+      recent.delete(workspace);
+      recent.set(workspace, { snapshot: next, checkpoints });
+      if (recent.size > 4) recent.delete(recent.keys().next().value);
+      if (!painted || next !== snapshot) {
+        painted = true;
+        snapshot = next;
+        draw();
+      }
+    }
+    function draw() {
+      const items = outlineRows(snapshot.tree, snapshot.levels, folders);
+      const conversation = items.find(row => row.kind === 'conversation');
+      if (conversation) {
+        items.splice(items.indexOf(conversation), 1);
+        items.unshift({ ...conversation, title: 'Conversation' });
+      }
+      paint(items, snapshot.title, !!snapshot.levels.get(null).next);
+    }
+    const reader = options => async (name, args) => {
+      options.signal.throwIfAborted();
+      const answer = await api.view(name, args, options);
+      options.signal.throwIfAborted();
+      return checkedView(answer, bootstrap.instance_id);
+    };
+    function replace() {
+      pass?.abort();
+      pass = new AbortController();
+      const { signal } = pass;
+      const background = owner.forPass(signal);
+      reload = reloader(async () => {
+        if (signal.aborted) return;
+        behind = true;
+        const read = reader(painted ? background : { signal, readClass: 'background' });
+        let exhausted = false;
+        busy(true, !!warning || !!missed.size);
+        try {
+          try { await update(read, signal); }
+          catch (error) {
+            if (signal.aborted || !['RESYNC_REQUIRED', 'VIEW_TOO_LARGE'].includes(readFailure(error).code)) throw error;
+            checkpoints = null;
+            await update(read, signal);
+          }
+          if (!signal.aborted) {
+            behind = false;
+            warning = null;
+            failed(null);
+          }
+        } catch (error) {
+          exhausted = !painted && isBusy(error);
+          if (!signal.aborted) failed(error);
+        } finally {
+          if (!signal.aborted) {
+            owner.finish();
+            // A receipt queued before the first paint must not restart an
+            // exhausted opening. Retry will read a fresh baseline. A
+            // successful opening still processes every queued change.
+            if (exhausted) replace();
+            busy(false);
+          }
+        }
+      });
+    }
+    function refresh() {
+      // Record arrivals even when the foreground page we are waiting
+      // for is subsequently closed. Both original cursors still apply.
+      behind = true;
+      if (!loading.size) return reload();
+    }
+    const actions = () => loading.size ? [...loading.values()].map(row => row.action) : null;
+    function settled() {
+      busy(!!loading.size, !!missed.size, actions());
+      if (!missed.size) failed(warning);
+      if (!loading.size && behind) {
+        const resume = reload;
+        queueMicrotask(() => { if (resume === reload) void resume(); });
+      }
+    }
+    // A press takes only its own level. Independent pages can finish in
+    // either order. Apply each to the latest paint without confirming
+    // either changes cursor. Only passive reads share the retry schedule.
+    async function press(action) {
+      const id = action.folder ?? action.more;
+      if (loading.has(id)) return;
+      if (!loading.size) replace();
+      const controller = new AbortController(), { signal } = controller;
+      const read = reader({ signal, readClass: 'foreground' });
+      loading.set(id, { controller, action });
+      missed.delete(id);
+      busy(true, !!missed.size, actions());
+      try {
+        const previous = snapshot.levels.get(id);
+        const levels = new Map(snapshot.levels);
+        if (action.folder) {
+          if (!previous) levels.set(id, await pages(read, id));
+          await expand(read, { tree: snapshot.tree, levels }, id);
+        } else if (previous?.next) levels.set(id, await pages(read, id, previous));
+        signal.throwIfAborted();
+        const merged = new Map(snapshot.levels);
+        for (const [key, level] of levels) {
+          if (key === id || !merged.has(key)) merged.set(key, level);
+        }
+        save({ ...snapshot, levels: merged, disclosure });
+      } catch (error) {
+        if (signal.aborted) return;
+        missed.set(id, action);
+        failed(error);
+      } finally {
+        if (!signal.aborted) {
+          loading.delete(id);
+          settled();
+        }
+      }
+    }
+    function ancestors(id) {
+      if (!id || !snapshot) return [];
+      let home = snapshot.home?.topic_id === id ? snapshot.home.home : null;
+      for (const level of snapshot.levels.values()) {
+        if (level.rows.has(id)) {
+          home = level.rows.get(id).home;
+          break;
+        }
+      }
+      const path = [];
+      // Parent links were validated by folderTree, including the depth cap.
+      for (let row = snapshot.names.get(home); row; row = snapshot.names.get(row.parent_id)) path.push(row);
+      return path;
+    }
+    replace();
+    return { retire() {
+        pass.abort();
+        lifetime.abort();
+        for (const { controller } of loading.values()) controller.abort();
+      }, refresh, get id() { return workspace; },
+      retry: () => missed.size ? Promise.all([...missed.values()].map(press)) : refreshes.retry(pass.signal) || refresh(),
+      loaded: id => snapshot?.levels.get(id ?? null)?.loaded,
+      get names() { return painted ? snapshot.names : null; },
+      ancestors,
+      get locating() { return !!missingHome(snapshot, selected?.()); },
+      path(id) {
+        if (!snapshot) return '';
+        return [snapshot.title, ...ancestors(id).reverse().map(row => row.name)].join(' / ');
+      },
+      more(id) { return press({ more: id }); },
+      toggle(id) {
+        if (!painted || !snapshot.names.has(id)) return;
+        const opening = !folders.open(id);
+        folders.set(id, opening);
+        draw();
+        if (opening) {
+          disclosure++;
+          return press({ folder: id });
+        }
+        // A close is entirely local. A late response for this branch
+        // must not repopulate its rows or leave a spurious Retry.
+        let cancelled = false;
+        for (const key of [...loading.keys(), ...missed.keys()]) {
+          let target = key;
+          while (target && target !== id) target = snapshot.names.get(target)?.parent_id;
+          if (target !== id) continue;
+          loading.get(key)?.controller.abort();
+          loading.delete(key);
+          missed.delete(key);
+          cancelled = true;
+        }
+        if (cancelled) {
+          if (!loading.size) replace();
+          settled();
+        }
+      } };
+  }
+  function retire() {
+    current?.retire();
+    failed(null);
+    current = null;
+    paint([], '', false);
+  }
+  return {
+    clear() { recent.clear(); retire(); },
+    show(workspace, returning) {
+      if (current && (!workspace || current.id === workspace)) {
+        if (current.locating) return current.refresh();
+        return;
+      }
+      if (current) retire();
+      current = start(workspace, returning);
+      return current.refresh();
+    },
+    get locating() { return current?.locating; },
+    ancestors: id => current?.ancestors(id) ?? [],
+    path: id => current?.path(id) ?? '',
+    loaded: id => current?.loaded(id),
+    refresh: () => current?.refresh(),
+    retry: () => current?.retry(),
+    more: (id = null) => current?.more(id),
+    toggle: id => current?.toggle(id),
+    get id() { return current?.id; },
+    get names() { return current?.names; },
+  };
+}
+
+const get$1 = id => document.getElementById(id);
+const text$3 = (node, value) => { if (node.textContent !== value) node.textContent = value; };
+
+function makeLink(id) {
+  const link = document.createElement('a');
+  link.href = '/clew/?' + new URLSearchParams({ topic: id });
+  link.dataset.topicId = id;
+  link.append(document.createElement('span'), railActions(document), document.createElement('small'));
+  return link;
+}
+
+function describe(link, item) {
+  const counts = item.wait_counts;
+  const asks = counts ? counts.questions + counts.to_accept : item.rail_badges?.asks;
+  const badge = asks > 0 ? 'Ask' : item.unread > 0 ? String(item.unread) : '';
+  text$3(link.firstChild, item.title);
+  text$3(link.lastChild, badge);
+  link.lastChild.classList.toggle('ask', asks > 0);
+  link.classList.toggle('fresh', !!badge);
+  link.dataset.unread = String(item.unread ?? 0);
+  link.toggleAttribute('data-conversation', item.kind === 'conversation');
+  if (item.kind === 'conversation') link.removeAttribute('aria-keyshortcuts');
+  else link.setAttribute('aria-keyshortcuts', 'Shift+F10');
+}
+
+// Only measure the name under the pointer. Rows are reused, and a live edit or
+// resize can change whether the text fits without moving the pointer.
+function railTips(signal) {
+  const page = get$1('clew');
+  let row;
+  function update() {
+    if (!row) return;
+    const label = row.firstElementChild;
+    if (!label?.isConnected || !label.clientWidth) return point(null);
+    if (label.scrollWidth > label.clientWidth || label.scrollHeight > label.clientHeight) {
+      row.title = label.textContent;
+    } else row.removeAttribute('title');
+  }
+  const size = new ResizeObserver(update), words = new MutationObserver(update);
+  function point(next) {
+    if (row === next) return;
+    size.disconnect();
+    words.disconnect();
+    row?.removeAttribute('title');
+    row = next;
+    page.toggleAttribute('data-rail-hover', !!row);
+    if (!row) return;
+    if (row.firstElementChild) size.observe(row.firstElementChild);
+    words.observe(row, { childList: true, characterData: true, subtree: true });
+    update();
+  }
+  for (const rail of [get$1('outline'), get$1('thread-panel'), get$1('all-threads')]) {
+    rail.addEventListener('pointerover', event => {
+      if (event.pointerType !== 'touch') point(event.target.closest('a[data-topic-id], a[data-thread-id], #current-thread'));
+    }, { signal });
+    rail.addEventListener('pointerleave', () => point(null), { signal });
+  }
+  signal.addEventListener('abort', () => point(null), { once: true });
+}
+
+// Measure the first painted line, even when the title wraps.
+function firstLine$1(node) {
+  if (!node?.firstChild) return;
+  const range = document.createRange();
+  range.selectNodeContents(node);
+  // WebKit can give each word its own fragment on the same line.
+  let line;
+  for (const rect of range.getClientRects()) {
+    if (!rect.width) continue;
+    if (!line) line = { left: rect.left, right: rect.right, y: rect.top + rect.height / 2 };
+    if (rect.top > line.y) break;
+    line.left = Math.min(line.left, rect.left);
+    line.right = Math.max(line.right, rect.right);
+  }
+  return line;
+}
+
+function route(from, y, turn, top, to) {
+  const start = 'M' + from + ' ' + y;
+  const radius = Math.max(0, Math.min(9, Math.abs(top - y) / 2, turn - from, to - turn));
+  const bend = Math.sign(top - y) * radius;
+  return start + ' H' + (turn - radius) +
+    ' Q' + turn + ' ' + y + ' ' + turn + ' ' + (y + bend) + ' V' + (top - bend) +
+    ' Q' + turn + ' ' + top + ' ' + (turn + radius) + ' ' + top + ' H' + to;
+}
+
+// A single animation frame measures both paths without touching message rows.
+function connector(rail, signal) {
+  const line = get$1('topic-line'), title = get$1('topic-title'), outcome = get$1('outcomes');
+  const thread = get$1('thread-line'), name = get$1('thread-title'), active = get$1('current-thread');
+  const panel = get$1('thread-panel'), pinRail = get$1('pins-rail');
+  const held = get$1('held'), heldTitle = held.querySelector('.held-title span');
+  const normalLine = get$1('topic-connector'), heldLine = get$1('held-connector');
+  const draft = get$1('new-thread-title'), writing = get$1('writing-thread');
+  let current, frame;
+  function topicPath() {
+    const summary = current === get$1('outcome-name');
+    const row = current?.getBoundingClientRect(), box = rail.getBoundingClientRect();
+    const target = get$1('knowledge-topic-title') ?? get$1('team-topic-title') ?? get$1('pins-topic-title') ?? (get$1('all-threads').hidden ? title : get$1('overview-title'));
+    const head = target.getBoundingClientRect(), start = outcome.querySelector('[aria-pressed=true] span')?.getBoundingClientRect();
+    const y = row && row.top + row.height / 2;
+    if (!row?.width || !start?.width || start.top < outcome.getBoundingClientRect().top ||
+        start.bottom > outcome.getBoundingClientRect().bottom || !summary && (y < box.top || y > box.bottom) || head.bottom < 0) return;
+    const label = current.firstChild.getBoundingClientRect();
+    const top = head.top + parseFloat(getComputedStyle(target).lineHeight) / 2;
+    // Turn beyond the row edge so the vertical line clears other rows’ menus.
+    return route(start.right, start.top + start.height / 2, box.left + 62, y, label.left - 9) +
+      ' ' + route(label.right + 9, y, box.right + 4, top, head.left - 10);
+  }
+  function threadPath() {
+    const box = panel.getBoundingClientRect();
+    if (!box.width || !get$1('all-threads').hidden || get$1('clew').dataset.summary) return;
+    const composing = panel.closest('[data-new-thread]');
+    if (!composing && name.hidden) return;
+    const clip = composing ? box : get$1('threads').getBoundingClientRect();
+    const words = held.hidden ? name.firstElementChild : heldTitle;
+    const from = firstLine$1(composing ? draft : words);
+    const to = firstLine$1(composing ? writing : active.firstElementChild);
+    if (!from || !to || from.y < 0 || from.y > innerHeight ||
+        to.y < Math.max(0, clip.top) || to.y > Math.min(innerHeight, clip.bottom)) return;
+    const start = !composing && words.offsetHeight <= 25 ? words.parentElement.getBoundingClientRect().right + 8 : from.right + 10;
+    return route(start, from.y, box.left + 15, to.y, to.left - 8);
+  }
+  function draw() {
+    frame = null;
+    const desktop = normalLine.getBoundingClientRect().width > 0;
+    const paths = [desktop && topicPath(), desktop && threadPath()];
+    // Draw in the visible title's layer, above its opaque background
+    // and behind its actions. The two rails share the same path.
+    const layer = desktop && !held.hidden && heldLine.getBoundingClientRect().width ? heldLine : normalLine;
+    // The held title also covers the vertical turn from the topic rail.
+    // Overlays hide that title and keep their own topic heading visible.
+    const topicLayer = layer === heldLine && getComputedStyle(heldLine).visibility === 'visible' ? heldLine : normalLine;
+    if (line.parentNode !== topicLayer) topicLayer.append(line);
+    if (thread.parentNode !== layer) layer.append(thread);
+    for (const [i, node] of [line, thread].entries()) {
+      if (!paths[i]) node.removeAttribute('d');
+      else if (node.getAttribute('d') !== paths[i]) node.setAttribute('d', paths[i]);
+    }
+  }
+  const schedule = () => { if (!frame) frame = requestAnimationFrame(draw); };
+  pinRail.addEventListener('pins-layout', schedule, { signal });
+  const size = new ResizeObserver(schedule);
+  for (const node of [rail, title, outcome, panel, pinRail, name, active, draft, writing, title.parentElement, get$1('overview-title')]) size.observe(node);
+  // A short list can move without resizing when the name field opens.
+  size.observe(get$1('topic-form'));
+  // A rename can change the first line end without resizing the heading.
+  const words = new MutationObserver(schedule);
+  for (const surface of [get$1('team-list'), get$1('knowledge'), get$1('pins-gallery')]) {
+    size.observe(surface);
+    surface.addEventListener('scroll', schedule, { signal, passive: true });
+    words.observe(surface, { childList: true, characterData: true, subtree: true });
+  }
+  words.observe(held, { attributes: true, attributeFilter: ['hidden', 'inert'], childList: true, subtree: true });
+  for (const node of [name, active, get$1('threads')]) words.observe(node, { childList: true, characterData: true, subtree: true });
+  for (const node of [window, rail, panel, outcome, get$1('threads'), get$1('all-threads')]) node.addEventListener('scroll', schedule, { signal, passive: true });
+  window.addEventListener('resize', schedule, { signal });
+  get$1('all-threads').addEventListener('toggle', schedule, { signal });
+  document.fonts.ready.then(() => { if (!signal.aborted) schedule(); });
+  signal.addEventListener('abort', () => {
+    words.disconnect();
+    size.disconnect();
+    cancelAnimationFrame(frame);
+  }, { once: true });
+  return link => {
+    if (current !== link) {
+      if (current) size.unobserve(current.firstChild);
+      current = link;
+      if (current) size.observe(current.firstChild);
+    }
+    schedule();
+  };
+}
+
+function panels(signal, dismiss) {
+  const page = get$1('clew'), narrow = matchMedia('(max-width: 1199px)');
+  const phone = get$1('phone-nav');
+  const targets = [get$1('topic-panel')];
+  const content = [...page.children].filter(node => node.tagName !== 'HEADER');
+  const body = [...content, ...[...page.querySelector('header').children].filter(node => !targets.includes(node))];
+  let open, covered;
+  function close(restore = false) {
+    if (!open) return;
+    dismiss();
+    const trigger = open;
+    open = null;
+    delete page.dataset.panel;
+    document.documentElement.classList.remove('panel-open');
+    trigger.setAttribute('aria-expanded', 'false');
+    for (const node of covered) node.inert = false;
+    if (restore) trigger.focus({ preventScroll: true });
+  }
+  function show(button) {
+    if (button?.getAttribute('aria-controls') !== 'topic-panel' || !narrow.matches || button === open) return;
+    close();
+    open = button;
+    const panel = get$1(button.getAttribute('aria-controls'));
+    page.dataset.panel = panel.id;
+    document.documentElement.classList.add('panel-open');
+    button.setAttribute('aria-expanded', 'true');
+    covered = body.filter(node => !node.inert);
+    for (const node of covered) node.inert = true;
+    panel.querySelector('button').focus({ preventScroll: true });
+    panel.querySelector('a[aria-current]')?.scrollIntoView({ block: 'nearest' });
+  }
+  phone.addEventListener('click', event => show(event.target.closest('[aria-controls]')), { signal });
+  for (const node of targets) node.querySelector('button').addEventListener('click', () => close(true), { signal });
+  document.addEventListener('keydown', event => {
+    if (open && !event.defaultPrevented && !event.isComposing && event.key === 'Escape' && !event.target.closest('dialog[open]')) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      close(true);
+    }
+  }, { signal });
+  narrow.addEventListener('change', () => close(), { signal });
+  signal.addEventListener('abort', () => close(), { once: true });
+  // The same keyboard move must reveal the pane before assigning focus.
+  // On a phone the other two columns are hidden or inert.
+  function reveal(row) {
+    if (!row) return;
+    if (row.closest('#thread-panel') && (narrow.matches || page.hasAttribute('data-cover-side'))) {
+      if (row.closest('[inert]')) return;
+      close();
+      if (get$1('all-threads').hidden) phone.querySelector('[aria-controls=all-threads], [aria-controls=summary-latest]').click();
+      return;
+    }
+    if (!narrow.matches) return;
+    const panel = row.closest('#topic-panel');
+    if (!panel) return close();
+    if (!row.closest('[hidden], [inert], [aria-hidden="true"]')) {
+      show(phone.querySelector('[aria-controls="' + panel.id + '"]'));
+    }
+  }
+  return { close, reveal };
+}
+
+function mountOutline(session, signal, openTopic, expired, listFailed) {
+  const rail = get$1('outline'), retry = get$1('retry-topics'), more = get$1('more-topics');
+  railTips(signal);
+  const links = new Map(), join = connector(get$1('topic-scroll'), signal);
+  const creation = mountNewTopic(session, signal, openTopic, () => list.refresh());
+  const { close, reveal } = panels(signal, creation.dismiss);
+  let selected, current, pending, pointing = false, reading;
+  let menus, choices = [], summary, loading, returnAfterHome;
+  // Leaving and returning to the same card still cancels a pending Left.
+  const cancelReturn = () => { returnAfterHome = null; };
+  function paintMore(button) {
+    const id = button.dataset.more ?? null;
+    const paging = loading?.some(action => action.more === id) ?? false;
+    // Keep keyboard focus while the page is in flight, just like Retry.
+    button.setAttribute('aria-disabled', String(paging));
+    text$3(button, paging ? 'Loading…' : 'More topics');
+  }
+  function loadMore(button) {
+    if (button.getAttribute('aria-disabled') !== 'true') void list.more(button.dataset.more);
+  }
+  function paintCounts() {
+    const counts = summary && summary.id === list.id && list.names ? summary.collect(list.names) : null;
+    for (const button of rail.querySelectorAll('button[data-folder]')) {
+      const count = button.getAttribute('aria-expanded') === 'false' && counts?.get(button.dataset.folder);
+      const opening = loading?.some(action => action.folder === button.dataset.folder);
+      if (opening) button.setAttribute('aria-busy', 'true');
+      else button.removeAttribute('aria-busy');
+      text$3(button.lastChild, opening ? 'Loading…' : count ? String(count) : '');
+      button.classList.toggle('fresh', !!count);
+    }
+  }
+  const key = row => row.folder ? 'f:' + row.folder.id : row.more ? 'm:' + row.more :
+    JSON.stringify([row.parentFolder, row.id]);
+  const directory = mountOutcomes(session, signal, id => {
+    pending = null;
+    pointing = false;
+    void list.show(id);
+  }, () => mark(current), expired);
+  function breadcrumb() {
+    const path = list.path(current);
+    text$3(get$1('topic-path'), path);
+    if (!get$1('all-threads').hidden) text$3(get$1('overview-path'), path);
+  }
+  function mark(id) {
+    const name = get$1('outcome-name'), summary = get$1('clew').dataset.summary;
+    const link = id ? [...links.values()].find(node => node.dataset.topicId === id) :
+      summary && name.dataset.workspaceId === summary ? name : null;
+    if (selected !== link) {
+      selected?.removeAttribute('aria-current');
+      selected = link;
+      link?.setAttribute('aria-current', 'page');
+      if (link && !pointing && !rail.contains(document.activeElement) && document.activeElement !== more)
+        link.scrollIntoView({ block: 'nearest' });
+    }
+    join(link);
+  }
+  function order(items) {
+    const focused = document.activeElement;
+    let before = rail.firstElementChild;
+    for (const item of items) {
+      const link = links.get(key(item));
+      if (link !== before) rail.insertBefore(link, before);
+      before = link.nextElementSibling;
+    }
+    if (focused?.isConnected && focused !== document.activeElement && rail.contains(focused)) {
+      focused.focus({ preventScroll: true });
+    }
+    join(selected);
+  }
+  // A tap can synthesize mouse entry without a matching leave when the
+  // action sheet closes. Only a real hovering pointer may hold a reorder.
+  rail.addEventListener('pointerenter', event => {
+    pointing = event.pointerType !== 'touch' && matchMedia('(any-hover: hover)').matches;
+  }, { signal });
+  rail.addEventListener('pointerleave', () => {
+    pointing = false;
+    if (pending) order(pending);
+    pending = null;
+  }, { signal });
+  rail.addEventListener('click', event => {
+    const button = event.target.closest('button');
+    if (!button) return;
+    pointing = false;
+    pending = null;
+    if (button.dataset.folder) void list.toggle(button.dataset.folder);
+    if (button.dataset.more) loadMore(button);
+  }, { signal });
+  const list = topicList({ ...session, selected: () => current,
+    first: directory.first, lookup: directory.lookup, changes: directory.changed,
+    paint(items, name, hasMore) {
+      creation.workspace(name ? list.id : null);
+      choices = items.filter(item => !item.folder && !item.more && item.kind !== 'conversation');
+      const ids = new Set(items.map(key));
+      // When the last page replaces a focused More button, follow its
+      // first new topic at that level. Never follow a request after focus left.
+      const focus = document.activeElement;
+      const level = focus?.dataset.more;
+      const leaving = focus === more ? !hasMore : level && rail.contains(focus) && !ids.has('m:' + level);
+      let replacement;
+      if (leaving) {
+        const siblings = items.filter(item => item.id && item.parentFolder === level);
+        replacement = siblings.find(item => !links.has(key(item))) ?? siblings.at(-1) ??
+          items.find(item => item.folder && item.folder.id === level) ?? items[0];
+      }
+      for (const [id, link] of links) if (!ids.has(id)) {
+        link.remove();
+        links.delete(id);
+      }
+      for (const item of items) {
+        const id = key(item);
+        let link = links.get(id);
+        if (!link) {
+          if (item.folder || item.more) {
+            link = document.createElement('button');
+            link.type = 'button';
+            if (item.more) link.className = 'rail-heading';
+          } else link = makeLink(item.id);
+          links.set(id, link);
+          rail.append(link);
+        }
+        link.style.setProperty('--depth', String(item.depth ?? 0));
+        // An alias belongs to its rendered parent, which may differ from its home.
+        const parent = item.folder?.parent_id ?? item.parentFolder ?? item.more;
+        if (parent) link.dataset.parentFolder = parent;
+        else delete link.dataset.parentFolder;
+        if (item.folder) {
+          link.dataset.folder = item.folder.id;
+          link.setAttribute('aria-expanded', String(item.expanded));
+          if (!link.firstChild) link.append(document.createElement('span'), document.createElement('small'));
+          text$3(link.firstChild, item.folder.name);
+        } else if (item.more) {
+          link.dataset.more = item.more;
+          paintMore(link);
+        } else describe(link, item);
+      }
+      menus?.topics(choices);
+      if (name) {
+        directory.select(list.id);
+        text$3(get$1('outcome-name').firstChild, name);
+        if (!current || reading === list.id) breadcrumb();
+      }
+      paintCounts();
+      more.hidden = !hasMore;
+      if (pointing && !rail.matches(':hover')) pointing = false;
+      pending = pointing ? items : null;
+      if (!pointing) order(items);
+      mark(current);
+      if (replacement) links.get(key(replacement)).focus();
+      if (returnAfterHome && !list.locating) {
+        const resume = returnAfterHome;
+        returnAfterHome = null;
+        resume();
+      }
+      if (!current && !get$1('clew').dataset.summary) {
+        text$3(get$1('reader-status'), items.length ? 'Choose a topic.' : 'No topics available.');
+        get$1('messages').removeAttribute('aria-busy');
+      }
+    },
+    busy(active, retryable = false, actions = null) {
+      // A sleeping background check must never disable manual paging.
+      if (loading !== actions) {
+        loading = actions;
+        paintCounts();
+        paintMore(more);
+        for (const button of rail.querySelectorAll('button[data-more]')) paintMore(button);
+      }
+      // Native disabled blurs Retry in Chromium, so the next Enter misses it.
+      retry.setAttribute('aria-disabled', String(active && !retryable));
+    },
+    failed(error) {
+      if (error) returnAfterHome = null;
+      if (error && expired(error)) return;
+      listFailed(Boolean(error));
+      if (!current) get$1('messages').removeAttribute('aria-busy');
+    },
+  });
+  async function showRail(id, returning) {
+    // The selected outcome can differ from the topic in the reading column.
+    const workspace = returning?.piece.workspace ?? id;
+    if (workspace) directory.select(workspace);
+    await list.show(workspace, returning?.piece);
+    if (!returning?.current() || workspace !== list.id) return;
+    const { piece } = returning;
+    if (piece.name === 'New topic') return creation.restore(piece);
+    // Wait for the original level and its links before opening the menu.
+    // A missing row must not substitute the current topic or another alias.
+    const link = links.get(key({ id: piece.topic, parentFolder: piece.parentFolder }));
+    if (!link || link.hasAttribute('data-conversation')) return;
+    reveal(link);
+    link.scrollIntoView({ block: 'nearest' });
+    menus?.resume(piece, link);
+  }
+  retry.addEventListener('click', () => {
+    if (retry.getAttribute('aria-disabled') !== 'true') void list.retry();
+  }, { signal });
+  more.addEventListener('click', () => loadMore(more), { signal });
+  return {
+    get workspace() { return list.id; },
+    topicPlace(link) {
+      const row = choices.find(item => links.get(key(item)) === link);
+      if (row) return { workspace: row.workspace_id, parentFolder: row.parentFolder, pages: list.loaded(row.parentFolder) };
+    },
+    summaryCounts(id, collect) {
+      summary = collect ? { id, collect } : null;
+      paintCounts();
+    },
+    bindMenus(next, visit) {
+      menus = next;
+      menus.topics(choices);
+      visit.addEventListener('abort', () => { if (menus === next) menus = null; }, { once: true });
+    },
+    select(id, summary, returning) {
+      returnAfterHome = null;
+      creation.dismiss();
+      close();
+      current = id;
+      if (!id || ![...links.values()].some(node => node.dataset.topicId === id)) text$3(get$1('topic-path'), '');
+      mark(id);
+      if (summary) {
+        reading = summary;
+        return showRail(summary, returning);
+      }
+      if (selected) {
+        const name = selected.firstChild.textContent;
+        text$3(get$1('topic-title'), name);
+        document.title = name + ' · Clew';
+      }
+      if (!id) {
+        get$1('messages').removeAttribute('aria-busy');
+        text$3(get$1('reader-status'), links.size ? 'Choose a topic.' : '');
+        return showRail(null, returning);
+      }
+    },
+    clear() {
+      returnAfterHome = null;
+      close();
+      choices = [];
+      menus?.topics(choices);
+      list.clear();
+      directory.clear();
+      text$3(get$1('topic-path'), '');
+      listFailed(false);
+    },
+    close, reveal,
+    topicFolder(resume) {
+      // A Search result can open before its containing folder is known.
+      // Defer this Left instead of sending it to the first unrelated row.
+      if (list.locating) {
+        returnAfterHome = resume;
+        document.addEventListener('blur', cancelReturn, { capture: true, once: true, signal });
+        document.addEventListener('focusin', cancelReturn, { capture: true, once: true, signal });
+        return false;
+      }
+      for (const folder of list.ancestors(current)) {
+        const button = links.get('f:' + folder.id);
+        if (button?.getAttribute('aria-expanded') === 'false') return button;
+      }
+    },
+    show(id, returning) {
+      reading = id;
+      if (list.id === id) breadcrumb();
+      return showRail(id, returning);
+    },
+    refresh: list.refresh,
+  };
+}
+
+// A card's lazy identity and tint, kept in its Notebook words (docs/decks.md).
+// Only a complete, valid line outside fences is metadata; anything else is writing.
+
+const validCardId = value => typeof value === 'string' && /^c-[0-9a-f]{32}$/.test(value);
+const marker = /^\s*<!-- theseus-card: (\{.*\}) -->\s*$/;
+function detailsLine(details) {
+  const {id, aliases, color} = details ?? {};
+  if (!(id === null || validCardId(id)) || !Array.isArray(aliases) || !aliases.every(validCardId) ||
+      (!id && !aliases.length) || new Set([...(id ? [id] : []), ...aliases]).size !== aliases.length + (id ? 1 : 0) ||
+      !(color === null || AGENT_PALETTE.includes(color)))
+    throw Error('A card needs valid identities and a palette color.');
+  return '<!-- theseus-card: '+JSON.stringify({id,aliases,color})+' -->';
+}
+function detailLines(text, {partial=false}={}) {
+  const lines=String(text??'').split('\n'), found=[];
+  let fence=null,offset=0;
+  lines.forEach((raw,i)=>{
+    const line=raw.replace(/\r$/,''),before=fence;
+    if(fence){if(fenceEnd(line,fence)>=0)fence=null;}
+    else {const open=fenceOpen(line,(lines[i+1]??'').replace(/\r$/,''));if(open&&open.end<0)fence=open;}
+    const match=!before&&!fence&&marker.exec(line);
+    if(match)try {
+      const value=JSON.parse(match[1]);
+      if(Object.keys(value).length===3&&Object.hasOwn(value,'id')&&Object.hasOwn(value,'aliases')&&Object.hasOwn(value,'color')) {
+        detailsLine(value);found.push({...value,line:line.trim(),start:offset,end:offset+raw.length+(i<lines.length-1?1:0)});
+      }
+    }catch{/* An invalid marker remains ordinary writing. */}
+    if(partial&&i===lines.length-1&&!before&&!fence&&(line.trim().length>=2&&('<!-- theseus-card: '.startsWith(line.trim())||/^\s*<!-- theseus-card: \{/.test(line)))&&!line.trimEnd().endsWith('-->'))
+      found.push({start:offset,end:offset+raw.length,partial:true});
+    offset+=raw.length+1;
+  });
+  return found;
+}
+function detailRanges(text, options) {
+  return detailLines(text,options).map(row=>{
+    let start=row.start,end=row.end;
+    // The blank separator written with the hidden line belongs to it. Leave
+    // the following line break so projecting/restoring never grows blank lines.
+    const prefix=text.slice(Math.max(0,start-4),start);
+    if(prefix.endsWith('\r\n\r\n'))start-=4;
+    else if(prefix.endsWith('\n\n'))start-=2;
+    if(start!==row.start){
+      if(text.slice(end-2,end)==='\r\n')end-=2;
+      else if(text[end-1]==='\n')end--;
+    }
+    // Metadata before an open fence owns its following blank separator.
+    if(start===0){if(text.slice(end,end+2)==='\r\n')end+=2;else if(text[end]==='\n')end++;}
+    return {start,end};
+  });
+}
+
+// By default each visible part is an exact source substring for Core quote
+// validation. Copy may project the visible parts before discarding blanks.
+function detailParts(text, from = 0, to = text.length, project = (start, end) => text.slice(start, end)) {
+  const parts = [];
+  const keep = (start, end) => {
+    const words = project(start, end);
+    if (/\S/.test(words)) parts.push(words);
+  };
+  let at = from;
+  for (const { start, end } of detailRanges(text)) {
+    if (end <= from || start >= to) continue;
+    if (start > at) keep(at, Math.min(start, to));
+    at = Math.max(at, Math.min(end, to));
+  }
+  if (at < to) keep(at, to);
+  return parts;
+}
+
+// The label alone is never a destination. Only Core's scheduled receipt
+// and the same person's committed choice can open a completion follow-up.
+
+function completionTarget(choice) {
+  try {
+    const ids = JSON.parse(choice);
+    if (Array.isArray(ids) && ids.length === 3 && Number.isSafeInteger(ids[1]) && ids[1] > 0 &&
+        [ids[0], ids[2]].every(id => typeof id === 'string' && /^[-a-zA-Z0-9_]+$/.test(id))) return ids;
+  } catch { /* Ignore an incomplete navigation. */ }
+  return null;
+}
+
+// Addresses may open UI, never execute a record-changing menu command.
+const UI_MENU_KEYS = new Set(['reply', 'Move to topic…', 'Move dossier to a new topic', 'Edit', 'Start a topic from this', 'Add to pipeline', 'Start a new dossier']);
+const dossierMenuRoute = key => key === 'rename' ? { act: 'rename' } : { act: UI_MENU_KEYS.has(key) ? 'ui' : 'menu', choice: key };
+function menuRouteValid(route) {
+  if (!route.act) return !route.choice;
+  if (route.act === 'agent-ask') return route.kind === 'conversation' &&
+    !route.member && !route.wait && Boolean(route.choice);
+  if (['topic-rename', 'topic-settings', 'topic-write'].includes(route.act)) return route.kind === 'topic' && !route.message && !route.page && !route.at && !route.land && !route.choice;
+  if (['wiki-tonight', 'wiki-page', 'wiki-deadline-fact', 'wiki-fact'].includes(route.act)) return route.kind === 'topic' &&
+    !route.message && !route.page && !route.at && !route.land &&
+    (route.act === 'wiki-page' ? /^[^:]+:[^:]+$/u.test(route.choice ?? '') : Boolean(route.choice));
+  if (['schedule', 'cover-confirm', 'cover-failure'].includes(route.act)) return route.kind === 'topic' &&
+    Boolean(route.message && route.choice) && route.land === 'dossier' && !route.at && !route.page;
+  if (route.act === 'discussion-answer') return route.kind === 'topic' && Boolean(route.message) &&
+    /^(fact|file):.+$/u.test(route.choice ?? '') && !route.land && !route.at && !route.page;
+  if (route.act === 'wiki-run') return route.kind === 'topic' && !route.message && !route.page &&
+    !route.at && !route.land && !route.wiki && !route.knowledge && Boolean(wikiRunTarget(route.choice));
+  if (route.act === 'wiki-completion') return route.kind === 'topic' && !route.message && !route.page &&
+    !route.at && !route.land && Boolean(completionTarget(route.choice));
+  if (route.act === 'wiki-contested') return route.kind === 'topic' && !route.message && !route.page &&
+    !route.at && !route.land && Boolean(contestedWikiTarget(route.choice));
+  if (['onboarding', 'outcome-rename'].includes(route.act)) return route.kind === 'workspace' && !route.page && !route.choice;
+  if (route.kind !== 'topic' || !route.message || route.land !== true) return false;
+  return route.act === 'rename' && !route.choice || route.act === 'ui' && UI_MENU_KEYS.has(route.choice) || route.act === 'menu' && typeof route.choice === 'string' && route.choice.length > 0 && route.choice.length <= 200;
+}
+
+function wikiRunTarget(choice) {
+  try {
+    const ids = JSON.parse(choice);
+    if (Array.isArray(ids) && ids.length === 3 && Number.isSafeInteger(ids[2]) && ids[2] > 0 &&
+        ids.slice(0, 2).every(id => typeof id === 'string' && /^[-a-zA-Z0-9_]+$/.test(id))) return ids;
+  } catch { /* Invalid or partial link. */ }
+  return null;
+}
+
+function contestedWikiTarget(choice) {
+  if (!choice) return null;
+  try {
+    const ids = JSON.parse(choice);
+    const valid = value => typeof value === 'string' && /^[-a-zA-Z0-9_]+$/.test(value);
+    if (Array.isArray(ids) && ids.length === 2 && valid(ids[0]) && (ids[1] === null || valid(ids[1]))) return ids;
+  } catch { /* The generated route must carry both slots. */ }
+  return null;
+}
+function menuRouteHash(route) {
+  return route.act ? '#' + new URLSearchParams({ act: route.act, ...(route.choice ? { choice: route.choice } : {}) }) : '';
+}
+function menuRouteRead(url) {
+  const params = new URLSearchParams(url.hash.slice(1));
+  if (!params.has('act')) return {};
+  if ([...params.keys()].some(key => !['act', 'choice'].includes(key)) || params.getAll('act').length !== 1 || params.getAll('choice').length > 1) return { act: 'invalid' };
+  return { act: params.get('act'), ...(params.has('choice') ? { choice: params.get('choice') } : {}) };
+}
+
+const validId = id => typeof id === 'string' && id.length > 0 && [...id].length <= 200 && !/[\x00-\x1f]/.test(id);
+const badRoute = () => { throw Error('This destination link is incomplete or ambiguous. Open Outcomes to choose a place.'); };
+// An opening may name the message its topic answers ('from'); a topic, the
+// message to open in the Reader when it opens ('message', docs/links.md), or
+// that it opens at the reader's oldest unread, latest message, or current wait;
+// a topic or an outcome can name a page of its
+// Notebook to open ('page'), at a revision ('revision') or as it stands.
+const OPTIONAL = {cards:['write','view','card'],opening:['from'],topic:['message','land','starRoot','at','page','revision','act','choice','view','knowledge','wiki','wikiPage','wikiSection'],workspace:['page','revision','act','person'],people:['person'],team:['member','newAgent'],conversation:['member','wait','act','choice']};
+const REVISION = /^[1-9][0-9]{0,17}$/;
+const isKnowledgeRoute = route => route?.kind === 'topic' && Boolean(route.knowledge || route.wiki);
+const topicAgentsTarget = id => ({ kind: 'topic', id, view: 'agents' });
+const topicWikiTarget = (id, wiki = null, page = null, section = null) => ({
+  kind: 'topic', id, ...(wiki === null ? { knowledge: '1' } : { wiki, ...(page === null ? {} : { wikiPage: page }) }),
+  ...(section === null ? {} : { wikiSection: section }),
+});
+function routeKey(route) {
+  const fields = {root:[],health:[],people:[],person:['id'],team:['id'],'work-through':[],image:['id','message'],'phone-check':['id'],topic:['id'],workspace:['id'],conversation:['id'],pipeline:['id'],measurements:['id'],tool:['id','tool'],cards:['id'],item:['id','item'],create:['intent'],opening:['workspace','opening','topic']}[route?.kind];
+  const optional = (OPTIONAL[route?.kind] ?? []).filter(key=>key in route);
+  const validField = key => {
+    if (key === 'land') return [true, 'dossier', 'waiting', 'question', 'cover', 'ask', 'preview'].includes(route[key]);
+    if (key === 'wikiSection') {
+      const section = route[key];
+      return typeof section === 'string' && section.trim().length > 0 && [...section].length <= 500;
+    }
+    if (key === 'choice' && route.act === 'discussion-answer')
+      return validId(route.choice.slice(route.choice.indexOf(':') + 1));
+    return validId(route[key]);
+  };
+  if (!fields || Object.keys(route).length !== fields.length + optional.length + 1 || ![...fields,...optional].every(validField)) badRoute();
+  if ('wikiPage' in route && (!route.wiki || !/^kp-.+$/u.test(route.wikiPage))) badRoute();
+  if ('wikiSection' in route && !route.wikiPage) badRoute();
+  if ('wiki' in route && !/^wiki-.+$/u.test(route.wiki)) badRoute();
+  if (route.kind === 'topic' && 'view' in route && (route.view !== 'agents' || optional.length !== 1)) badRoute();
+  if ('knowledge' in route && (route.knowledge !== '1' || route.wiki)) badRoute();
+  if (isKnowledgeRoute(route) && optional.some(key => !['knowledge', 'wiki', 'wikiPage', 'wikiSection'].includes(key))) badRoute();
+  // Landing links name a message. A waiting landing may need its Reader.
+  if ('land' in route && !('message' in route)) badRoute();
+  if ('starRoot' in route && (route.land !== true || optional.length !== 3)) badRoute();
+  if (!menuRouteValid(route)) badRoute();
+  if (route.newAgent !== undefined && (route.newAgent !== '1' || route.member)) badRoute();
+  if (route.wait && !route.member) badRoute();
+  if (route.person && (route.page || route.act)) badRoute();
+  if (route.kind === 'cards' && route.write !== undefined && route.write !== 'new') badRoute();
+  if (route.kind === 'cards' && route.view !== undefined && !['text','cards'].includes(route.view)) badRoute();
+  if ('card' in route && (!validCardId(route.card) || route.write || route.view === 'text')) badRoute();
+  // A page is named alone (not with a message), and a revision only with its page.
+  if (('page' in route && 'message' in route) || ('revision' in route && !('page' in route)) || ('revision' in route && !REVISION.test(route.revision))) badRoute();
+  if ('at' in route && (!['unread', 'latest', 'waiting'].includes(route.at) || 'message' in route || 'page' in route)) badRoute();
+  return JSON.stringify([route.kind,...fields.map(key=>route[key]),...optional.map(key=>[key,route[key]])]);
+}
+function routeHref(route) {
+  routeKey(route);
+  const page = route.page ? {page:route.page,...(route.revision?{revision:route.revision}:{})} : {};
+  if (route.kind === 'work-through') return '?work-through';
+  if (route.kind === 'person') return '?' + new URLSearchParams({ person: route.id });
+  if (route.kind === 'people') return route.person ? '?people&' + new URLSearchParams({person: route.person}) : '?people';
+  if (route.kind === 'team') return '?' + new URLSearchParams({ team: route.id, ...(route.member ? { member: route.member } : {}), ...(route.newAgent ? { new: 'agent' } : {}) });
+  if (route.kind === 'conversation') return '?' + new URLSearchParams({ conversation: route.id,
+    ...(route.member ? { member: route.member } : {}), ...(route.wait ? { wait: route.wait } : {}) }) + menuRouteHash(route);
+  if (route.kind === 'image') return '?' + new URLSearchParams({ image: route.id, message: route.message });
+  if (route.kind === 'topic' && route.view === 'agents') return '?' + new URLSearchParams({ topic: route.id, view: route.view });
+  if (isKnowledgeRoute(route)) return '?' + new URLSearchParams({
+    topic: route.id, ...(route.wiki ? { wiki: route.wiki, ...(route.wikiPage ? { page: route.wikiPage } : {}),
+      ...(route.wikiSection ? { section: route.wikiSection } : {}) } : { view: 'knowledge' }),
+  });
+  const params = route.kind === 'root' ? null : route.kind === 'health' ? {health:''} : route.kind === 'topic' ? {topic:route.id,...(route.message?{message:route.message}:{}),...(route.land?{land:route.land === true ? 'only' : route.land}:{}),...(route.at?{at:route.at}:{}),...page} :
+    route.kind === 'workspace' ? {workspace:route.id,...page,...(route.person?{person:route.person}:{})} : route.kind === 'pipeline' ? {pipeline:route.id} : route.kind === 'measurements' ? {measurements:route.id} : route.kind === 'tool' ? {workspace:route.id,tool:route.tool} : route.kind === 'cards' ? {cards:route.id,...(route.write?{write:route.write}:{}),...(route.view?{view:route.view}:{}),...(route.card?{card:route.card}:{})} :
+    route.kind === 'item' ? {pipeline:route.id,item:route.item} : route.kind === 'phone-check' ? {'phone-check':route.id} : route.kind === 'create' ? {new:'outcome',intent:route.intent} :
+      {workspace:route.workspace,opening:route.opening,opening_topic:route.topic,...(route.from?{opening_from:route.from}:{})};
+  if (route.starRoot) params.star = route.starRoot;
+  return (params ? '?' + new URLSearchParams(params) : '/') + menuRouteHash(route);
+}
+function parseRoute(url) {
+  const p=url.searchParams, keys=[...p.keys()];
+  if (new Set(keys).size !== keys.length) badRoute();
+  let route;
+  if (!keys.length) route={kind:'root'};
+  else if (keys.length===2 && p.has('image') && p.has('message')) route={kind:'image',id:p.get('image'),message:p.get('message')};
+  // The instance's Health page (docs/health.md).
+  else if (keys.length===1 && p.get('health')==='') route={kind:'health'};
+  else if (keys.length===1 && p.has('person')) route={kind:'person',id:p.get('person')};
+  else if (keys.length===1 && p.get('people')==='') route={kind:'people'};
+  else if (keys.length===2 && p.get('people')==='' && p.has('person')) route={kind:'people',person:p.get('person')};
+  else if (keys.length===1 && p.has('team')) route={kind:'team',id:p.get('team')};
+  else if (keys.length===2 && p.has('team') && p.get('new')==='agent') route={kind:'team',id:p.get('team'),newAgent:'1'};
+  else if (keys.length===2 && p.has('team') && p.has('member')) route={kind:'team',id:p.get('team'),member:p.get('member')};
+  else if (keys.length===1 && p.get('work-through')==='') route={kind:'work-through'};
+  else if (keys.length===1 && p.has('topic')) route={kind:'topic',id:p.get('topic')};
+  else if (keys.length===2 && p.has('topic') && p.has('message')) route={kind:'topic',id:p.get('topic'),message:p.get('message')};
+  else if (keys.length===4 && p.has('topic') && p.has('message') && p.get('land')==='only' && p.has('star'))
+    route={kind:'topic',id:p.get('topic'),message:p.get('message'),land:true,starRoot:p.get('star')};
+  else if (keys.length===3 && p.has('topic') && p.has('message') && ['only', 'dossier', 'waiting', 'question', 'cover', 'ask', 'preview'].includes(p.get('land')))
+    route={kind:'topic',id:p.get('topic'),message:p.get('message'),land:p.get('land') === 'only' ? true : p.get('land')};
+  // A topic opened at its oldest unread message: what its unread count leads to (item 613).
+  else if (keys.length===2 && p.has('topic') && p.has('at')) route={kind:'topic',id:p.get('topic'),at:p.get('at')};
+  else if (keys.length===2 && p.has('topic') && p.get('view')==='agents') route=topicAgentsTarget(p.get('topic'));
+  else if (keys.length===2 && p.has('topic') && p.get('view')==='knowledge') route=topicWikiTarget(p.get('topic'));
+  else if (p.has('topic') && p.has('wiki') && keys.every(key => ['topic','wiki','page','wiki_page','section'].includes(key))) {
+    if (p.has('page') && p.has('wiki_page')) badRoute();
+    route=topicWikiTarget(p.get('topic'), p.get('wiki'), p.get('page') ?? p.get('wiki_page'), p.get('section'));
+  }
+  // A Notebook page's link: its topic's or its outcome's, the page, and perhaps its revision.
+  else if ([2,3].includes(keys.length) && (p.has('topic') || p.has('workspace')) && p.has('page') && (keys.length===2 || p.has('revision')) && !(p.has('topic') && p.has('workspace'))) {
+    route={kind:p.has('topic')?'topic':'workspace',id:p.get('topic') ?? p.get('workspace'),page:p.get('page'),...(p.has('revision')?{revision:p.get('revision')}:{})};
+  }
+  else if (p.has('workspace') && (keys.length===1 || keys.length===2 && p.get('legacy')==='1'))
+    route={kind:'workspace',id:p.get('workspace')};
+  else if (keys.length===2 && p.has('workspace') && p.has('person')) route={kind:'workspace',id:p.get('workspace'),person:p.get('person')};
+  else if (p.has('conversation') && keys.every(key => ['conversation', 'member', 'wait'].includes(key)))
+    route={kind:'conversation',id:p.get('conversation'),...(p.has('member')?{member:p.get('member')}:{}),
+      ...(p.has('wait')?{wait:p.get('wait')}:{})};
+  // An outcome's pipeline, and one item's record in it (docs/pipeline.md).
+  else if (keys.length===1 && p.has('pipeline')) route={kind:'pipeline',id:p.get('pipeline')};
+  // An outcome's Measurements: every check's readings by release (docs/targets.md).
+  else if (keys.length===1 && p.has('measurements')) route={kind:'measurements',id:p.get('measurements')};
+  // A skill's or tool's page, in its home outcome (docs/skills-and-tools.md).
+  else if (keys.length===2 && p.has('workspace') && p.has('tool')) route={kind:'tool',id:p.get('workspace'),tool:p.get('tool')};
+  else if (keys.length===2 && p.has('pipeline') && /^[1-9][0-9]{0,8}$/.test(p.get('item') ?? '')) route={kind:'item',id:p.get('pipeline'),item:p.get('item')};
+  // A Notebook page as a deck of cards (docs/decks.md).
+  else if (p.has('cards') && keys.every(k=>['cards','write','view','card'].includes(k))) route={kind:'cards',id:p.get('cards'),...(p.has('write')?{write:p.get('write')}:{}),...(p.has('view')?{view:p.get('view')}:{}),...(p.has('card')?{card:p.get('card')}:{})};
+  else if (keys.length===2 && p.get('new')==='outcome' && p.has('intent')) route={kind:'create',intent:p.get('intent')};
+  // The phone check, posting what the phone did to one topic (docs/device-evidence.md).
+  else if (keys.length===1 && p.has('phone-check')) route={kind:'phone-check',id:p.get('phone-check')};
+  else if ([3,4].includes(keys.length) && ['workspace','opening','opening_topic'].every(k=>p.has(k)) && (keys.length===3 || p.has('opening_from'))) {
+    route={kind:'opening',workspace:p.get('workspace'),opening:p.get('opening'),topic:p.get('opening_topic'),...(p.has('opening_from')?{from:p.get('opening_from')}:{})};
+  }
+  else badRoute();
+  Object.assign(route, menuRouteRead(url));
+  routeKey(route);return route;
+}
+
+const OPENING_DOSSIERS = 8;
+// Core includes a root, up to two recent replies, and one moved reply per dossier.
+const OPENING_CARDS = OPENING_DOSSIERS * 4;
+
+function answerDismissalArgs(bootstrap, dismissals) {
+  const key = JSON.stringify([bootstrap.instance_id, bootstrap.actor, bootstrap.authority]);
+  return dismissals?.key === key && dismissals.answers?.size
+    ? { dismissed_answers: Object.fromEntries(dismissals.answers) } : {};
+}
+
+async function readTopicOpening(api, bootstrap, topicId, options, dismissals, messageId = null) {
+  if (!topicId || !supportsAdmission(bootstrap)) return null;
+  let answer;
+  try {
+    const args = { topic_id: topicId, ...answerDismissalArgs(bootstrap, dismissals) };
+    if (messageId !== null) args.message_id = messageId;
+    answer = checkedView(await displayView(api, 'topic_opening', args, options), bootstrap.instance_id);
+    // A reader with its own recovery policy must see refusals before
+    // confirmation turns an unusable snapshot into a plain null.
+    if (options?.propagateOpeningErrors) {
+      for (const part of [answer.header, answer.feed, answer.topic_changes, answer.actor_changes, answer.landing]) {
+        if (part?.error) checkedView(part, bootstrap.instance_id);
+      }
+    }
+  } catch (error) {
+    if (options?.propagateOpeningErrors) throw error;
+    // An earlier server or full page can still open
+    // through the ordinary reads. An access refusal follows the page's guard.
+    const code = error.details?.error?.code ?? error.code;
+    if (code === 'DATABASE_BUSY') {
+      api.openingTiming?.busyFallback?.();
+      return null;
+    }
+    if (['UNKNOWN_VIEW', 'INVALID_ARGUMENT', 'VIEW_TOO_LARGE', 'INVALID_FRESHNESS_VIEW'].includes(code)) return null;
+    throw error;
+  }
+  return confirmTopicOpening(answer, bootstrap, topicId, messageId);
+}
+
+// Record only authenticated terminal attempts. The refused destination is
+// deliberately absent, so the observation belongs solely to this reader.
+function reportFailedOpening(timing, api, bootstrap, error, current, shell) {
+  const attempt = attemptOf(error);
+  if (!timing?.reads.some(read => read.transport?.tries) || !api || !bootstrap?.actor || !bootstrap.authority ||
+      api.signedOut || !current() || sessionRefused(attempt) || attempt?.cancelled ||
+      isReadCancellation(error) || isReadCancellation(attempt?.cause)) return;
+  const status = attempt?.status;
+  const failure = readFailure(error);
+  if (['authority', 'reconnect', 'superseded'].includes(failure.kind)) return;
+  const outcome = failure.kind === 'forbidden' || status >= 400 && status < 500 ? 'refused' : 'failed';
+  const report = actionReporter({
+    instanceId: bootstrap.instance_id,
+    send: envelope => api.command(envelope),
+    authority: () => bootstrap.authority,
+  });
+  timing.finish({ outcome, build: bootstrap.build ?? 'unversioned',
+    serverBuild: bootstrap.build, confirmedBuild: () => shell?.build === bootstrap.build ? shell?.confirmedBuild : null,
+    current: () => !api.signedOut && current(), send: row => report([row], row.id) });
+}
+
+function openingPipeline(row, instance, workspace) {
+  if (!row || row.error || row.instance_id !== instance || row.workspace_id !== workspace) return null;
+  const pipeline = row.pipeline;
+  return pipeline === null || (typeof pipeline?.title === 'string' && Number.isSafeInteger(pipeline.asks) && pipeline.asks >= 0 &&
+    (pipeline.work === null || typeof pipeline.work?.observed === 'boolean')) ? row : null;
+}
+
+function confirmTopicOpening(answer, bootstrap, topicId, messageId = null) {
+  try {
+    checkedView(answer, bootstrap.instance_id);
+    const header = checkedView(answer.header, bootstrap.instance_id);
+    const feed = checkedView(answer.feed, bootstrap.instance_id);
+    const checkpoint = scopedChangesPage(answer.topic_changes, bootstrap, { kind: 'topic', id: topicId });
+    const actor = scopedChangesPage(answer.actor_changes, bootstrap, { kind: 'actor', id: bootstrap.actor });
+    if (answer.topic_id !== topicId || header.topic?.id !== topicId || !['topic', 'conversation'].includes(header.topic.kind) ||
+        typeof header.topic.workspace_id !== 'string' || header.summary?.topic_id !== topicId ||
+        !Array.isArray(header.participants) || feed.topic_id !== topicId ||
+        !Array.isArray(feed.dossiers) || feed.dossiers.length > OPENING_DOSSIERS ||
+        !Array.isArray(feed.items) || feed.items.length > OPENING_CARDS ||
+        feed.items.some(item => item?.topic_id !== topicId) ||
+        header.topic.version !== checkpoint.covered_versions.topic ||
+        header.topic.version !== feed.relevant_versions?.topic || checkpoint.checkpoint.after_seq !== actor.checkpoint.after_seq) return null;
+    const landing = answer.landing;
+    if (messageId !== null) {
+      checkedView(landing, bootstrap.instance_id);
+      if (!Number.isSafeInteger(answer.commit_seq) || answer.commit_seq < 0 ||
+          landing.topic_id !== topicId || landing.source_ref?.kind !== 'message' || landing.source_ref.id !== messageId ||
+          !Number.isSafeInteger(landing.seq) || landing.seq < 1 ||
+          typeof landing.dossier?.root_id !== 'string' || !landing.dossier.root_id) return null;
+    }
+    const editor = answer.editor;
+    if (editor !== null && (editor?.instance_id !== bootstrap.instance_id || editor.source_ref?.kind !== 'topic' ||
+        editor.source_ref.id !== topicId || editor.destination?.topic_id !== topicId)) return null;
+    return { header, feed, landing: messageId === null ? null : landing, checkpoint: checkpoint.checkpoint, actorCheckpoint: actor.checkpoint,
+      notebookVersion: checkpoint.covered_versions.notebook, commit: answer.commit_seq, editor, replyEditor: answer.reply_editor,
+      marks: answer.marks, // Marks validates this page just like a standalone read.
+      pipelineRow: openingPipeline(answer.pipeline_row, bootstrap.instance_id, header.topic.workspace_id) };
+  } catch {
+    return null;
+  }
+}
+
+// Use the running module's immutable URL. The original page has its own
+// stamp at /api/build, which says nothing about this module.
+const build = new URL(import.meta.url).pathname.match(/^\/b\/([0-9a-f]{20})\/app\.mjs$/)?.[1];
+
+function observeVisibility(doc, win, signal) {
+  const visibility = new OpeningVisibility(doc, win);
+  doc.addEventListener('visibilitychange', event => {
+    visibility.record(event.timeStamp ?? win.performance.now(), doc.visibilityState);
+  }, { signal });
+  return visibility;
+}
+
+class ClewOpening extends TopicOpeningTiming {
+  constructor(kind, visibility) {
+    super(kind, { doc: document, visibility });
+    this.modulesRan(kind === 'cold' ? import.meta.url : null);
+  }
+
+  // Include failed attempts without disclosing a refused destination.
+  // The shared recorder gives up if a later session changes the build.
+  finish({ send, ...options }) {
+    super.finish({ ...options, build, send: row => send({ ...row, page: 'clew' }) });
+  }
+
+  report({ api, bootstrap, confirmedBuild }, signal, opening, error) {
+    const current = () => api.openingTiming === this && !signal.aborted && !api.signedOut && !api.peopleChecking &&
+      Boolean(build) && build === bootstrap.clew_build && build === confirmedBuild();
+    if (!current() || this.finished) return;
+    if (error) {
+      const shell = { build, get confirmedBuild() { return confirmedBuild(); } };
+      return reportFailedOpening(this, api, { ...bootstrap, build }, error, current, shell);
+    }
+    const report = actionReporter({ instanceId: bootstrap.instance_id,
+      send: envelope => api.command(envelope), authority: () => bootstrap.authority });
+    this.finish({ topicId: opening.header.topic.id, messageCount: opening.header.summary.message_count,
+      serverBuild: bootstrap.clew_build, confirmedBuild, current, send: row => report([row], row.id) });
+  }
+}
+
+// A trace follows one press. Even a queued report must still belong to
+// this reader and to the copy of Clew which accepted the press.
+function sendClock({ api, bootstrap, confirmedBuild }, signal, build) {
+  const current = () => !signal.aborted && !api.signedOut && !api.peopleChecking &&
+    build && build === bootstrap.clew_build && build === confirmedBuild();
+  let actions;
+  return {
+    begin() {
+      if (!current()) return;
+      if (!actions) {
+        const instanceId = bootstrap.instance_id;
+        const report = actionReporter({ instanceId, authority: () => bootstrap.authority,
+          send: envelope => current() && api.command(envelope) });
+        actions = new ActionTimings({ instanceId, build, report });
+        signal.addEventListener('abort', () => actions.dispose({ departing: true }), { once: true });
+      }
+      const trace = actions.begin('send');
+      // Correlate requests only within this 4 KB row. Repeating UUIDs
+      // can evict the receipt when an opening also reads held messages.
+      // Keep normal API URLs and leave operation and submission IDs out.
+      let serial = 0;
+      const mark = requestMarks(trace);
+      return {
+        requestId: () => 'r' + ++serial,
+        wantsResourceTag: () => false,
+        mark,
+        count: name => trace.count(name),
+        span: name => trace.span(name),
+        paint: visible => confirmPaint(trace, actions, visible),
+        finish: (...args) => trace.finish(...args),
+        watch(owner) {
+          trace.releaseObserver();
+          if (trace.retired || trace.terminalAt !== undefined || !owner) return;
+          const retire = () => trace.finish('incomplete', 'retired');
+          if (owner.aborted) return retire();
+          owner.addEventListener('abort', retire, { once: true });
+          trace.onEnd = () => owner.removeEventListener('abort', retire);
+        },
+      };
+    },
+  };
+}
+
+// The 32-phase limit leaves room for five detailed requests. Keep the
+// latest attempt per call so a busy response cannot displace its retry.
+// Count all requests and retries, including additional pages of history.
+function requestMarks(trace) {
+  const latest = new Map([['submission.prepare', null], ['message.send', null], ['topic_opening', null]]);
+  let read;
+  return (name, fields = {}) => {
+    if (trace.retired || trace.terminalAt !== undefined) return;
+    const { request, call } = fields;
+    // The API marks a read immediately before naming it at dispatch.
+    if (name === 'followup_read') { read = request; return; }
+    if (name === 'fetch_dispatch' && (latest.has(call) || latest.size < 5)) {
+      const previous = latest.get(call);
+      if (previous) trace.change(() => {
+        const { phases } = trace.row;
+        trace.row.phases = phases.filter(phase => phase.request !== previous);
+        trace.row.dropped_phases += phases.length - trace.row.phases.length;
+      });
+      latest.set(call, request);
+      if (request === read) trace.mark('followup_read', { request });
+    }
+    if (request && ![...latest.values()].includes(request)) {
+      trace.change(() => { trace.row.dropped_phases += name === 'fetch_dispatch' && request === read ? 2 : 1; });
+      return;
+    }
+    trace.mark(name, { ...fields, operation: null });
+  };
+}
+
+// Begin before waiting for a prerequisite. A canceled wait never enters
+// EditorSession, which normally accounts for failures after preparation.
+async function timeSend(clock, signal, send) {
+  const timing = timingCall(clock, 'begin');
+  timingCall(timing, 'watch', signal);
+  try {
+    const item = await send(timing);
+    if (!item) timingCall(timing, 'finish', 'incomplete', 'cancelled');
+    else if (item.status !== 'confirmed') timingCall(timing, 'finish', 'failed', 'refused');
+    return item;
+  } catch (error) {
+    timingCall(timing, 'finish', 'failed', 'unknown');
+    throw error;
+  }
+}
+
+// The shared endpoint records its DOM mark immediately. Here a dialog
+// can cover the message between layout and the next paint. Save the
+// observation times and commit the marks only after seeing both frames.
+function confirmPaint(trace, actions, visible) {
+  const request = 'send_canonical_dom', times = [];
+  function sample() {
+    if (trace.retired || trace.terminalAt !== undefined) return;
+    try {
+      if (actions.frame && visible()) {
+        times.push(actions.now());
+        if (times.length < 3) return actions.frame(sample);
+        trace.observedMark(request, times[0]);
+        trace.observedMark('frame1', times[1], { request });
+        trace.observedMark('frame2', times[2], { request });
+        return trace.finish();
+      }
+    } catch { /* A missing observation cannot fail a read. */ }
+    trace.finish('incomplete', 'unknown');
+  }
+  sample();
+}
+
+// Hit-test the message contents. The article also includes its margin,
+// byline and unread divider, and may still exist after a retraction.
+function onScreen(body, doc) {
+  if (!body?.isConnected || doc.hidden || body.closest('[hidden]')) return false;
+  const view = doc.defaultView, viewport = view.visualViewport;
+  const x = viewport?.offsetLeft ?? 0, y = viewport?.offsetTop ?? 0;
+  const box = body.getBoundingClientRect();
+  const left = Math.max(x, box.left), right = Math.min(x + (viewport?.width ?? view.innerWidth), box.right);
+  const top = Math.max(y, box.top), bottom = Math.min(y + (viewport?.height ?? view.innerHeight), box.bottom);
+  // Match readingPlace's visible line. A strip of bubble padding can
+  // pass the hit test even when every word or picture is out of view.
+  if (bottom - top < Math.min(24, box.height) || right - left < Math.min(24, box.width)) return false;
+  return right > left && bottom > top && body.contains(doc.elementFromPoint((left + right) / 2, (top + bottom) / 2));
+}
+
+function sentCard(messages, sent, current) {
+  if (!sent) return;
+  const { timing, id } = sent;
+  timingCall(timing, 'paint', () => {
+    const item = id && current()?.get(id);
+    if (!item || item.removal || item.withheld) return false;
+    const card = messages.querySelector('.message-card[data-id="' + CSS.escape(id) + '"]');
+    return onScreen(card?.querySelector('.message-words'), messages.ownerDocument);
+  });
+}
+
+// Only the reader's three choices belong in the opening. The page, its
+// sections and their styles are loaded by You. Never store topic content.
+function readingOptions(win, { instance_id, actor }) {
+  const key = 'clew.reading.v1:' + JSON.stringify([instance_id, actor]);
+  const flags = ['shrink', 'unlit', 'expanded'];
+  let saved, temporary = false;
+  try { saved = win.localStorage.getItem(key); }
+  catch { temporary = true; }
+  let values;
+  try { values = JSON.parse(saved); } catch { /* Ignore malformed preferences. */ }
+  const root = win.document.documentElement;
+  for (const name of flags) root.toggleAttribute('data-' + name, values?.[name] === true);
+  return {
+    get temporary() { return temporary; },
+    get(name) { return root.hasAttribute('data-' + name); },
+    set(name, enabled) {
+      if (!flags.includes(name) || typeof enabled !== 'boolean') return;
+      const changed = this.get(name) !== enabled;
+      root.toggleAttribute('data-' + name, enabled);
+      if (changed) root.dispatchEvent(new win.CustomEvent('readingchoice', { detail: name }));
+      try {
+        win.localStorage.setItem(key, JSON.stringify(Object.fromEntries(flags.map(k => [k, this.get(k)]))));
+        temporary = false;
+      } catch { temporary = true; }
+    },
+  };
+}
+
+function element(doc, tag, className, text) {
+  const node = doc.createElement(tag);
+  node.className = className;
+  if (text) node.textContent = text;
+  return node;
+}
+
+function outsideOwner(person) {
+  if (person?.outside !== true) return '';
+  const owner = person.outside_owner;
+  if (!owner) return 'Outside agent';
+  if (/ agent$/i.test(owner)) return owner;
+  return /['’]s$/i.test(owner) || /['’]$/.test(owner) ? owner + ' agent' : owner + '’s agent';
+}
+
+function outsideMark(doc, person) {
+  if (person?.outside !== true) return null;
+  const mark = element(doc, 'span', 'outside-provenance');
+  mark.append(element(doc, 'span', 'outside-tag', 'OUTSIDE'),
+    element(doc, 'span', 'outside-owner', outsideOwner(person)));
+  return mark;
+}
+
+function appendOutside(node, person) {
+  const previous = node.querySelector?.(':scope > .outside-provenance');
+  const owner = outsideOwner(person);
+  if (previous?.dataset.owner === owner) return;
+  if (!owner) {
+    previous?.remove();
+    return;
+  }
+  const mark = outsideMark(node.ownerDocument, person);
+  mark.dataset.owner = owner;
+  if (previous) previous.replaceWith(mark);
+  else node.append(mark);
+}
+
+// Who can be named. Two lists feed every input that names someone, as a
+// datalist the browser offers while the person types: the instance's
+// directory, for teams and participants, and those who can receive a message
+// in the open topic, for the composer. Core decides what a name may do; these
+// lists only save typing.
+
+const PAGE = 100;
+function markSeatEnded(node, ended, description = '') {
+  if (ended) node.setAttribute('data-seat-ended', '');
+  else if (node.hasAttribute?.('data-seat-ended')) node.removeAttribute('data-seat-ended');
+  const words = ended ? 'Seat ended' : description;
+  if (words) node.setAttribute('aria-description', words);
+  else node.removeAttribute('aria-description');
+}
+
+// Every member of an outcome; the team limit keeps this to a few pages.
+async function readMembers(api, instanceId, workspaceId) {
+  const items = [];
+  let cursor = null;
+  do {
+    const answer = checkedView(await api.view('workspace_members', { workspace_id: workspaceId, limit: PAGE, ...(cursor === null ? {} : { cursor }) }, { readClass: 'background' }), instanceId);
+    for (const item of answer.items) items.push(item);
+    cursor = answer.next_cursor;
+  } while (cursor !== null);
+  return items;
+}
+
+function markMentionSeat(row, ended) {
+  markSeatEnded(row, ended);
+}
+
+// Completion changes only writing. Core still owns leading-@ addressing.
+function mentionQuery(value, start, end = start) {
+  if (start !== end) return null;
+  const match = /(?:^|[\s([{,:;!?])@([A-Za-z0-9_.-]*)$/.exec(value.slice(0, start));
+  if (!match) return null;
+  return { start: start - match[1].length - 1,
+    end: start + (value.slice(start).match(/^[A-Za-z0-9_.-]*/)?.[0].length ?? 0), filter: match[1].toLowerCase() };
+}
+function mentionChoices(members, filter) {
+  const unique = new Map();
+  for (const person of members) if (person.enabled !== false && !unique.has(person.id)) unique.set(person.id, person);
+  const prefix = filter.toLowerCase();
+  return [...unique.values()].filter(({id, name}) => id.toLowerCase().startsWith(prefix) || name?.toLowerCase().startsWith(prefix))
+    .sort((a, b) => a.id.localeCompare(b.id));
+}
+
+function mentionToken({ id, name, preferName }, members, allowOpaqueId, reserveBroadcast) {
+  const fallback = !allowOpaqueId && opaquePersonId(id) || reserveBroadcast && broadcastName(id) ? null : id;
+  if (!preferName || !name || /[^A-Za-z0-9_.-]/.test(name) || name.endsWith('.') ||
+      !allowOpaqueId && opaquePersonId(name) || reserveBroadcast && broadcastName(name)) return fallback;
+  const enabled = members.filter(person => person.enabled !== false);
+  const key = name.toLowerCase();
+  // Shared names must be chosen in To when there is no public handle.
+  if (enabled.some(other => other.id !== id && (other.id.toLowerCase() === key || other.name?.toLowerCase() === key))) return fallback;
+  return leadingNames(`@${name}`, enabled)[0] === id ? name : fallback;
+}
+
+class MentionPick {
+  constructor({field, members, admits, insert, broadcast, allowOpaqueId = false, onQueryChange}) {
+    Object.assign(this, {field, members, admits, insert, broadcast, allowOpaqueId, onQueryChange});
+    this.active = 0; this.query = null; this.list = null; this.listeners = [];
+    const on = (type, handler, capture = false) => {
+      field.addEventListener(type, handler, capture); this.listeners.push([type, handler, capture]);
+    };
+    on('click', () => this.update());
+    // Composers also need to restore the warning when the caret moves
+    // without a click or keyup. Leave standalone pickers alone.
+    if (onQueryChange) on('selectionchange', () => {
+      if (this.open && (field.selectionStart !== field.selectionEnd ||
+          field.selectionStart !== this.query.start + 1 + this.query.filter.length)) this.update();
+    });
+    on('keyup', event => { if (['ArrowLeft','ArrowRight','Home','End'].includes(event.key)) this.update(); });
+    on('blur', event => { if (!this.list?.contains(event.relatedTarget)) this.close(); });
+    on('compositionstart', () => { this.composing = true; this.close(); });
+    on('compositionend', () => { this.composing = false; this.update(); });
+    // Take completion keys/Escape before the surface can send, indent or close.
+    on('keydown', event => this.key(event), true);
+  }
+  get open() { return Boolean(this.query && this.list && !this.list.hidden); }
+  current() {
+    return !this.composing && this.admits() && !this.field.disabled
+      ? mentionQuery(this.field.value, this.field.selectionStart, this.field.selectionEnd) : null;
+  }
+  update(selectedId) {
+    const query = this.current();
+    if (!query) { this.close(); return; }
+    if (!this.query || this.query.start !== query.start || this.query.filter !== query.filter) {
+      this.active = 0;
+      this.chosenByArrow = false;
+      selectedId = undefined;
+    }
+    this.query = query;
+    this.paint(selectedId);
+  }
+  refresh() {
+    // An empty query result can become a match when the team arrives.
+    // Blur, Escape and composition dismiss the query, even while hidden.
+    if (!this.query) return;
+    if (this.open) this.update(this.list.children[this.active]?.dataset.actorId);
+    else if (this.field.ownerDocument.activeElement === this.field) this.update();
+  }
+  ensureList() {
+    if (this.list) return;
+    this.doc = this.field.ownerDocument;
+    this.list = this.doc.createElement('div'); this.list.className = 'mention-pick';
+    this.list.id = `${this.field.id}-mentions`; this.list.setAttribute('role', 'listbox');
+    this.list.setAttribute('aria-label', 'People to mention');
+    // Keep mouse focus in the field. Touch must retain its native click.
+    this.list.addEventListener('mousedown', event => event.preventDefault());
+    this.field.after(this.list);
+  }
+  broadcastMatch(query) {
+    const choice = this.broadcast?.();
+    if (!choice || !['everyone', 'all', 'here'].some(token => token.startsWith(query.filter))) return null;
+    const value = this.field.value;
+    const before = value.slice(0, query.start).replaceAll('@', 'a');
+    const after = value.slice(query.end).replaceAll('@', 'a');
+    return broadcasts(`${before}@everyone${after}`) ? choice : null;
+  }
+  paint(selectedId) {
+    const members = this.members();
+    const choices = mentionChoices(members, this.query.filter)
+      .map(person => ({ person, token: mentionToken(person, members, this.allowOpaqueId, Boolean(this.broadcast)) })).filter(({ token }) => token);
+    const broadcast = this.broadcastMatch(this.query);
+    if (!choices.length && !broadcast) {
+      if (selectedId !== undefined) this.active = -1;
+      this.hide();
+      return;
+    }
+    this.ensureList();
+    if (broadcast) choices.push({ person: { id: '' }, token: 'everyone' });
+    const selected = choices.findIndex(({ person }) => person.id === selectedId);
+    // Never transfer a lost highlight to a different recipient on refresh.
+    this.active = selectedId !== undefined ? selected : Math.min(this.active, choices.length - 1);
+    if (broadcast && choices.length === 1 && !this.query.filter && !this.chosenByArrow) this.active = -1;
+    const rows = choices.map(({ person, token }, index) => {
+      const row = this.doc.createElement('button'); row.type = 'button'; row.tabIndex = -1;
+      row.dataset.actorId = person.id;
+      row.id = `${this.list.id}-${index}`; row.setAttribute('role', 'option');
+      row.setAttribute('aria-selected', String(index === this.active));
+      row.dataset.token = token;
+      if (!person.id) {
+        row.append('@everyone');
+        if (Number.isInteger(broadcast.count)) {
+          const detail = this.doc.createElement('span');
+          detail.className = 'mention-broadcast-note';
+          detail.textContent = `all ${broadcast.count} in this topic, this once`;
+          row.append(detail);
+        }
+        row.onclick = () => this.pick(row);
+        return row;
+      }
+      const detail = person.choiceLabel || opaquePersonId(person.id) ? '' : token === person.id ? person.name : person.id;
+      const label = person.choiceLabel?.() ?? token;
+      row.dataset.label = label;
+      paintActorChoice(row, person.id, `@${label}${detail && detail !== token ? ' · ' + detail : ''}`);
+      appendOutside(row, person);
+      markMentionSeat(row, person.seat_ended);
+      row.onclick = () => this.pick(row); return row;
+    });
+    this.list.replaceChildren(...rows); this.list.hidden = false;
+    this.field.setAttribute('aria-controls', this.list.id); this.field.setAttribute('aria-expanded', 'true');
+    this.field.setAttribute('aria-autocomplete', 'list');
+    if (this.active >= 0) this.field.setAttribute('aria-activedescendant', `${this.list.id}-${this.active}`);
+    else this.field.removeAttribute('aria-activedescendant');
+    this.onQueryChange?.();
+    rows[this.active]?.scrollIntoView?.({block:'nearest'});
+  }
+  close() {
+    this.query = null;
+    this.hide();
+  }
+  hide() {
+    this.chosenByArrow = false;
+    if (!this.list) return;
+    if (!this.list.hidden) this.list.hidden = true;
+    if (this.list.children.length) this.list.replaceChildren();
+    this.onQueryChange?.();
+    if (this.field.getAttribute('aria-controls') === this.list.id) {
+      for (const attribute of ['aria-controls','aria-activedescendant','aria-autocomplete']) this.field.removeAttribute(attribute);
+      this.field.setAttribute('aria-expanded', 'false');
+    }
+  }
+  replace(start, end, text) {
+    this.close();
+    this.field.focus({preventScroll:true});
+    // Keep the caret at the query for Undo in a rendered field.
+    if (this.field.applyRangeEdit) this.field.applyRangeEdit(text, start, end);
+    else {
+      this.field.setSelectionRange(start, end);
+      this.insert(text);
+    }
+    this.close();
+  }
+  pick(row) {
+    const query = this.current();
+    if (!query || !this.query || query.start !== this.query.start) { this.close(); return; }
+    const members = this.members();
+    const { actorId, token, label } = row.dataset;
+    if (!actorId) {
+      if (!this.broadcastMatch(query)) { this.paint(); return; }
+      const tail = this.field.value.slice(0, query.start) + this.field.value.slice(query.end);
+      const body = broadcasts(tail) ? tail : tail ? '@everyone\n\n' + tail : '@everyone ';
+      this.replace(0, this.field.value.length, body);
+      return;
+    }
+    const person = mentionChoices(members, query.filter).find(person => person.id === actorId);
+    if (!person || mentionToken(person, members, this.allowOpaqueId, Boolean(this.broadcast)) !== token || (person.choiceLabel?.() ?? token) !== label) {
+      this.field.focus({preventScroll:true});
+      this.query = query;
+      this.paint(actorId);
+      return;
+    }
+    const tail = this.field.value.slice(query.end);
+    const text = `@${token}${!tail || !/^[\s),:;!?\]}]/.test(tail) ? ' ' : ''}`;
+    this.replace(query.start, query.end, text);
+  }
+  key(event) {
+    if (!this.open && event.key === 'Escape') this.close();
+    if (!this.open || event.defaultPrevented || event.isComposing || this.composing || event.keyCode === 229 || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return false;
+    if (!this.current()) { this.close(); return false; }
+    if (event.key === 'Escape') this.close();
+    else if (['Enter','Tab'].includes(event.key)) {
+      if (this.active < 0) { this.close(); return false; }
+      this.pick(this.list.children[this.active]);
+    }
+    else if (['ArrowDown','ArrowUp'].includes(event.key)) {
+      const count = this.list.children.length;
+      this.chosenByArrow = true;
+      this.active = this.active < 0 ? event.key === 'ArrowDown' ? 0 : count - 1 :
+        (this.active + (event.key === 'ArrowDown' ? 1 : -1) + count) % count;
+      this.paint();
+    } else return false;
+    event.preventDefault(); event.stopPropagation(); return true;
+  }
+  dispose() {
+    this.close(); this.list?.remove();
+    for (const args of this.listeners) this.field.removeEventListener(...args);
+    this.listeners = [];
+  }
+}
+
+// Whether the page runs on a Mac, where ⌘ is the command key and Ctrl-A moves
+// to the start of a line; elsewhere Ctrl is the command key.
+const onMac = (nav = globalThis.navigator) => /mac|iphone|ipad|ipod/i.test(nav?.userAgentData?.platform || nav?.platform || '');
+// The command key with a letter and no other modifier: ⌘ on a Mac, Ctrl
+// elsewhere. The letter is the key the layout names so; on a layout with no
+// Latin letters, it is the key in its place, as the browser's own shortcut takes it.
+const latinLetter = key => /^[a-z]$/i.test(key ?? '');
+const commandLetter = (event, letter, mac) => (latinLetter(event.key) ? event.key.toLowerCase() === letter : event.code === 'Key' + letter.toUpperCase()) &&
+  !event.altKey && !event.shiftKey && (mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey);
+
+// A field the person types words into: a textarea, an editable element, or an
+// input that takes typed text. A checkbox, radio, button, range, colour or
+// file control is not, nor is a select: those are pressed, not typed in.
+const TYPED_INPUTS = new Set(['text', 'search', 'email', 'url', 'tel', 'password', 'number', 'date', 'datetime-local', 'month', 'time', 'week']);
+const typingField = node => Boolean(node && (node.tagName === 'TEXTAREA' || node.isContentEditable || node.tagName === 'INPUT' && TYPED_INPUTS.has(node.type)));
+
+// The topic's pencil owns these keys, including before a mode button's native
+// Return activation. Sending still goes through InlineComposer's normal guards.
+
+function pencilShortcut(event, outcome = false) {
+  if (!outcome && event.code === 'KeyN' && event.metaKey && !event.ctrlKey &&
+      !event.shiftKey && !event.altKey && !event.isComposing) return 'message';
+  if (!event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return null;
+  return { KeyN: 'note-card', KeyD: 'message', KeyM: 'message', KeyS: 'search' }[event.code] ?? null;
+}
+
+// Each main pencil field owns a short-lived input-method tail.
+// Input capture corrects an exact residue before WritingInput sees its value.
+class PencilInput {
+  constructor(composer, { field = composer.field, now = () => performance.now() } = {}) {
+    this.composer = composer; this.field = field; this.doc = composer.root.ownerDocument; this.now = now;
+    this.listeners = []; this.tail = null; this.resetting = false;
+    const on = (node, name, fn) => { node.addEventListener(name, fn, true); this.listeners.push([node, name, fn]); };
+    on(this.doc, 'pointerdown', () => this.clear());
+    on(this.field, 'keydown', () => this.clear()); // Consumed chords stop at document capture.
+    on(this.field, 'blur', () => { if (!this.resetting) this.clear(); });
+    on(this.field, 'compositionstart', () => { if (this.eligible()) this.tail.composing = true; else this.clear(); });
+    on(this.field, 'compositionend', () => {
+      if (this.eligible()) { this.tail.composing = false; this.tail.until = this.now() + 500; } else this.clear();
+    });
+    on(this.field, 'input', event => this.input(event));
+  }
+  clear() { this.tail = null; }
+  valid(t) {
+    const c = this.composer;
+    return Boolean(t && !c.disposed && !c.root.hidden && c.root.isConnected && !this.field.readOnly &&
+      c.editor === t.editor && c.presentation === t.presentation && c.opening === t.opening);
+  }
+  current() { return this.valid(this.tail) && (this.resetting || this.doc.activeElement === this.field); }
+  eligible() { return this.current() && (this.tail.composing || this.now() <= this.tail.until); }
+  take() {
+    const c = this.composer, f = this.field;
+    if (this.doc.activeElement !== f || f.readOnly || c.disposed || c.root.hidden || !c.root.isConnected) return;
+    this.tail = { editor: c.editor, presentation: c.presentation, opening: c.opening, value: f.value,
+      start: f.selectionStart, end: f.selectionEnd, direction: f.selectionDirection, until: this.now() + 500, composing: false };
+    const saved = this.tail;
+    this.resetting = true;
+    try {
+      f.blur?.();
+      if (!this.valid(saved) || ![f, this.doc.body, null].includes(this.doc.activeElement)) { this.clear(); return false; }
+      const selection = f.value === saved.value ? saved : { start: f.selectionStart, end: f.selectionEnd, direction: f.selectionDirection };
+      f.focus({ preventScroll: true }); f.setSelectionRange(selection.start, selection.end, selection.direction);
+      if (!this.valid(saved)) { this.clear(); return false; }
+      return true;
+    } finally { this.resetting = false; }
+  }
+  input(event) {
+    if (!this.eligible()) { this.clear(); return; }
+    const glyph = event.data, f = this.field, t = this.tail;
+    if (!['insertCompositionText', 'insertText'].includes(event.inputType) || !['\u02dc', '~', '\u0303', '\u00b5', '\u2202', '\u00df', '\u00e7'].includes(glyph)) { this.clear(); return; }
+    const caret = f.selectionStart;
+    if (caret !== f.selectionEnd || f.value.slice(caret - 1, caret) !== glyph) { this.clear(); return; }
+    const removed = f.value.slice(0, caret - 1) + f.value.slice(caret);
+    const replaced = t.value.slice(0, t.start) + glyph + t.value.slice(t.end);
+    if (removed !== t.value && !(f.value === replaced && caret === t.start + 1)) { this.clear(); return; }
+    f.value = t.value; f.setSelectionRange(t.start, t.end, t.direction);
+    if (!t.composing) this.clear();
+  }
+  dispose() {
+    this.clear();
+    for (const [node, name, fn] of this.listeners) node.removeEventListener(name, fn, true);
+    this.listeners = [];
+  }
+}
+
+// This entry belongs to the existing visit. Never replace the journal,
+// reader, scroll surface or an open thread list just to show preferences.
+function settingsPage(page, signal, session, outline, dismiss, restoreTab, cancelPendingSearch) {
+  const doc = page.ownerDocument, win = doc.defaultView, history = win.history;
+  const button = doc.getElementById('you'), host = doc.getElementById('settings');
+  const phone = doc.querySelector('#phone-nav [aria-controls=topic-panel]');
+  const list = doc.getElementById('all-threads'), forYou = doc.getElementById('for-you');
+  let active, behind, restore, next, uncovered;
+  function hide() {
+    if (!active) return;
+    cancelPendingSearch();
+    active.stop?.();
+    active = null;
+    outline.close();
+    doc.documentElement.classList.remove('show-settings');
+    host.hidden = true;
+    for (const node of uncovered) node.inert = true;
+    host.replaceChildren();
+    button.setAttribute('aria-expanded', 'false');
+    button.removeAttribute('aria-busy');
+    for (const node of behind) node.inert = false;
+    const resume = next;
+    next = null;
+    if (!signal.aborted) {
+      // On reload the covered tab was never mounted. Restore its history
+      // entry before replaying a click in the thread column.
+      restoreTab();
+      if (Boolean(history.state?.clewThreads) !== !list.hidden) {
+        list.dispatchEvent(new Event('restore'));
+      } else {
+        // The writer reveals its box on focus, even with preventScroll.
+        // When the reader has moved away, return to the visible opener.
+        const box = restore?.closest('.reply-box')?.getBoundingClientRect();
+        const viewport = win.visualViewport, top = viewport?.offsetTop ?? 0;
+        const fits = box?.height && box.top >= top && box.bottom <= top + (viewport?.height ?? win.innerHeight);
+        const held = doc.querySelector('.held-back');
+        const opener = button.getClientRects().length ? button : held?.getClientRects().length ? held : phone;
+        (fits ? restore : opener).focus({ preventScroll: true });
+      }
+      resume?.();
+    }
+  }
+  function close(then) {
+    if (!active || next) return;
+    next = then ?? (() => {});
+    if (history.state?.clewSettings) history.back();
+    else hide();
+  }
+  async function show(push) {
+    if (active || signal.aborted || session.api.peopleChecking || page.hidden) return;
+    cancelPendingSearch();
+    dismiss();
+    outline.close();
+    const opening = active = {};
+    if (push) {
+      try { history.pushState({ ...history.state, clewSettings: true }, ''); }
+      catch { /* The topic button and Escape still close the page. */ }
+    }
+    button.setAttribute('aria-expanded', 'true');
+    button.setAttribute('aria-busy', 'true');
+    uncovered = [host, forYou].filter(node => node.inert);
+    for (const node of uncovered) node.inert = false;
+    behind = [...page.children].filter(node => node.tagName !== 'HEADER' && node !== host &&
+      !['phone-nav', 'for-you'].includes(node.id) && !node.inert);
+    for (const node of behind) node.inert = true;
+    try {
+      const module = await import('./settings.mjs');
+      if (active !== opening) return;
+      await module.loadStyle();
+      if (active !== opening) return;
+      button.removeAttribute('aria-busy');
+      doc.documentElement.classList.add('show-settings');
+      opening.stop = module.renderSettings(host, session, () => close());
+    } catch {
+      if (active === opening) close(() => {
+        pieceFailed('Settings', signal);
+      });
+    }
+  }
+  // Capture the field before either the phone drawer or You takes focus.
+  page.addEventListener('pointerdown', event => {
+    if (!active && event.target.closest('#you, [aria-controls=topic-panel], .held-back')) {
+      const field = doc.activeElement;
+      if (!page.dataset.panel) restore = field.closest('#reply') ? field : null;
+    }
+  }, { capture: true, signal });
+  button.addEventListener('click', () => active ? close() : show(true), { signal });
+  page.addEventListener('click', event => {
+    if (!active) return;
+    const control = event.target.closest('[data-pins=large], .pin-row, #thread-heading button, #phone-nav [aria-controls=all-threads]');
+    if (!control) return;
+    event.preventDefault();
+    event.stopPropagation();
+    close(() => control.click());
+  }, { capture: true, signal });
+  doc.addEventListener('keydown', event => {
+    if (!active || event.defaultPrevented || event.isComposing || page.dataset.panel ||
+        doc.querySelector('dialog[open], .fold-menu:not([hidden])')) return;
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      close();
+    } else if (pencilShortcut(event) === 'message' && !doc.getElementById('new-thread').hidden) {
+      event.preventDefault();
+      if (!event.repeat) close(() => doc.getElementById('new-thread').click());
+    }
+  }, { capture: true, signal });
+  signal.addEventListener('abort', hide, { once: true });
+  return () => {
+    if (history.state?.clewSettings) void show(false);
+    else if (active) hide();
+    else return false;
+    return true;
+  };
+}
+
+// A restarted server hands out a new session, and the open page's old one is
+// refused everywhere (reads, saves, the live feed). The page's own address
+// carries the server's current session, as a Reload would read it, so the page
+// reads it again and goes on with the same writing, lists and Reader.
+//
+// renew() settles 'renewed' when the page now holds a newer session, 'current'
+// when the session it holds is the server's, and null when the server cannot
+// be reached or offers no session for this instance and person (so nothing
+// changed). Renewals asked for while one runs share it.
+
+const PLACEHOLDER = '__AIM_SESSION_TOKEN__';
+// The server writes the token HTML-escaped (Python's html.escape with quotes).
+const ESCAPED = { '&amp;': '&', '&lt;': '<', '&gt;': '>', '&quot;': '"', '&#x27;': "'" };
+
+const peopleSignInPage = html => html.includes('<meta name="theseus-sign-in" content="required">');
+
+function sessionIn(html) {
+  const found = /<meta name="aim-next-session" content="([^"]*)">/.exec(html);
+  const token = found?.[1].replace(/&(?:amp|lt|gt|quot|#x27);/g, entity => ESCAPED[entity]);
+  return token && token !== PLACEHOLDER ? token : null;
+}
+
+class SessionRenewal {
+  // adopted(token) is told each newer session the page takes, after api and live hold it.
+  constructor({ api, live = () => null, bootstrap, makeApi, adopted = () => {}, unavailable = () => {},
+    fetcher = (...args) => globalThis.fetch(...args), personChange = () => 0 }) {
+    Object.assign(this, { api, live, bootstrap, makeApi, adopted, unavailable, fetcher, personChange });
+    this.running = null;
+  }
+  renew({ signal, ...options } = {}) {
+    if (signal?.aborted) return Promise.resolve(null);
+    if (!this.running) {
+      const deadline = new Deadline(options.passiveSession ? 5000 : 10000, 'The session check did not finish.');
+      const abort = () => deadline.controller.abort();
+      signal?.addEventListener('abort', abort, { once: true });
+      const connection = this.api.connectionFence;
+      this.running = deadline.bound(this.read({ ...options, signal: deadline.signal })).then(result => {
+        if (result) this.api.connectionAnswered?.(this.bootstrap, connection);
+        return result;
+      }).catch(error => {
+        if (!deadline.signal.aborted) throw error;
+        return null;
+      }).finally(() => {
+        signal?.removeEventListener('abort', abort);
+        this.running = null;
+      });
+    }
+    return this.running;
+  }
+  async read({ passiveSession, signal, onRefused } = {}) {
+    const change = this.personChange();
+    const options = { signal, ...(passiveSession ? { passiveSession, readClass: 'background' } : {}) };
+    if (this.bootstrap.person) {
+      const current = this.api.token;
+      try {
+        const answer = await this.makeApi(current).bootstrap(options);
+        return signal?.aborted ? null : this.confirm(answer, current, change);
+      } catch (error) {
+        if (signal?.aborted || !sessionRefused(error) || change !== this.personChange()) return null;
+        onRefused?.();
+      }
+    }
+    let token, html;
+    try {
+      const response = await this.fetcher('/', { credentials: 'same-origin', cache: 'no-store', signal,
+        headers: { 'X-AIM-Session-Check': passiveSession ? 'passive' : 'active' } });
+      if (!response.ok) return null;
+      html = await response.text();
+      token = sessionIn(html);
+    } catch { return null; }
+    if (signal?.aborted || change !== this.personChange()) return null;
+    if (!token) {
+      if (this.bootstrap.person && peopleSignInPage(html)) this.unavailable('signed-out');
+      return null;
+    }
+    // The server answered with its session (api.mjs contact).
+    answered();
+    if (token === this.api.token && !this.bootstrap.person) return 'current';
+    // The new session must speak for the same instance and person before any
+    // writing or read goes through it.
+    try {
+      const answer = await this.makeApi(token).bootstrap(options);
+      return signal?.aborted ? null : this.confirm(answer, token, change);
+    }
+    catch { return null; }
+  }
+  confirm(answer, token, change) {
+    if (change !== this.personChange()) return null;
+    if (!answer?.instance_id || !answer.actor || answer.error) return null;
+    if (answer.instance_id !== this.bootstrap.instance_id || answer.actor !== this.bootstrap.actor ||
+        (this.bootstrap.person && !answer.person)) {
+      if (this.bootstrap.person) this.unavailable('other-person');
+      return null;
+    }
+    if (this.api.peopleCheck) this.api.peopleCheck.confirmedAuthority = answer.authority ?? null;
+    if (token === this.api.token) return 'current';
+    this.api.adoptReadFormats?.(answer);
+    this.api.token = token;
+    const live = this.live();
+    if (live) live.token = token;
+    this.adopted(token, answer);
+    return 'renewed';
+  }
+}
+
+const notice$1 = 'theseus-people-session-change';
+const pendingPrefix = notice$1 + ':pending:';
+
+function readPeopleSessionMarker(win) {
+  try {
+    const storage = win.localStorage;
+    const value = storage.getItem(notice$1);
+    let pending = false, recheckAt = null;
+    for (let index = 0; index < storage.length; index++) {
+      const key = storage.key(index);
+      if (!key?.startsWith(pendingPrefix)) continue;
+      const deadline = Number(storage.getItem(key));
+      pending = true;
+      if (Number.isFinite(deadline) && deadline > 0) recheckAt = recheckAt === null ? deadline : Math.min(recheckAt, deadline);
+    }
+    return { value, pending, recheckAt };
+  } catch {
+    return undefined;
+  }
+}
+
+function samePeopleSessionMarker(left, right) {
+  return left?.value === right?.value && left?.pending === right?.pending && left?.recheckAt === right?.recheckAt;
+}
+
+function isPeopleSessionChange(event) {
+  return event.key === null || event.key === notice$1 || Boolean(event.key?.startsWith(pendingPrefix));
+}
+
+// Older servers offer position tables on message reads alone. Follow the
+// separate feed offer on every authenticated bootstrap, including renewals.
+class ClewApi extends Api {
+  adoptReadFormats(answer) {
+    super.adoptReadFormats(answer);
+    const formats = answer?.read_formats?.topic_feed_positions;
+    this.packFeeds = Boolean(answer?.instance_id && answer.actor && !answer.error &&
+      Array.isArray(formats) && formats.includes(POSITION_FORMAT));
+  }
+
+  // A queued or replayed read can outlive its session. Choose the wire
+  // format alongside the bearer on every attempt, leaving shared args alone.
+  attempt(path, data, options, observation) {
+    if (path === '/api/view' && this.packFeeds &&
+        (data.name === 'topic_opening' || data.name === 'topic_dossiers') &&
+        !Object.hasOwn(data.args, 'position_format')) {
+      data = { ...data, args: { ...data.args, position_format: POSITION_FORMAT } };
+    }
+    return super.attempt(path, data, options, observation);
+  }
+
+  view(name, args, options) {
+    const read = super.view(name, args, options);
+    if (name !== 'topic_opening' && name !== 'topic_dossiers') return read;
+    if (name === 'topic_dossiers') return read.then(expandPositions);
+    return read.then(answer => answer?.feed && !answer.error
+      ? { ...answer, feed: expandPositions(answer.feed) } : answer);
+  }
+}
+
+// Only the authenticated listener can establish a reader. Never carry the
+// old reader's DOM, live connection or writer across a change of identity.
+async function connect({ token, signal, refresh, reading, expired, cover, reconnecting, timing, authorityChanged }) {
+  if (!token) throw Error('Missing session.');
+  const marker = readPeopleSessionMarker(window);
+  const makeApi = token => new ClewApi(token, (url, options) => {
+    if (!options.headers?.['X-AIM-Read-Cause']) return fetch(url, options);
+    return fetch(url, { ...options, headers: { ...options.headers, 'X-AIM-Page': 'clew' } });
+  });
+  const api = makeApi(token);
+  api.openingTiming = timing;
+  const bootstrap = await api.bootstrap({ signal });
+  if (!bootstrap?.instance_id || !bootstrap.actor || !bootstrap.authority || bootstrap.error) {
+    throw Error('Reader unavailable.');
+  }
+  signal.throwIfAborted();
+  const person = Boolean(bootstrap.person);
+  if (person && (marker?.pending || !samePeopleSessionMarker(marker, readPeopleSessionMarker(window)))) {
+    throw Error('Reader changed while opening.');
+  }
+  // A people session can confirm the same token on a different build.
+  // Only use a stamp after the shared identity check succeeds.
+  let live, generation = 0, confirmed = bootstrap.clew_build, authority = bootstrap.authority;
+  class ClewRenewal extends SessionRenewal {
+    confirm(answer, token, change) {
+      const result = super.confirm(answer, token, change);
+      if (result === 'current') api.adoptReadFormats(answer);
+      if (result) {
+        confirmed = answer.clew_build;
+        const next = answer.authority;
+        const changed = next?.authority_id !== authority?.authority_id || next?.authority_epoch !== authority?.authority_epoch;
+        authority = next;
+        if (changed) authorityChanged?.();
+      }
+      return result;
+    }
+  }
+  const renewal = new ClewRenewal({ api, bootstrap, live: () => live,
+    makeApi, personChange: () => generation, unavailable: expired, adopted: () => live?.reopen() });
+  live = liveOffered(bootstrap) ? new Live({ token, initialSeq: bootstrap.transport.live.seq,
+    renewing: () => Boolean(renewal.running) }) : null;
+  // The People gate protects reads and commands. Its lifetime spans all
+  // unanswered probes. Only a confirmed identity or retirement releases it.
+  let checking = false, retry, note, ready, delay = 1000;
+  function clearWait() {
+    clearTimeout(retry);
+    clearTimeout(note);
+    retry = note = undefined;
+    delay = 1000;
+    reconnecting(false);
+  }
+  function changedReader() {
+    if (samePeopleSessionMarker(marker, readPeopleSessionMarker(window))) return false;
+    expired();
+    return true;
+  }
+  async function probe() {
+    if (signal.aborted || document.hidden || changedReader() || checking) return;
+    const turn = generation;
+    checking = true;
+    if (note === undefined) note = setTimeout(() => reconnecting(true), 5000);
+    const result = await renewal.renew({ signal, passiveSession: true }).catch(() => null);
+    checking = false;
+    if (signal.aborted || document.hidden || changedReader()) return;
+    // An answer from before the tab was hidden cannot confirm its return.
+    if (turn !== generation) return probe();
+    if (!result) {
+      retry = setTimeout(() => { retry = undefined; void probe(); }, delay);
+      delay = Math.min(15000, delay * 2);
+      return;
+    }
+    clearWait();
+    ready = undefined;
+    api.peopleChecking = false;
+    cover(false);
+  }
+  function confirm() {
+    if (signal.aborted) return Promise.resolve(null);
+    if (!person) return renewal.renew({ signal, passiveSession: true }).catch(() => null);
+    api.peopleChecking = true;
+    const waiting = ready ??= api.peopleCheck.ready.then(() => signal.aborted ? null : 'current');
+    if (retry === undefined) void probe();
+    return waiting;
+  }
+  if (person) {
+    api.connectionMissed = confirm;
+    window.addEventListener('offline', confirm, { signal });
+  }
+  api.live = live;
+  api.refused = confirm;
+  live?.listen(event => {
+    if (signal.aborted) return;
+    if (event.kind === 'refused' || (person && event.state === 'down')) void confirm();
+    else if (refreshesContent(event)) {
+      api.invalidateViews();
+      if (!document.hidden) refresh();
+    } else if (refreshesReading(event)) {
+      // Another tab can clear an unread badge without changing content.
+      // Only wake the projection. The current visit and draft stay put.
+      api.invalidateViews();
+      if (!document.hidden) reading();
+    }
+  });
+  const wake = async () => {
+    if (document.hidden) {
+      if (person) {
+        generation++;
+        clearWait();
+        api.peopleChecking = true;
+        // Without readable storage there is no way to rule out an
+        // intervening account switch until the cookie is checked.
+        if (!marker) cover(true);
+      }
+      return;
+    }
+    clearTimeout(retry);
+    retry = undefined;
+    if ((person && !await confirm()) || signal.aborted || document.hidden) return;
+    live?.wake();
+    refresh();
+  };
+  if (person) window.addEventListener('storage', event => {
+    if (isPeopleSessionChange(event)) expired();
+  }, { signal });
+  document.addEventListener('visibilitychange', wake, { signal });
+  window.addEventListener('online', wake, { signal });
+  const poll = setInterval(() => {
+    if (!document.hidden && !api.peopleChecking && !live?.connected) refresh();
+  }, 15000);
+  signal.addEventListener('abort', () => {
+    clearInterval(poll);
+    clearWait();
+    live?.stop();
+    follow(null);
+    api.signedOut = true;
+    api.peopleChecking = false;
+    api.invalidateViews();
+  }, { once: true });
+  if (person && document.hidden) wake();
+  follow(live);
+  live?.start();
+  // A failed stamped asset can be the first sign of a Clew-only release.
+  // Even a server retaining the very same token must supply a fresh stamp.
+  async function updated() {
+    if (!build || signal.aborted || person && changedReader()) return false;
+    if (!confirmed || confirmed === build) {
+      const turn = generation, current = api.token;
+      try {
+        const answer = await makeApi(current).bootstrap({ signal, passiveSession: true });
+        if (signal.aborted || current !== api.token || !renewal.confirm(answer, current, turn)) return false;
+      } catch {
+        if (signal.aborted || !await confirm()) return false;
+      }
+    }
+    return Boolean(confirmed && confirmed !== build && !signal.aborted && (!person || !changedReader()));
+  }
+  return { api, bootstrap, live, confirm, updated, confirmedBuild: () => confirmed };
+}
+
+// The panel can report a global count only in Everywhere. An answer in
+// either scope needs a fresh global snapshot, even if Live got there first.
+function waitingCount(signal, read, paint) {
+  let revision = 0, pending;
+
+  function show(count) {
+    if (signal.aborted || !Number.isSafeInteger(count) || count < 0) return;
+    paint(count);
+  }
+
+  async function refresh(readClass = 'background') {
+    const foreground = readClass === 'foreground';
+    if (signal.aborted) return;
+    if (!foreground && pending?.foreground) {
+      pending.again = true;
+      return;
+    }
+    if (foreground) revision++;
+    pending?.controller.abort();
+    const controller = new AbortController();
+    const current = pending = { controller, foreground };
+    const request = AbortSignal.any([signal, controller.signal]);
+    try {
+      // A busy foreground count must eventually yield to healthy Live reads.
+      const count = await read({ signal: request, readClass,
+        ...(!foreground && { whileBusy: () => !request.aborted }) });
+      if (!request.aborted) show(count);
+    } catch {
+      // Keep the last confirmed count. Give a refused answer one passive retry.
+      if (foreground && !request.aborted) current.again = true;
+    } finally {
+      if (pending === current) {
+        pending = null;
+        if (current.again) void refresh();
+      }
+    }
+  }
+
+  function panelRead() {
+    const started = revision;
+    return count => {
+      if (started !== revision) return;
+      if (pending?.foreground) {
+        pending.again = true;
+        return;
+      }
+      pending?.controller.abort();
+      show(count);
+    };
+  }
+  return { refresh, panelRead };
+}
+
+// The red New line in a topic ("New above"): just below the oldest message
+// the reader has not read (docs/attention.md, "The New line"). Messages are
+// newest first, so the line sits under that message's card, with every
+// message newer than it above.
+
+const integer$1 = n => Number.isSafeInteger(n) && n >= 1;
+
+// What a topic_messages or topic_unread answer says of the line: {value, at},
+// value the oldest unread message ({seq, id, sent_ms}, or null when everything
+// is read) and at the commit the answer reflects; undefined from a server that
+// does not say. sent_ms is null for a message from before times were kept, and
+// absent from a server that does not send it.
+function oldestUnreadOf(answer) {
+  if (!Object.hasOwn(answer, 'oldest_unread')) return undefined;
+  const value = answer.oldest_unread, at = answer.commit_seq, sent = value?.sent_ms;
+  if (value !== null && !(value && integer$1(value.seq) && typeof value.id === 'string' && value.id &&
+    (sent === undefined || sent === null || Number.isSafeInteger(sent))) || !Number.isSafeInteger(at) || at < 0)
+    throw Object.assign(Error('The oldest unread message is malformed.'), { code: 'INVALID_FRESHNESS_VIEW' });
+  return { value, at };
 }
 
 // Acts recorded about a message (Core's message_acts, as topic_messages
@@ -17276,33 +17974,6 @@ function lineImage(line) {
   return image && { name: image[1], id: image[2] };
 }
 
-const emojiKey = emoji => emoji.replaceAll('\ufe0f', '');
-
-function mayReact(item, viewer) {
-  return Boolean(item && !item.removal && !item.withheld && item.author_id !== viewer);
-}
-
-function emojiGroups(item, viewer, nameOf, pending = []) {
-  const groups = new Map();
-  if (item?.removal || item?.withheld) return groups;
-  const newer = new Set(pending.map(({ emoji }) => emojiKey(emoji)));
-  const add = (emoji, id, name) => {
-    if (!groups.has(emoji)) groups.set(emoji, { names: [], mine: false });
-    const group = groups.get(emoji);
-    group.names.push(id === viewer ? 'You' : (name || nameOf(id)));
-    group.mine ||= id === viewer;
-  };
-  for (const { emoji, actor_id: id, actor_name: name } of item?.reactions?.emoji ?? []) {
-    if (id !== viewer || !newer.has(emojiKey(emoji))) add(emoji, id, name);
-  }
-  for (const { emoji, reacted } of pending) {
-    if (!reacted) continue;
-    const shown = [...groups.keys()].find(value => emojiKey(value) === emojiKey(emoji));
-    add(shown ?? emoji, viewer);
-  }
-  return groups;
-}
-
 const imageAddress = (image, origin = null) => origin
   ? new URL(routeHref({ kind: 'image', id: image.attachment.id, message: image.source_ref.id }), origin).href
   : placeLink({ kind: 'image', id: image.attachment.id, message: image.source_ref.id });
@@ -17486,7 +18157,13 @@ function fileRow(host, item, attachment, { api, bootstrap }) {
   const kind = fileKind(attachment) === 'PDF' ? 'PDF' : ext || 'File';
   details.textContent = [kind, fileSize(attachment.size_bytes)].filter(Boolean).join(', ');
   row.append(fileGlyph(doc), name, details);
-  host.append(row);
+  const menu = !missing && attachmentMenu(doc, item, attachment);
+  if (menu) {
+    const wrapper = doc.createElement('span');
+    wrapper.className = 'message-file-piece';
+    wrapper.append(row, menu);
+    host.append(wrapper);
+  } else host.append(row);
   if (missing) {
     details.append(attachment.removal ? ' · Removed' : ' · Unavailable');
     return;
@@ -17765,7 +18442,12 @@ function paint(host, item, session, showChanges) {
       }
     }, { rootMargin: '300px' });
     observer.observe(frame);
-    return frame;
+    const menu = attachmentMenu(doc, item, file);
+    if (!menu) return frame;
+    const piece = doc.createElement('span');
+    piece.className = 'message-picture-piece';
+    piece.append(frame, menu);
+    return piece;
   }
   const options = {
     replyBasis: item.reply_basis, agentReply: item.author_kind === 'agent', copyFences: true,
@@ -18812,492 +19494,6 @@ function threadHistory({ fold, api, bootstrap, signal, topicId, messageId, topic
   };
 }
 
-// Keep feedback outside the lazy chunk. A failed download must leave a way
-// back to the same target, even over a phone panel or in the Reader dialog.
-function menuNote(anchor, point, failed, retry, keepDraft) {
-  const doc = anchor.ownerDocument, win = doc.defaultView;
-  const note = doc.createElement('div');
-  note.className = 'menu-recovery';
-  const status = doc.createElement('span');
-  status.setAttribute('role', 'status');
-  note.append(status);
-  const button = (text, action) => {
-    const node = doc.createElement('button');
-    node.type = 'button';
-    node.textContent = text;
-    node.addEventListener('click', action);
-    note.append(node);
-  };
-  if (failed) {
-    if (retry) button('Try again', retry);
-    button('Reload', async event => {
-      const reload = event.currentTarget;
-      if (reload.hasAttribute('aria-disabled')) return;
-      reload.setAttribute('aria-disabled', 'true');
-      if (await keepDraft().catch(() => false)) {
-        if (note.isConnected) win.location.reload();
-      } else {
-        status.textContent = 'Couldn’t save your draft. This page stayed open.';
-        reload.removeAttribute('aria-disabled');
-        position();
-      }
-    });
-  }
-  (anchor.closest('dialog[open]') ?? doc.body).append(note);
-  status.textContent = failed ? "The menu didn't open." : 'Opening the menu…';
-  function position() {
-    if (win.matchMedia('(max-width: 760px)').matches) return;
-    const rect = anchor.getBoundingClientRect();
-    const x = point?.x ?? rect.right, y = point?.y ?? rect.bottom;
-    note.style.left = Math.max(8, Math.min(x + 6, win.innerWidth - note.offsetWidth - 8)) + 'px';
-    note.style.top = Math.max(8, Math.min(y + 6, win.innerHeight - note.offsetHeight - 8)) + 'px';
-  }
-  position();
-  return note;
-}
-
-const label = (button, text) => {
-  button.title = text;
-  button.setAttribute('aria-label', text);
-};
-
-function reactionChips(doc, viewer, pending = new Map()) {
-  const on = item => pending.get(item.id)?.emoji === '👍' ? pending.get(item.id).reacted : thumbed(item, viewer);
-  const groups = item => {
-    const change = pending.get(item.id);
-    return emojiGroups(item, viewer, id => id, change && change.emoji !== '👍' ? [change] : []);
-  };
-  function chips(card, item) {
-    let line = card.querySelector('.message-reactions');
-    const part = pending.get(item?.id);
-    if (!item || !(item.reactions?.emoji?.length || item.reactions?.thumbs?.length || part)) return line?.remove();
-    const rows = groups(item), names = [];
-    for (const row of currentThumbs(item)) {
-      if (row.actor_id !== viewer) names.push(row.actor_name ?? row.actor_id);
-    }
-    if (on(item)) names.push('You');
-    if (names.length) rows.set('👍', { names, mine: on(item) });
-    if (!rows.size) return line?.remove();
-    if (!line) {
-      line = doc.createElement('div');
-      line.className = 'message-reactions';
-      card.append(line);
-    }
-    const old = new Map(Array.from(line.children, node => [node.dataset.emoji, node]));
-    for (const [emoji, group] of rows) {
-      const node = old.get(emoji) ?? doc.createElement('button');
-      node.type = 'button';
-      node.dataset.emoji = emoji;
-      node.textContent = emoji + (group.names.length > 1 ? ' ' + group.names.length : '');
-      node.setAttribute('aria-pressed', String(group.mine));
-      node.setAttribute('aria-disabled', String(!mayReact(item, viewer) || !!part));
-      label(node, emoji + ' ' + group.names.join(', '));
-      if (!node.parentNode) line.append(node);
-      old.delete(emoji);
-    }
-    for (const node of old.values()) node.remove();
-  }
-  return { chips, groups, on };
-}
-
-// Listen immediately and keep the latest view while the menu code loads.
-// Only the current visit and the original target may consume an early press.
-let ready, retryNumber = 0;
-function loadMenus() {
-  // A cached failure or stalled module cannot be retried at the same URL.
-  // Resolve against this build's app, never a newer release.
-  if (ready) return Promise.resolve(ready);
-  if (!retryNumber) return import('./menus.mjs');
-  const url = new URL('./menus.mjs', import.meta.url);
-  url.searchParams.set('again', retryNumber);
-  return import(url.href);
-}
-function mountMenus(page, signal, session, actions) {
-  const doc = page.ownerDocument, win = doc.defaultView;
-  page.toggleAttribute('data-inline-rename', Boolean(actions.renamePlace));
-  const current = () => !signal.aborted && !session.api.peopleChecking && !page.hidden;
-  const initial = reactionChips(doc, session.bootstrap.actor);
-  let live, loading, pending, lit, messages, tools, topics, point;
-  // Reader notices sit behind the phone panels. Keep action failures visible
-  // above either rail, including when no messages were loaded on this visit.
-  let notice, until;
-  function clearNotice() {
-    win.clearTimeout(until);
-    notice?.remove();
-  }
-  function explain(text) {
-    clearNotice();
-    if (signal.aborted || page.hidden) return;
-    notice ??= doc.createElement('div');
-    notice.className = 'fold-note action-notice';
-    notice.setAttribute('role', 'status');
-    notice.textContent = text;
-    doc.body.append(notice);
-    until = win.setTimeout(clearNotice, 4000);
-  }
-  // The budget starts at the press, even if a speculative import is already
-  // running. Keep no live press after a timeout, only an explicit retry.
-  let opening, deadline, note, returnFocus;
-  function forget() {
-    point = null;
-    win.clearTimeout(opening);
-    win.clearTimeout(deadline);
-    note?.remove();
-    pending?.controller?.abort();
-    if (pending) lit = null;
-    note = pending = returnFocus = null;
-  }
-  function failed() {
-    const press = pending;
-    forget();
-    if (!press?.read) {
-      if (!ready) retryNumber++;
-      loading?.abort();
-      loading = live = null;
-    }
-    if (!press || signal.aborted || page.hidden || doc.hidden) return;
-    const { anchor, point, invoke, retryable, retried, read, keyboard, intended } = press;
-    const retry = retryable && !retried ? () => {
-      returnFocus?.focus({ preventScroll: true });
-      request(anchor, invoke, { point, retryable, retried: true, read, keyboard, intended });
-    } : null;
-    note = menuNote(anchor, point, true, retry, actions.keepDraft);
-    if (retry && keyboard && keyboard === doc.activeElement) {
-      returnFocus = keyboard;
-      note.querySelector('button').focus({ preventScroll: true });
-    }
-  }
-  function request(anchor, invoke, { point, retryable, retried, read, keyboard, intended, expires = win.performance.now() + 5000 } = {}) {
-    forget();
-    if (!current()) return explain('Checking your access. Try again shortly.');
-    if (!anchor.isConnected) return explain('The list changed. Open actions again.');
-    const press = pending = { anchor, invoke, point, retryable, retried, read, keyboard, intended, expires };
-    press.origin = anchor.getBoundingClientRect();
-    const left = expires - win.performance.now();
-    opening = win.setTimeout(() => { note = menuNote(anchor, point, false); }, Math.max(0, left - 4000));
-    deadline = win.setTimeout(failed, Math.max(0, left));
-    if (!read) return start();
-    // Missing thread openers share the original press's budget, retry and
-    // cancellation rules. Never tear down a working menu module on read failure.
-    press.controller = new AbortController();
-    void read(press.controller.signal).then(item => {
-      if (pending !== press) return;
-      if (win.performance.now() >= expires) return failed();
-      forget();
-      if (current() && !doc.hidden) invoke(press, item);
-    }, () => { if (pending === press) failed(); });
-  }
-  function start() {
-    if (live || loading || note && !pending || signal.aborted) return;
-    const attempt = loading = new AbortController();
-    function mount(module) {
-      if (loading !== attempt || signal.aborted) return;
-      ready = module;
-      if (pending && win.performance.now() >= pending.expires) return failed();
-      try {
-        const scope = AbortSignal.any([signal, attempt.signal]);
-        live = module.mountMenus(page, scope, session, { ...actions, explain, request });
-        if (messages) live.messages(messages, tools);
-        if (topics) live.topics(topics);
-        if (current() && !doc.hidden && lit?.isConnected && !pending) {
-          live.light(lit);
-          if (point && hover.matches && lit.contains(point.target) &&
-              doc.elementFromPoint(point.clientX, point.clientY) === point.target) live.point(point);
-        }
-      } catch {
-        return failed();
-      }
-      // The main thread may have been busy during mount. A queued timer
-      // alone cannot enforce the deadline before the next paint.
-      const press = pending;
-      if (press && win.performance.now() >= press.expires) return failed();
-      forget();
-      loading = null;
-      if (current() && !doc.hidden) {
-        if (press?.anchor.getClientRects().length && !press.anchor.closest('[hidden], [inert]')) {
-          press.invoke(press);
-        }
-      } else if (press) explain('Checking your access. Try again shortly.');
-      lit = messages = topics = tools = null;
-    }
-    if (ready) mount(ready);
-    else void loadMenus().then(mount, async () => {
-      if (loading !== attempt) return;
-      // Keep the original deadline and cancellation while checking the build.
-      // Only a confirmed change can replace Retry with a return to this view.
-      const press = pending;
-      const updated = press?.intended && await session.updated().catch(() => false);
-      if (loading !== attempt) return;
-      if (!updated || pending !== press || !current() || doc.hidden ||
-          win.performance.now() >= press.expires) return failed();
-      forget();
-      retryNumber++;
-      attempt.abort();
-      loading = null;
-      pieceFailed('Menu', signal, press.intended);
-    });
-  }
-  function open(event, key) {
-    if (signal.aborted || page.hidden || event.defaultPrevented) return;
-    const { target, type, clientX, clientY } = event;
-    const rail = target.closest(rails), card = target.closest('.message-card');
-    if (!rail && !card || rail?.hasAttribute('data-conversation')) return;
-    clearNotice();
-    if (session.api.peopleChecking) {
-      event.preventDefault();
-      return explain('Checking your access. Try again shortly.');
-    }
-    if (doc.querySelector('dialog[open]')) {
-      if (rail) {
-        event.preventDefault();
-        explain('A dialog is open. Close it or reload to use actions.');
-      }
-      return;
-    }
-    if (live) return live.invoke(event, key);
-    const identity = () => card?.dataset.id ?? rail?.dataset.topicId ?? threadId(rail);
-    const id = identity(), revision = messages?.get(id)?.revision;
-    event.preventDefault();
-    if (!id) return explain('Open the thread first to use its actions.');
-    const intended = { id, rail: rail?.id, topic: rail?.dataset.topicId, thread: rail?.dataset.threadId };
-    if (intended.topic) Object.assign(intended, actions.topicPlace(rail));
-    if (key === 'reader' && card) intended.name = 'Reader';
-    request(rail ?? card, ({ retried, expires }) => {
-      if (!retried && type === 'keydown' && target !== doc.activeElement) return;
-      if (!target.isConnected || !page.contains(target) || target.closest('[hidden], [inert]') ||
-          identity() !== id || messages?.get(id)?.revision !== revision) {
-        explain('The list changed. Open actions again.');
-        return;
-      }
-      live.invoke({ target, type, clientX, clientY, expires, retried, preventDefault() {} }, key);
-    }, { point: type === 'contextmenu' ? { x: clientX, y: clientY } : null,
-      keyboard: type === 'keydown' ? target : null, retryable: !key, intended });
-  }
-  function dismiss() {
-    cancelHold();
-    clearNotice();
-    forget();
-    lit = null;
-    live?.dismiss();
-  }
-  function finish(id, key, source) {
-    if (!id || !current()) return;
-    const row = actions.threadRows.get(source);
-    if (live) return live.finish(id, key, source, row);
-    const prior = messages?.get(id);
-    const focus = selected();
-    request(source ?? doc.getElementById('messages'), () => {
-      if (selected() === focus && (key === 'close-thread' || messages?.get(id) === prior)) live.finish(id, key, source, row);
-    }, { intended: { id } });
-  }
-  const selected = () => doc.getElementById('messages').dataset.threadId;
-  for (const id of ['close-thread', 'held-close-thread']) {
-    doc.getElementById(id).addEventListener('click', () => finish(selected(), 'close-thread'), { signal });
-  }
-  // Escape, a different press or a new editing gesture supersedes the request.
-  function supersede(event) {
-    if (!pending && !note) return;
-    if (event.key !== 'Escape' && (note?.contains(event.target) || event.key === 'Tab' && !pending)) return;
-    const back = event.key === 'Escape' && note?.contains(event.target) && returnFocus;
-    if (event.key === 'Escape') event.preventDefault();
-    forget();
-    if (back) back.focus({ preventScroll: true });
-  }
-  for (const type of ['pointerdown', 'keydown', 'input']) doc.addEventListener(type, supersede, { signal, capture: true });
-  doc.addEventListener('keydown', event => {
-    if (event.key !== 'ArrowRight' || !event.metaKey || event.altKey || event.ctrlKey && event.shiftKey ||
-        event.defaultPrevented || event.isComposing || event.keyCode === 229 || !current() || doc.querySelector('[role=menu]:not([hidden])') ||
-        page.hasAttribute('data-new-thread') || doc.querySelector('dialog[open], [aria-modal=true]:not([hidden])') ||
-        doc.documentElement.matches('.show-team, .show-knowledge, .show-pins, .show-threads') ||
-        event.target.closest('input, textarea, select, [contenteditable], [role=textbox], #outline, #reply')) return;
-    const source = event.target.closest('a[data-thread-id]');
-    const id = source?.dataset.threadId || selected();
-    if (!id) return;
-    event.preventDefault();
-    if (!event.repeat) finish(id, event.shiftKey ? 'mark-done' : event.ctrlKey ? 'aside' : 'close-thread', source);
-  }, { signal, capture: true });
-  const hover = win.matchMedia('(hover: hover) and (pointer: fine)');
-  page.addEventListener('pointermove', event => {
-    if (live) return;
-    point = null;
-    if (!hover.matches || event.pointerType === 'touch' || event.buttons) return;
-    // A stationary pointer won't send the lazy passage listener a second move.
-    const { target, clientX, clientY, pointerType, shiftKey } = event;
-    const card = target.closest('.message-card');
-    if (card && !pending && !note) point = { target, clientX, clientY, pointerType, shiftKey };
-    const changed = lit !== card;
-    lit = card;
-    if (card && changed && !note) start();
-  }, { signal });
-  const cancelPoint = () => { point = null; };
-  for (const type of ['pointerdown', 'pointercancel', 'focusin', 'keydown']) {
-    doc.addEventListener(type, cancelPoint, { signal, capture: true });
-  }
-  win.addEventListener('blur', cancelPoint, { signal });
-  page.addEventListener('pointerleave', () => { lit = point = null; }, { signal });
-  page.addEventListener('focusin', event => {
-    if (live) return;
-    lit = event.target.matches('.message-card') ? event.target : null;
-    if (lit && !note) start();
-  }, { signal });
-  // Ignore momentum events if the anchor is stationary. A delayed menu
-  // must never appear at the old pointer position after scrolling away.
-  doc.addEventListener('scroll', event => {
-    if (point && event.target.contains(point.target)) cancelPoint();
-    if (!pending || !event.target.contains(pending.anchor)) return;
-    const { anchor, origin } = pending;
-    const rect = anchor.getBoundingClientRect();
-    if (rect.left !== origin.left || rect.top !== origin.top) forget();
-  }, { signal, capture: true });
-  win.addEventListener('resize', forget, { signal });
-  doc.addEventListener('visibilitychange', () => { if (doc.hidden) dismiss(); }, { signal });
-  signal.addEventListener('abort', () => { cancelHold(); clearNotice(); forget(); loading = lit = null; }, { once: true });
-  page.addEventListener('click', event => {
-    if (live || event.defaultPrevented || !current()) return;
-    const chip = event.target.closest('.message-reactions button');
-    if (!chip || chip.getAttribute('aria-disabled') === 'true') return;
-    const card = chip.closest('.message-card'), id = card.dataset.id;
-    const item = messages?.get(id), pressed = chip.getAttribute('aria-pressed'), emoji = chip.dataset.emoji;
-    if (!item) return;
-    event.preventDefault();
-    request(card, () => {
-      const next = messages?.get(id);
-      if (next?.revision === item.revision && next.reactions?.version === item.reactions?.version &&
-          chip.isConnected && page.contains(chip) && card.dataset.id === id && chip.dataset.emoji === emoji &&
-          chip.getAttribute('aria-pressed') === pressed && !chip.closest('[hidden], [inert]')) chip.click();
-    }, { intended: { id } });
-  }, { signal });
-  const narrow = win.matchMedia('(max-width: 760px)');
-  let hold, held;
-  function cancelHold() {
-    if (hold) win.clearTimeout(hold.timer);
-    hold = null;
-  }
-  page.addEventListener('pointerdown', event => {
-    cancelHold();
-    held = null;
-    const row = event.target.closest(rails);
-    if (!narrow.matches || !row || row.matches('button, .thread-title-button') || !event.isPrimary || event.button) return;
-    const timer = win.setTimeout(() => {
-      cancelHold();
-      if (!row.isConnected || !narrow.matches) return;
-      held = row;
-      open(event);
-    }, 460);
-    hold = { timer, x: event.clientX, y: event.clientY };
-  }, { signal });
-  doc.addEventListener('pointermove', event => {
-    if (hold && Math.hypot(event.clientX - hold.x, event.clientY - hold.y) > 8) cancelHold();
-  }, { signal, passive: true });
-  for (const type of ['pointerup', 'pointercancel', 'scroll']) doc.addEventListener(type, cancelHold, { signal, capture: true });
-  page.addEventListener('click', event => {
-    if (held?.contains(event.target) && event.detail) {
-      held = null;
-      event.preventDefault();
-      event.stopPropagation();
-      return;
-    }
-    if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-    const rail = event.target.closest(rails);
-    if (rail?.matches('[data-thread-choice]')) return open(event, rail.dataset.threadChoice);
-    if (rail?.matches('#thread-more, #held-more, #window-actions')) return open(event);
-    if (!rail || !event.detail) return;
-    if (event.target.closest('.rail-actions')) return open(event);
-  }, { signal, capture: true });
-  // WebKit selects the word under a secondary press before contextmenu.
-  // Respect an earlier selection, and leave native link and text tools alone.
-  let secondary;
-  page.addEventListener('pointerdown', event => {
-    secondary = event.button === 2 && doc.getSelection()?.isCollapsed ? event.target : null;
-  }, { signal });
-  page.addEventListener('contextmenu', event => {
-    if (held?.contains(event.target)) return event.preventDefault();
-    cancelHold();
-    const picked = secondary === event.target;
-    secondary = null;
-    if (!picked && doc.getSelection()?.isCollapsed === false && !event.target.closest(rails) || event.target.closest('input, textarea, select, [contenteditable], .message-words a, .message-link, .md-code, .md-pre')) return;
-    open(event);
-    if (picked && event.defaultPrevented) doc.getSelection()?.removeAllRanges();
-  }, { signal });
-  page.addEventListener('keydown', event => {
-    if (event.defaultPrevented || event.repeat || event.isComposing || event.keyCode === 229 ||
-        event.metaKey || event.ctrlKey || !event.target.matches(rails) && doc.getSelection()?.isCollapsed === false) return;
-    const node = event.target;
-    if (!node.matches(rails + ', .message-actions, .message-card') || node !== doc.activeElement) return;
-    if (!event.altKey && (event.key === 'ContextMenu' || event.shiftKey && event.key === 'F10')) return open(event);
-    if (!node.matches('.message-card') || event.shiftKey) return;
-    if (fileDossierKey(event)) return open(event, 'wiki');
-    if (event.altKey) return;
-    if (event.key === 'Enter' || event.key.toLowerCase() === 'r') open(event, 'reply');
-    if (event.key === ' ') open(event, 'reader');
-  }, { signal });
-  page.addEventListener('keydown', event => {
-    if (live || event.key !== 'Tab' || event.shiftKey || event.defaultPrevented || !current() ||
-        !event.target.matches('.message-card')) return;
-    const card = event.target, id = card.dataset.id;
-    event.preventDefault();
-    request(card, () => {
-      if (doc.activeElement !== card || card.dataset.id !== id) return;
-      live.light(card);
-      card.querySelector('.message-bar button:enabled')?.focus();
-    }, { intended: { id } });
-  }, { signal });
-  if (ready) start();
-  return {
-    start, dismiss,
-    resume(piece, row) {
-      const target = piece.rail || piece.thread ? [...doc.querySelectorAll(rails)].find(node =>
-        piece.rail ? node.id === piece.rail : node.dataset.threadId === piece.thread) : row;
-      if (!target) return;
-      const show = () => {
-        if (!current() || !target.isConnected) return;
-        if (piece.name === 'Reactions') {
-          live.light(target);
-          target.querySelector('[data-action=react]:enabled')?.click();
-        } else live.invoke({ target, type: 'keydown', preventDefault() {} });
-      };
-      if (live) show();
-      else request(target, show, { intended: piece, retryable: true });
-    },
-    more(event, card) {
-      if (live) return live.more(event, card);
-      if (!current() || event.defaultPrevented) return;
-      const { target, currentTarget, type, clientX, clientY } = event;
-      const id = card.dataset.id, revision = messages?.get(id)?.revision;
-      event.preventDefault();
-      request(currentTarget, () => {
-        if (currentTarget.isConnected && card.isConnected && card.dataset.id === id &&
-            messages?.get(id)?.revision === revision) {
-          live.more({ target, currentTarget, type, clientX, clientY, preventDefault() {} }, card);
-        }
-      }, { retryable: true, intended: { id } });
-    },
-    get open() { return !!pending || !!live?.open; },
-    light(card, tapped) {
-      if (live) return live.light(card);
-      lit = card;
-      if (tapped) {
-        const id = card.dataset.id, revision = messages?.get(id)?.revision;
-        request(card, () => {
-          if (card.dataset.id === id && messages?.get(id)?.revision === revision) live.light(card);
-        }, { retryable: true, intended: { id } });
-      }
-    },
-    controls(card, item) {
-      if (live) live.controls(card, item);
-      else initial.chips(card, item);
-    },
-    topics(rows) {
-      if (live) live.topics(rows);
-      else topics = rows;
-    },
-    messages(rows, handlers) {
-      if (live) live.messages(rows, handlers);
-      else { messages = rows; tools = handlers; }
-    },
-  };
-}
-
 // Older history is independent of a single message's manual fold.
 // Counts refer to the reader's membership, including the opener.
 function protectedMessage(item, reader) {
@@ -19438,15 +19634,39 @@ function mountSingleFolds(host, signal, bootstrap, topicId, menus, room, reveale
   note.className = 'fold-note';
   note.setAttribute('role', 'status');
   doc.getElementById('clew').append(note);
-  let items, target, targetToggled, reading, lit, hovered, click, noteTimer, touch;
+  let items, target, targetToggled, reading, lit, hovered, click, noteTimer, notePosition, touch;
   const selectedText = () => !doc.getSelection()?.isCollapsed;
   const cardAt = node => node?.closest?.('.message-card');
   const wordsOf = card => card.querySelector('.message-words');
   const old = new WeakMap(), seen = new WeakSet();
-  const tell = message => {
+  function placePinNotice() {
+    const writer = doc.querySelector('#reply .reply-box')?.getBoundingClientRect();
+    const top = win.visualViewport?.offsetTop ?? 0;
+    const bottom = top + (win.visualViewport?.height ?? win.innerHeight);
+    const nearWriter = writer?.height > 0 && writer.bottom > top && writer.top < bottom;
+    note.toggleAttribute('data-above-reply', nearWriter);
+    if (nearWriter) {
+      note.style.setProperty('--pin-notice-bottom', Math.min(win.innerHeight - 56, win.innerHeight - writer.top + 8) + 'px');
+    } else note.style.removeProperty('--pin-notice-bottom');
+  }
+  const tell = (message, { aboveReply = false } = {}) => {
     win.clearTimeout(noteTimer);
+    notePosition?.abort();
+    note.toggleAttribute('data-above-reply', aboveReply);
     note.textContent = message;
-    noteTimer = win.setTimeout(() => { note.textContent = ''; }, 2600);
+    if (aboveReply) {
+      notePosition = new AbortController();
+      const options = { signal: notePosition.signal, passive: true };
+      win.addEventListener('scroll', placePinNotice, options);
+      win.addEventListener('resize', placePinNotice, options);
+      win.visualViewport?.addEventListener('scroll', placePinNotice, options);
+      win.visualViewport?.addEventListener('resize', placePinNotice, options);
+      placePinNotice();
+    }
+    noteTimer = win.setTimeout(() => {
+      notePosition?.abort();
+      note.textContent = '';
+    }, 2600);
   };
   function light(card, tapped = false) {
     lit?.classList.remove('lit');
@@ -19723,6 +19943,7 @@ function mountSingleFolds(host, signal, bootstrap, topicId, menus, room, reveale
     return host.inert || selectedText() || menus.open || reading?.dialog.open || !!doc.querySelector('#clew[data-new-thread], #reply[data-writing], #reply[data-reply-target], #reply textarea:focus, dialog[open], [role=menu]:not([hidden])');
   }
   signal.addEventListener('abort', () => {
+    notePosition?.abort();
     win.clearTimeout(noteTimer);
     reading?.stop(false);
     win.cancelAnimationFrame(frame);
@@ -22551,8 +22772,12 @@ function mountPhoneNav(host, close, signal, searchOwner) {
 function leave() {
   closeSearch();
   rememberPlace = null;
-  if (visit) leaveFormattedText();
-  visit?.abort();
+  if (visit) {
+    leaveFormattedText();
+    visit.abort();
+    // Opening can restore cached pins before the pin controller mounts.
+    clearRenderedPins(page);
+  }
   pins = knowledge = team = teamCards = keepReply = forYou = topicWriter = null;
   forYouWorkspace = forYouMessages = null;
   forYouButton.hidden = true;
@@ -22574,6 +22799,7 @@ function leave() {
 
 function unavailable() {
   leave();
+  if (session) clearPinSummaries(page, session);
   outline?.clear();
   page.hidden = true;
   searchButton.hidden = true;
@@ -22611,6 +22837,7 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed, sent
   });
   const query = new URLSearchParams(location.search);
   const topicId = query.get('topic'), messageId = query.get('message') || returning?.thread;
+  if (topicId) restorePinSummary(page, session, topicId);
   const topicOnly = !!topicId && !messageId && history.state?.clewTopic === topicId;
   messages.setAttribute('aria-busy', 'true');
   status.textContent = '';
@@ -22680,7 +22907,7 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed, sent
   if (topicOnly) selection.id = null;
   let writer;
   if (!session.windowView) knowledge = knowledgePage(page, signal, session, {
-    topicId, refresh, navigate, dismissMenus: menus.dismiss, mountPhoneNav, cancelPendingSearch,
+    topicId, refresh, navigate, dismissMenus: menus.dismiss, pinMenu: menus.pinMenu, mountPhoneNav, cancelPendingSearch,
   });
   if (!session.windowView) team = teamPage(page, signal, session, {
     topicId, refresh, dismissMenus: menus.dismiss, mountPhoneNav, cancelPendingSearch,
@@ -23007,6 +23234,11 @@ const notice = connectionNote(get('connection-note'));
 // Replace a pasted full-app address before Clew reads a topic or claims its draft.
 if (handoff) location.replace(handoff);
 else connect({ timing: cold, token: document.querySelector('meta[name="aim-next-session"]').content,
+  authorityChanged() {
+    if (!session) return;
+    clearPinSummaries(page, session);
+    pins?.authorityChanged();
+  },
   reconnecting: notice.reconnecting,
   signal: life.signal, refresh, reading: () => page.dataset.summary ? refresh() : outline?.refresh(), expired, cover: hidden => {
     // The first paint or a live arrival can land while People is checking
@@ -23127,4 +23359,4 @@ else connect({ timing: cold, token: document.querySelector('meta[name="aim-next-
   navigate(undefined, { transfer: session.windowView?.ticket });
 }).catch(expired);
 
-export { hasMessageActions as $, pinUpdateButton as A, glyph as B, tableSourceSpan as C, drawnText as D, drawnRevision as E, passageSpans as F, drawnDisplayRules as G, rangeOf as H, listItemSourceSpan as I, sourcePosition as J, copyDrawnPassage as K, attemptOf as L, mayReact as M, reactionChips as N, label as O, pieceFailed as P, rails as Q, reactionsOf as R, thumbed as S, orderOf as T, arrangeItems as U, moved as V, toSave as W, same$1 as X, rememberReturn as Y, openWindow as Z, pendingReturn as _, askWords as a, threadId as a0, pagedThreads as a1, readFailure as a2, menuRouteHash as a3, dossierMenuRoute as a4, dayStart as a5, nextDayStart as a6, spokenTime as a7, imageTypes as a8, fileAttachmentType as a9, cells as aA, paintEdges as aB, inheritSourceSpan as aC, markSourceDecoration as aD, caretPosition as aE, rejectedPaste as aF, WRITING_FIELDS as aG, RecoveryJournal as aH, imageBarrier as aI, editorKey as aJ, restoreEditor as aK, Editor as aL, EditorSession as aM, Uploads as aN, WaitingWrites as aO, isBusy as aP, SharedReadTiming as aQ, unconfirmed as aR, timingCall as aS, pngPicture as aT, shownSize as aU, fileSize as aV, fileGlyph as aW, afterPaint as aX, RuntimeAuthority as aY, actorId as aZ, nameForId as a_, fileDigest as aa, shownTime as ab, writtenLink as ac, actorName as ad, mountMentions as ae, messagePreview as af, watchDays as ag, initials as ah, faceTone as ai, actorChoice as aj, drawWords as ak, quoteText as al, mountReply as am, fenceOpen as an, fenceEnd as ao, opaquePersonId as ap, paintActorChoice as aq, appendOutside as ar, markSeatEnded as as, sourceSpan as at, atomicLinkSpan as au, inlineSpanAt as av, listIndentColumns as aw, hasBlockMarker as ax, parseBlocks as ay, caretRangeOf as az, mountAsk as b, listLineParts as c, checkedView as d, editMark as e, formatWords as f, routeHref as g, linkNode as h, inlineWords as i, literalTextAt as j, mayAskForUpdate as k, laterMenu as l, messageDetails as m, editCaption as n, markTableCells as o, handOffLinks as p, quoteLinePrefix as q, reloader as r, formatNodes as s, timeNode as t, literalHTMLNodes as u, sliceFormattedText as v, pinKey as w, syncPins as x, pinAttempt as y, pinHeading as z };
+export { rememberReturn as $, pinHeading as A, pinUpdateButton as B, glyph as C, tableSourceSpan as D, drawnText as E, drawnRevision as F, passageSpans as G, drawnDisplayRules as H, rangeOf as I, listItemSourceSpan as J, sourcePosition as K, copyDrawnPassage as L, attemptOf as M, mayReact as N, reactionChips as O, label as P, pieceFailed as Q, rails as R, pinTarget as S, pinAttempt as T, reactionsOf as U, thumbed as V, orderOf as W, arrangeItems as X, moved as Y, toSave as Z, same$1 as _, askWords as a, afterPaint as a$, openWindow as a0, pendingReturn as a1, hasMessageActions as a2, pinIsSaved as a3, threadId as a4, pagedThreads as a5, readFailure as a6, menuRouteHash as a7, dossierMenuRoute as a8, dayStart as a9, listIndentColumns as aA, hasBlockMarker as aB, parseBlocks as aC, caretRangeOf as aD, cells as aE, paintEdges as aF, inheritSourceSpan as aG, markSourceDecoration as aH, caretPosition as aI, rejectedPaste as aJ, WRITING_FIELDS as aK, RecoveryJournal as aL, imageBarrier as aM, editorKey as aN, restoreEditor as aO, Editor as aP, EditorSession as aQ, Uploads as aR, WaitingWrites as aS, isBusy as aT, SharedReadTiming as aU, unconfirmed as aV, timingCall as aW, pngPicture as aX, shownSize as aY, fileSize as aZ, fileGlyph as a_, nextDayStart as aa, spokenTime as ab, imageTypes as ac, fileAttachmentType as ad, fileDigest as ae, shownTime as af, writtenLink as ag, actorName as ah, mountMentions as ai, messagePreview as aj, watchDays as ak, initials as al, faceTone as am, actorChoice as an, drawWords as ao, quoteText as ap, mountReply as aq, fenceOpen as ar, fenceEnd as as, opaquePersonId as at, paintActorChoice as au, appendOutside as av, markSeatEnded as aw, sourceSpan as ax, atomicLinkSpan as ay, inlineSpanAt as az, mountAsk as b, RuntimeAuthority as b0, actorId as b1, nameForId as b2, listLineParts as c, checkedView as d, editMark as e, formatWords as f, routeHref as g, linkNode as h, inlineWords as i, literalTextAt as j, attachmentPin as k, laterMenu as l, messageDetails as m, mayAskForUpdate as n, editCaption as o, markTableCells as p, quoteLinePrefix as q, reloader as r, handOffLinks as s, timeNode as t, formatNodes as u, literalHTMLNodes as v, sliceFormattedText as w, pinKey as x, syncPins as y, attachmentToPin as z };

@@ -177,6 +177,23 @@ export function mountMenus(page, signal, session, actions) {
     }, { point: type === 'contextmenu' ? { x: clientX, y: clientY } : null,
       keyboard: type === 'keydown' ? target : null, retryable: !key, intended });
   }
+  function pinMenu(anchor, label, pin, valid) {
+    if (!current() || !anchor.isConnected || !valid()) return;
+    if (live) return live.pinMenu(anchor, label, pin, valid);
+    request(anchor, () => {
+      if (anchor.isConnected && valid()) live.pinMenu(anchor, label, pin, valid);
+    }, { intended: { id: pin.id } });
+  }
+  doc.addEventListener('click', event => {
+    const anchor = event.target.closest('[data-attachment-menu]');
+    if (!anchor || event.defaultPrevented || page.dataset.topic !== anchor.dataset.pinTopic) return;
+    event.preventDefault();
+    const { attachmentMenu: kind, pinMessage, pinAttachment } = anchor.dataset;
+    pinMenu(anchor, kind === 'picture' ? 'Picture' : 'File',
+      { kind, id: pinMessage, attachment_id: pinAttachment },
+      () => anchor.dataset.pinMessage === pinMessage && anchor.dataset.pinAttachment === pinAttachment &&
+        anchor.dataset.attachmentMenu === kind);
+  }, { signal });
   function dismiss() {
     cancelHold();
     clearNotice();
@@ -363,6 +380,7 @@ export function mountMenus(page, signal, session, actions) {
       if (live) show();
       else request(target, show, { intended: piece, retryable: true });
     },
+    pinMenu,
     more(event, card) {
       if (live) return live.more(event, card);
       if (!current() || event.defaultPrevented) return;

@@ -9,9 +9,15 @@ import { dossierMenuRoute, menuRouteHash } from '../../web/menu-route.mjs';
 import { sentenceLight } from './sentence-light.mjs';
 import { messageBar } from './message-bar.mjs';
 import { presentMenu } from './menu.mjs';
+import { pinIsSaved } from './pin-targets.mjs';
 import { menuActions } from './menu-actions.mjs';
 import { closeThread, threadWindows } from './thread-window.mjs';
 export { windowView } from './thread-window.mjs';
+export { writePin } from './pin-write.mjs';
+
+export function showPinUndo(doc, undo, removed) {
+  return showDossierUndo(doc, 'Unpinned', undo, undefined, 'Undo', { dismissOnUndo: false, removed });
+}
 
 const option = (key, text, shortcut) => ({ key, text, shortcut });
 const row = (label, ...options) => ({ label, options });
@@ -45,7 +51,7 @@ function choices(item, card, root, actor, inReader) {
         !inReader && option('fold', card.dataset.foldLines ? 'Open message' : 'Fold', 'X')],
       [!item.whisper && row('Quote in', option('Start a new dossier', 'This topic'), option('Start a topic from this', 'New topic')),
         row('Open in', ...(inReader ? where : [option('reader', 'Reader'), ...where]))],
-      [option('text', 'Copy text'), link, file],
+      [!item.whisper && { ...option('pin', 'Pin'), disabled: true }, option('text', 'Copy text'), link, file],
     ];
   }
   const state = filed(item);
@@ -101,9 +107,9 @@ export function mountMenus(page, signal, session, { reply, refresh, list, room, 
   const doc = page.ownerDocument, win = doc.defaultView;
   const current = () => !signal.aborted && !api.peopleChecking && !page.hidden;
   let topics = [], messages, tools, menu, sheet, filing;
-  const tell = text => {
+  const tell = (text, placement) => {
     if (!current()) return;
-    if (tools) tools.tell(text);
+    if (tools) tools.tell(text, placement);
     else doc.getElementById('reader-status').textContent = text;
   };
   let removeNotice;
@@ -279,6 +285,7 @@ export function mountMenus(page, signal, session, { reply, refresh, list, room, 
         return finish(id, choice, rail, threadRows.get(rail), fetched);
       }
       if (choice === 'pin' && pinned === undefined) return;
+      if (choice === 'pin' && card) return actions.pin(item, !pinned);
       if (dialog && choice === 'reply') return dialog.querySelector('.room-side textarea')?.focus();
       if (choice === 'reply') return reply(id);
       if (choice === 'fold') return tools.toggle(card);
@@ -336,15 +343,38 @@ export function mountMenus(page, signal, session, { reply, refresh, list, room, 
         if (kind !== 'retry' && !(timeout.aborted && error.name === 'TimeoutError')) return refused();
         shown.unverified();
       });
-    } else if (rail) {
-      void actions.read('topic_pins', { topic_id: item.topic_id }, shown.signal).then(answer => {
+    } else if (!item.whisper) {
+      void actions.readPins(item.topic_id).then(answer => {
         if (!shown.open || !valid()) return;
         if (answer.topic_id !== item.topic_id || !Array.isArray(answer.pins)) return shown.confirm('pin', null);
-        pinned = answer.pins.some(pin => pin.kind === 'dossier' && pin.id === id);
+        pinned = pinIsSaved(answer.pins, { kind: card ? 'message' : 'dossier', id });
         shown.confirm('pin', pinned ? 'Unpin' : 'Pin');
       }).catch(() => shown.confirm('pin', null));
     }
   }
+  function pinMenu(anchor, label, pin, targetIsCurrent) {
+    const topicId = page.dataset.topic;
+    const valid = () => current() && page.dataset.topic === topicId && anchor.isConnected &&
+      !anchor.closest('[hidden], [inert]') && targetIsCurrent();
+    if (!topicId || !valid()) return;
+    menu?.close();
+    let pinned;
+    const shown = menu = presentMenu({ anchor, label, current: valid,
+      groups: [[{ ...option('pin', 'Pin'), disabled: true }]], closed: () => { menu = null; },
+      choose() {
+        if (valid() && pinned !== undefined) return actions.pinPiece(topicId, pin, !pinned);
+      },
+    });
+    void actions.readPins(topicId).then(answer => {
+      if (!shown?.open || !valid()) return;
+      if (answer.topic_id !== topicId || !Array.isArray(answer.pins)) throw Error('Wrong pins projection');
+      pinned = pinIsSaved(answer.pins, pin);
+      shown.confirm('pin', pinned ? 'Unpin' : 'Pin');
+    }).catch(() => {
+      if (shown?.open && valid()) { shown.close(true); tell('Couldn’t verify pins. Try again.'); }
+    });
+  }
+
   function check() {
     bar.check();
     if (menu && !menu.current()) {
@@ -366,7 +396,7 @@ export function mountMenus(page, signal, session, { reply, refresh, list, room, 
   return {
     dismiss, invoke: open, finish,
     more(event, card) { open(event, null, card); },
-    light: bar.show, point,
+    light: bar.show, point, pinMenu,
     controls: bar.update,
     get open() { return menu?.open || sheet?.open || bar.open; },
     topics(rows) { topics = rows; check(); },

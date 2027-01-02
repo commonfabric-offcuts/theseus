@@ -210,12 +210,13 @@ test('a mismatched pin receipt cannot confirm another card or a whole dossier', 
     orders.push(order);
     notices.push([detail, pin.kind, pin.id, pin.root_id, pinned]);
   });
+  const pinReceipt = r => ({ ...toolbarReceipt(r), result: { ...toolbarReceipt(r).result, changed: true } });
   for (const change of [{ message_id: 'child' }, { topic_id: 'trail' }, { kind: 'dossier' }, { pinned: false }]) {
-    state.receipt = r => ({ ...saved(r), result: { ...toolbarReceipt(r).result, ...change } });
+    state.receipt = r => ({ ...pinReceipt(r), result: { ...pinReceipt(r).result, ...change } });
     assert.equal(await pin(root, true), undefined);
     assert.match(hints.at(-1), /Unconfirmed/);
   }
-  state.receipt = toolbarReceipt;
+  state.receipt = pinReceipt;
   assert.deepEqual(notices, []);
   assert.equal((await pin(root, true)).pinned, true);
   assert.equal(state.refreshes, 1);

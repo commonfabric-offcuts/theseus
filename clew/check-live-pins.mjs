@@ -291,9 +291,11 @@ async function exercise(engine, browser, width) {
     if (phone) await pick(find('.clew-phone-nav:visible [aria-controls=topic-panel]'));
     await pick(find('#outline a[data-topic-id=trail]'));
     await page.waitForFunction(() => window.rejectOld != null);
-    await open();
-    await gallery.getByText('Opening…').waitFor();
+    assert(await find('#open-pins').isHidden());
+    // The first count is still unknown. A newer answer opens the entry,
+    // and a subsequent error from the older read must leave it open.
     await page.evaluate(() => window.dispatchEvent(new CustomEvent('clew:pins', { detail: 'trail' })));
+    await open();
     await ready(cards.nth(5));
     await page.evaluate(() => window.rejectOld());
     await frame();
