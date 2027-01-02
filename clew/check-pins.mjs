@@ -92,6 +92,23 @@ async function exercise(engine, browser, width) {
       assert.equal(await find('#reply').getAttribute('data-journal'), null);
     };
     const active = () => gallery.locator('.topic-tabs .open-feed');
+    let release, sheet;
+    if (!phone && !control) {
+      const held = new Promise(resolve => { release = resolve; });
+      await page.route('**/pinned-pieces.css*', async route => { await held; await route.continue(); });
+      sheet = page.waitForRequest('**/pinned-pieces.css*');
+    }
+    await page.addInitScript(() => {
+      const append = HTMLHeadElement.prototype.append;
+      HTMLHeadElement.prototype.append = function(...nodes) {
+        if (!window.pinWarmup && nodes[0]?.rel === 'modulepreload') {
+          window.pinWarmup = { ready: !!document.querySelector('#reply[data-journal=ready]'),
+            painted: !!document.querySelector('#messages .message-card')?.getClientRects().length,
+            prior: performance.getEntriesByType('resource').some(row => row.name.includes('/pinned-pieces.')) };
+        }
+        return append.apply(this, nodes);
+      };
+    });
     await page.goto(address + '&message=' + thread);
     await wait('#reply[data-journal=ready]');
     await counts(5);
@@ -117,7 +134,8 @@ async function exercise(engine, browser, width) {
       console.log(JSON.stringify({ engine: engine.name(), width, modal: true, missingReadOnly: true, missingHome: true }));
       return;
     }
-    assert.deepEqual(assets, []);
+    await page.waitForFunction(() => window.pinWarmup);
+    assert.deepEqual(await page.evaluate(() => window.pinWarmup), { ready: true, painted: true, prior: false });
     assert.deepEqual(await page.evaluate(() => window.testPins), { reads: ['orchard'], previews: [] });
     assert.equal(await rows.count(), 5);
     const times = pins.map(pin => pin.kind === 'message' ? new Date(pin.edited_ms ?? pin.sent_ms).toISOString() : null);
@@ -141,10 +159,6 @@ async function exercise(engine, browser, width) {
 
       // A second choice during the first import wins, and a later selection
       // replaces the same history entry rather than creating a new one.
-      let release;
-      const held = new Promise(resolve => { release = resolve; });
-      await page.route('**/pinned-pieces.css*', async route => { await held; await route.continue(); }, { times: 1 });
-      const sheet = page.waitForRequest('**/pinned-pieces.css*');
       await press(rows.first());
       await sheet;
       await press(rows.nth(1));

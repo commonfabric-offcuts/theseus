@@ -1,3 +1,4 @@
+import { beforePreload } from './check-cold.mjs';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
@@ -60,6 +61,7 @@ async function check(browser, width, { origin, instance, ask, second, preview, a
   assert.match(instance, /^synthetic-/);
   const page = await browser.newPage({ viewport: { width, height: width === 390 ? 844 : 900 }, colorScheme: 'dark' });
   const requests = [], assets = [], errors = [];
+  await beforePreload(page);
   page.setDefaultTimeout(6500);
   page.on('pageerror', error => errors.push(error.message));
   page.on('request', request => {
@@ -179,7 +181,8 @@ async function check(browser, width, { origin, instance, ask, second, preview, a
     await row(elsewhere).waitFor({ state: 'detached' });
     assert.equal(await local.getAttribute('aria-pressed'), 'true');
     await row(ask).waitFor();
-    assert.equal(await row(ask).getByRole('button', { name: 'East wall' }).count(), 0);
+    for (const name of ['South wall', 'East wall']) assert(await row(ask).getByRole('button', { name }).isVisible());
+    assert.equal(await row(ask).locator('.clew-ask-alternatives').count(), 0);
     assert.equal((await trigger.textContent()).trim(), 'For you 3');
     await overlay.getByRole('button', { name: 'Everywhere' }).click();
     await row(elsewhere).waitFor();
@@ -187,10 +190,13 @@ async function check(browser, width, { origin, instance, ask, second, preview, a
     if (width === 1440) {
       const order = () => overlay.locator('.for-you-new-row').evaluateAll(rows => rows.map(row => row.dataset.message));
       const original = await order();
+      const kept = row(arrival).locator('.for-you-meta a').first();
+      await kept.focus();
       host.stdin.write('tell\n');
       const { arrival: incoming } = JSON.parse((await lines.next()).value);
       await row(incoming).waitFor();
-      assert.deepEqual(await order(), [...original, incoming]);
+      assert.deepEqual(await order(), [incoming, ...original]);
+      assert(await kept.evaluate(link => link === document.activeElement));
     }
 
     await Promise.all([

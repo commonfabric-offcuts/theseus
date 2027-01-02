@@ -183,7 +183,11 @@ class InlineMentions extends MentionPick {
     choice.done = this.verify(choice).finally(() => this.pending.delete(choice));
     return choice.done;
   }
-  cancelSubmit() { this.waiting = null; }
+  cancelSubmit() {
+    const request = this.waiting;
+    this.waiting = null;
+    request?.cancel?.();
+  }
   track() {
     this.cancelSubmit();
     // A check belongs to this occurrence alone. Follow edits on either
@@ -223,12 +227,12 @@ class InlineMentions extends MentionPick {
     field.dispatchEvent(new Event('input', { bubbles: true }));
     return false;
   }
-  async whenChecked(action, version) {
+  async whenChecked(action, version, cancel) {
     if (this.waiting || this.options.signal.aborted) return;
     if (!this.pending.size) return action();
     // Never send a different draft from the one the writer submitted.
     const value = this.field.value, submitted = version?.();
-    const request = this.waiting = {};
+    const request = this.waiting = { cancel };
     const ok = await Promise.all([...this.pending].map(choice => choice.done));
     if (request !== this.waiting) return;
     this.waiting = null;

@@ -1,3 +1,4 @@
+import { pieceFailed } from './recovery.mjs';
 import { pencilShortcut } from '../../web/pencil-keys.mjs';
 
 // This entry belongs to the existing visit. Never replace the journal,
@@ -75,7 +76,7 @@ export function settingsPage(page, signal, session, outline, dismiss, restoreTab
       opening.stop = module.renderSettings(host, session, () => close());
     } catch {
       if (active === opening) close(() => {
-        doc.getElementById('reader-status').textContent = 'Couldn’t open Settings. Try again.';
+        pieceFailed('Settings', signal);
       });
     }
   }

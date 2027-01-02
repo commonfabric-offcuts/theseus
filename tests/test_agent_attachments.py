@@ -42,7 +42,7 @@ class AttachmentCase(test_agent_verbs.AgentVerbCase):
         self.assertEqual(code, 0)
         page = json.loads(out.splitlines()[1])
         [item] = [item for item in page["items"] if item["id"] == self.message_id]
-        self.assertEqual(item["attachments"], self.stored)
+        self.assertEqual(item["attachments"], [dict(self.stored[0], width=48, height=32)])
         self.assertEqual(set(self.stored[0]), {"id", "name", "content_type", "size_bytes", "sha256", "inline"})
         # A message without attachments says so with an empty list.
         self.assertTrue(all(other["attachments"] == [] for other in page["items"] if other["id"] != self.message_id))
