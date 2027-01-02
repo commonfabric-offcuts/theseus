@@ -1,7 +1,7 @@
 import { timingCall } from '../../web/action-timing.mjs';
 import { pencilShortcut } from '../../web/pencil-keys.mjs';
 import { openJournal } from '../../web/journal.mjs';
-import { mountReply } from './reply.mjs';
+import { mountReply, quoteText } from './reply.mjs';
 import { replyContext, recoverTopicReply } from './writer.mjs';
 import { completeReturn, pendingReturn } from './window-return.mjs';
 import { editorKey } from '../../web/editor.mjs';
@@ -154,6 +154,10 @@ export function mountWriting(host, { editor, replyEditor, ...options }, { write,
     if (retrying) retry.focus({ preventScroll: true });
   }
 
+  function confirmed(result) {
+    if (result?.answered_ask?.id === target && !creating) confirmAnswer?.(result);
+  }
+
   async function show(create, { initial, openingEditor, requested = target, retrying, recipient } = {}) {
     if (signal.aborted || switching || leaving || create && !canStart) return;
     // Close the full list through its own history entry before opening
@@ -223,9 +227,8 @@ export function mountWriting(host, { editor, replyEditor, ...options }, { write,
       if (signal.aborted) return;
       keep = await mountReply(host, {
         ...options, journal, shortcut, retrying, signal: owner.signal,
-        confirmed(result) {
-          if (result?.answered_ask?.id === target && !creating) confirmAnswer?.(result);
-        },
+        confirmed,
+        // The opening's topic draft predates any edits made in this visit.
         editor: openingEditor,
         selection: create ? { remember() {} } : selection,
         newThread: create ? {
@@ -305,6 +308,52 @@ export function mountWriting(host, { editor, replyEditor, ...options }, { write,
       // that is still waiting to find the original writer.
       if (creating || leaving || switching && keep || journal?.heldWriter || !keep && reloading()) return null;
       return { primary: keep, target };
+    },
+    async quote(item, excerpt) {
+      await settled;
+      if (switching || !keep || keep.field.readOnly) return;
+      const version = keep.editor.localVersion, revision = item.revision;
+      const current = () => {
+        const live = !signal.aborted && !leaving && !creating && messages().get(item.id);
+        return live && live.revision === revision && !live.removal && !live.withheld &&
+          !live.withdrawal && !live.whisper && !document.querySelector('dialog[open]') &&
+          !keep.field.readOnly && keep.editor.localVersion === version;
+      };
+      if (!current()) return;
+      if (item.id === target) return quoteText(keep, item, excerpt);
+
+      // Leave the original field usable until the new draft is ready. A
+      // stale destination or more typing during either wait cancels the switch.
+      switching = true;
+      const next = new AbortController();
+      try {
+        if (!await keep() || !current()) return;
+        const reply = await mountReply(host, {
+          ...options, journal, shortcut, confirmed, signal: AbortSignal.any([signal, next.signal]),
+          quoteSwitch: { item, install() {
+            if (!current()) return false;
+            owner.abort();
+            owner = next;
+            confirmAnswer = null;
+            target = selection.id = item.id;
+            return true;
+          } },
+        });
+        if (reply) {
+          keep = reply;
+          quoteText(keep, item, excerpt);
+        }
+      } catch (error) {
+        if (signal.aborted) return;
+        if (owner !== next) keep.failed(error);
+        else {
+          keep = null;
+          unavailable(error, false);
+        }
+      } finally {
+        if (owner !== next) next.abort();
+        switching = false;
+      }
     },
     async answer(id, done) {
       await settled;

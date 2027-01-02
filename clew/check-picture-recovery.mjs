@@ -196,7 +196,7 @@ async function exercise(browser, width, scenario) {
         assert(!await field.isEditable());
         if (!rail) await shot('locked');
         if (!phone) {
-          await page.locator('#thread-title:visible, #held-more:visible').press('Enter');
+          await page.locator('#thread-more:visible, #held-more:visible').press('Enter');
           await revealWindow();
           await page.locator('[data-command=window]').click();
           await page.getByText('Finish switching or saving your reply and try again.').waitFor();

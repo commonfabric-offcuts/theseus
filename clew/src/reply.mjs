@@ -113,16 +113,31 @@ export function replyTarget(bootstrap, topicId, messageId) {
   };
 }
 
+export function quoteText(writer, item, excerpt) {
+  const { field, editor } = writer;
+  if (field.readOnly || !excerpt.trim() || writer.target?.id !== item.id ||
+      !Number.isSafeInteger(item.revision) || item.revision < 1) return;
+  const source = { kind: 'message', id: item.id, revision: item.revision };
+  const prefix = !field.value || field.value.endsWith('\n\n') ? '' : field.value.endsWith('\n') ? '\n' : '\n\n';
+  const quote = excerpt.split('\n').map(line => '> ' + line).join('\n');
+  editor.edit({ quotes: [...editor.draft.quotes, { source, excerpt }] });
+  field.ownerDocument.getSelection()?.removeAllRanges();
+  field.focus({ preventScroll: true });
+  field.setRangeText(prefix + quote + '\n\n', field.value.length, field.value.length, 'end');
+  field.dispatchEvent(new Event('input', { bubbles: true }));
+}
+
 // Read exactly the addressed draft.
 // Session storage keeps only a pointer, never text, file data or credentials.
 export async function mountReply(host, options) {
   const { journal, signal, refresh, messages, selection, newThread } = options;
-  const target = selection.id ? messages().get(selection.id) : null;
+  const target = options.quoteSwitch?.item ?? (selection.id ? messages().get(selection.id) : null);
   if (selection.id && !target) {
     selection.remember(null);
     throw Error('This reply target is unavailable. Reload to choose a new one.');
   }
   signal.throwIfAborted();
+  let installed = !options.quoteSwitch;
   let session, timer, busy = false, waitingForTab = false, composing = false, notice = '';
   const cancelSave = () => clearTimeout(timer);
   function schedule() {
@@ -137,7 +152,7 @@ export async function mountReply(host, options) {
   signal.addEventListener('abort', () => {
     cancelSave();
     for (const upload of session?.uploads.aborters.values() ?? []) upload.abort();
-    setWriting(false);
+    if (installed) setWriting(false);
   }, { once: true });
 
   function published(_, item, timing) {
@@ -211,6 +226,10 @@ export async function mountReply(host, options) {
   }
   const missingPictures = new Set();
   let pasteWarning = '';
+  if (options.quoteSwitch) {
+    if (heldWarning || pendingReply(editor) || editor.sendConflict || session.recovery || !options.quoteSwitch.install()) return;
+    installed = true;
+  }
   // Replacing a focused notice can clamp the page to a shorter layout
   // before the new field and its controls have been measured.
   const readingY = options.retrying && !newThread ? scrollY : null;
@@ -557,5 +576,5 @@ export async function mountReply(host, options) {
       return false;
     }
   }
-  return Object.assign(keepReply, { target, journal, field, editor, host, save });
+  return Object.assign(keepReply, { target, journal, field, editor, host, save, failed });
 }

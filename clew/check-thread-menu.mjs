@@ -64,6 +64,8 @@ async function check(browser, origin, width, before) {
     await page.locator('#reply[data-journal=ready] textarea').waitFor();
     await page.evaluate(() => document.fonts.ready);
     await title.waitFor();
+    // Both pre-grouping and pre-button checkouts put the dots in the title.
+    const dots = await page.locator('#thread-more').count() ? page.locator('#thread-more') : title;
     // A second press where More was must never dispatch the command now
     // under the pointer. A filed thread has one fewer row. On desktop put
     // the menu against the lower edge, where the same overlap is possible.
@@ -73,8 +75,8 @@ async function check(browser, origin, width, before) {
         window.open = url => { window.menuOpens.push(url); };
       });
       if (phone) {
-        const { width, height } = await title.boundingBox();
-        await title.tap({ position: { x: width - 12, y: height / 2 } });
+        const { width, height } = await dots.boundingBox();
+        await dots.tap({ position: { x: width - 12, y: height / 2 } });
       } else await title.dispatchEvent('contextmenu', { clientX: 1080, clientY: 894 });
       await item(filed ? 'Reopen' : 'Mark done').waitFor();
       const frame = await menu.boundingBox();
@@ -96,10 +98,10 @@ async function check(browser, origin, width, before) {
     let previous;
     for (const way of ['dots', 'context']) {
       if (way === 'dots') {
-        const { width, height } = await title.boundingBox();
+        const { width, height } = await dots.boundingBox();
         const position = { x: width - 12, y: height / 2 };
-        if (phone) await title.tap({ position });
-        else await title.click({ position });
+        if (phone) await dots.tap({ position });
+        else await dots.click({ position });
       } else await title.click({ button: 'right' });
       await menu.locator('[data-command=pin]:not([aria-disabled])').waitFor();
       await fits();
@@ -135,7 +137,7 @@ async function check(browser, origin, width, before) {
       previous = actions;
       await press('Escape');
       assert.equal(await menu.count(), 0);
-      assert(await title.evaluate(el => el === document.activeElement));
+      assert(await (way === 'dots' ? dots : title).evaluate(el => el === document.activeElement));
     }
     if (!before) {
       // A held Enter opens one level and stops. A fresh Enter can still

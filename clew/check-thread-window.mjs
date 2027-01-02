@@ -18,7 +18,7 @@ const { chromium, webkit } = createRequire(import.meta.url)(AIM_PLAYWRIGHT_CORE)
 
 // After writing scrolls the inline title out, the joined desktop header
 // puts the same menu on its visible action button.
-const threadActions = '#thread-title:visible, #held-more:visible';
+const threadActions = '#thread-more:visible, #held-more:visible';
 
 async function openThreadMenu(page) {
   // Filling the draft can reveal the sticky heading at the next paint.

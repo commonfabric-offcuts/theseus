@@ -61,11 +61,14 @@ html.reading-room { overflow: hidden; }
 }
 .fold-reader.room .room-words {
   display: block;
-  padding: 0;
-  margin: 0;
+  /* Keep the original measure and reserve the painter's extra 5px
+     inside the field on both sides of the text. */
+  padding: 0 5px;
+  margin: 0 -5px;
+  max-width: calc(100% + 10px);
   font: 400 18.5px/1.56 var(--type);
   white-space: pre-wrap;
-  background: none;
+  background: var(--room);
   color: var(--ink);
 }
 .room .room-words .message-lead { font: 650 27px/1.24 var(--type); letter-spacing: -.025em; }

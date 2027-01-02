@@ -17,9 +17,10 @@ export function loadMenus() {
 }
 export function mountMenus(page, signal, session, actions) {
   const doc = page.ownerDocument, win = doc.defaultView;
+  page.toggleAttribute('data-inline-rename', Boolean(actions.renamePlace));
   const current = () => !signal.aborted && !session.api.peopleChecking && !page.hidden;
   const initial = reactionChips(doc, session.bootstrap.actor);
-  let live, loading, pending, lit, messages, tools, topics;
+  let live, loading, pending, lit, messages, tools, topics, point;
   // Reader notices sit behind the phone panels. Keep action failures visible
   // above either rail, including when no messages were loaded on this visit.
   let notice, until;
@@ -41,6 +42,7 @@ export function mountMenus(page, signal, session, actions) {
   // running. Keep no live press after a timeout, only an explicit retry.
   let opening, deadline, note, returnFocus;
   function forget() {
+    point = null;
     win.clearTimeout(opening);
     win.clearTimeout(deadline);
     note?.remove();
@@ -100,7 +102,11 @@ export function mountMenus(page, signal, session, actions) {
         live = module.mountMenus(page, scope, session, { ...actions, explain, request });
         if (messages) live.messages(messages, tools);
         if (topics) live.topics(topics);
-        if (current() && !doc.hidden && lit?.isConnected && !pending) live.light(lit);
+        if (current() && !doc.hidden && lit?.isConnected && !pending) {
+          live.light(lit);
+          if (point && hover.matches && lit.contains(point.target) &&
+              doc.elementFromPoint(point.clientX, point.clientY) === point.target) live.point(point);
+        }
       } catch {
         return failed();
       }
@@ -171,7 +177,9 @@ export function mountMenus(page, signal, session, actions) {
     });
   }
   const selected = () => doc.getElementById('messages').dataset.threadId;
-  doc.getElementById('close-thread').addEventListener('click', () => finish(selected(), 'close-thread'), { signal });
+  for (const id of ['close-thread', 'held-close-thread']) {
+    doc.getElementById(id).addEventListener('click', () => finish(selected(), 'close-thread'), { signal });
+  }
   // Escape, a different press or a new editing gesture supersedes the request.
   function supersede(event) {
     if (!pending && !note) return;
@@ -196,13 +204,23 @@ export function mountMenus(page, signal, session, actions) {
   }, { signal, capture: true });
   const hover = win.matchMedia('(hover: hover) and (pointer: fine)');
   page.addEventListener('pointermove', event => {
-    if (!live && hover.matches && event.pointerType !== 'touch' && !event.buttons) {
-      const card = event.target.closest('.message-card');
-      if (card && lit !== card && !note) start();
-      lit = card;
-    }
+    if (live) return;
+    point = null;
+    if (!hover.matches || event.pointerType === 'touch' || event.buttons) return;
+    // A stationary pointer won't send the lazy passage listener a second move.
+    const { target, clientX, clientY, pointerType, shiftKey } = event;
+    const card = target.closest('.message-card');
+    if (card && !pending && !note) point = { target, clientX, clientY, pointerType, shiftKey };
+    const changed = lit !== card;
+    lit = card;
+    if (card && changed && !note) start();
   }, { signal });
-  page.addEventListener('pointerleave', () => { lit = null; }, { signal });
+  const cancelPoint = () => { point = null; };
+  for (const type of ['pointerdown', 'pointercancel', 'focusin', 'keydown']) {
+    doc.addEventListener(type, cancelPoint, { signal, capture: true });
+  }
+  win.addEventListener('blur', cancelPoint, { signal });
+  page.addEventListener('pointerleave', () => { lit = point = null; }, { signal });
   page.addEventListener('focusin', event => {
     if (live) return;
     lit = event.target.matches('.message-card') ? event.target : null;
@@ -211,6 +229,7 @@ export function mountMenus(page, signal, session, actions) {
   // Ignore momentum events if the anchor is stationary. A delayed menu
   // must never appear at the old pointer position after scrolling away.
   doc.addEventListener('scroll', event => {
+    if (point && event.target.contains(point.target)) cancelPoint();
     if (!pending || !event.target.contains(pending.anchor)) return;
     const { anchor, origin } = pending;
     const rect = anchor.getBoundingClientRect();
@@ -244,7 +263,7 @@ export function mountMenus(page, signal, session, actions) {
     cancelHold();
     held = null;
     const row = event.target.closest(rails);
-    if (!narrow.matches || !row || row.id === 'thread-title' || row.id === 'window-actions' || !event.isPrimary || event.button) return;
+    if (!narrow.matches || !row || row.matches('button, .thread-title-button') || !event.isPrimary || event.button) return;
     const timer = win.setTimeout(() => {
       cancelHold();
       if (!row.isConnected || !narrow.matches) return;
@@ -266,10 +285,10 @@ export function mountMenus(page, signal, session, actions) {
     }
     if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     const rail = event.target.closest(rails);
-    if (rail?.id === 'held-more' || rail?.id === 'window-actions') return open(event);
+    if (rail?.matches('[data-thread-choice]')) return open(event, rail.dataset.threadChoice);
+    if (rail?.matches('#thread-more, #held-more, #window-actions')) return open(event);
     if (!rail || !event.detail) return;
     if (event.target.closest('.rail-actions')) return open(event);
-    if (rail.id === 'thread-title' && event.clientX >= rail.getBoundingClientRect().right - 44) open(event);
   }, { signal, capture: true });
   // WebKit selects the word under a secondary press before contextmenu.
   // Respect an earlier selection, and leave native link and text tools alone.
@@ -292,7 +311,6 @@ export function mountMenus(page, signal, session, actions) {
     const node = event.target;
     if (!node.matches(rails + ', .message-actions, .message-card') || node !== doc.activeElement) return;
     if (!event.altKey && (event.key === 'ContextMenu' || event.shiftKey && event.key === 'F10')) return open(event);
-    if (node.id === 'thread-title' && (event.key === 'Enter' || event.key === ' ')) return open(event);
     if (!node.matches('.message-card') || event.shiftKey) return;
     if (fileDossierKey(event)) return open(event, 'wiki');
     if (event.altKey) return;

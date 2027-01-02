@@ -2633,6 +2633,15 @@ function spokenNode(ms, form, doc, options) {
 
 const pinKey = pin => JSON.stringify([pin.kind, pin.id, pin.attachment_id]);
 
+// Core receipts identify the operation but carry no ordering field.
+// Stamp the first send, keeping retries of that operation in their place.
+const attempts = new WeakMap();
+let lastAttempt = 0;
+function pinAttempt(request) {
+  if (!attempts.has(request)) attempts.set(request, ++lastAttempt);
+  return attempts.get(request);
+}
+
 function pinTime(pin, doc) {
   const stamp = pin.edited_ms ?? (pin.kind === 'message' ? pin.sent_ms : null);
   if (!Number.isSafeInteger(stamp)) return null;
@@ -2680,7 +2689,30 @@ function offerPins(page, signal, session, actions) {
   small.setAttribute('aria-expanded', 'true');
   const current = () => !signal.aborted && !api.peopleChecking && !page.hidden && page.dataset.topic === topicId;
   let summary, reading, owner, selected, view, afterClose;
+  let refusedThrough = 0;
+  const confirmedAt = new Map();
 
+  // Both the pin rail above the threads and the marks inside them can
+  // move a pressed row. Let the click land before applying a late read.
+  let press, release, releaseTimer;
+  function endPress() {
+    clearTimeout(releaseTimer);
+    release?.();
+    press = release = null;
+  }
+  page.addEventListener('pointerdown', event => {
+    if (!event.isPrimary) return;
+    clearTimeout(releaseTimer);
+    if (!event.target.closest('#current-thread, a[data-thread-id]')) return endPress();
+    press ??= new Promise(resolve => { release = resolve; });
+  }, { signal, capture: true });
+  for (const type of ['pointerup', 'pointercancel']) doc.addEventListener(type, event => {
+    if (press && event.isPrimary) releaseTimer = setTimeout(endPress, 0);
+  }, { signal, capture: true });
+  window.addEventListener('blur', endPress, { signal });
+  signal.addEventListener('abort', endPress, { once: true });
+
+  const markThreads = pieces => rail.dispatchEvent(new CustomEvent('thread-pins', { detail: pieces }));
   const dirty = new Set(), notebookIds = new Set();
   let timer;
   function refresh(hits) {
@@ -2717,15 +2749,38 @@ function offerPins(page, signal, session, actions) {
     // under its saved identity. Remember only IDs, for this visit.
     for (const pin of pieces) if (pin.kind === 'page') notebookIds.add(pin.id);
     summary = pieces;
+    markThreads(pieces);
     if (layout) rail.dispatchEvent(new Event('pins-layout'));
     view?.update(pieces, dirty);
   }
+  // A refusal must clear every pin immediately, even during a press.
+  // Keep only the space the rail and marked links occupied until release.
+  function reserveSpace() {
+    if (!press || !summary?.length) return;
+    const rows = [rail, list];
+    for (const mark of page.querySelectorAll('.thread-pin')) {
+      rows.push(mark.closest('#current-thread, a[data-thread-id]'));
+    }
+    // The rail has already shrunk. A rounded CSS height followed by a
+    // second flex pass can move the pressed thread before its click.
+    const shrink = rail.style.flexShrink;
+    const sizes = rows.map(row => [row, row.style.height,
+      row === rail ? rail.getBoundingClientRect().height + 'px' : getComputedStyle(row).height]);
+    rail.style.flexShrink = '0';
+    for (const [row, , height] of sizes) row.style.height = height;
+    void press.then(() => {
+      for (const [row, original] of sizes) row.style.height = original;
+      rail.style.flexShrink = shrink;
+    });
+  }
+
   function readSummary(fresh = false, background = false) {
     if (reading && !fresh) return reading;
     clearTimeout(timer);
     timer = null;
     const pending = api.view('topic_pins', { topic_id: topicId },
-      { signal, readClass: owner && !background ? undefined : 'background', whileBusy: current }).then(answer => {
+      { signal, readClass: owner && !background ? undefined : 'background', whileBusy: current }).then(async answer => {
+      if (press) await press;
       if (!current()) return;
       if (reading !== pending) return reading;
       const result = checkedView(answer, bootstrap.instance_id);
@@ -2735,10 +2790,39 @@ function offerPins(page, signal, session, actions) {
     }).catch(error => {
       // The first opening may be waiting on a rail request superseded
       // by a live refresh. Only the current request can fail that open.
-      if (reading === pending) throw error;
+      if (reading === pending) {
+        // A refused read retires every saved row and body. A transient
+        // failure cannot undo a confirmed change or move existing rows.
+        if (current() && (error.status === 403 || error.details?.error?.code === 'FORBIDDEN')) {
+          refusedThrough = lastAttempt;
+          confirmedAt.clear();
+          notebookIds.clear();
+          reserveSpace();
+          paint([]);
+        }
+        throw error;
+      }
       return reading;
     }).finally(() => { if (reading === pending) reading = null; });
     return reading = pending;
+  }
+
+  // Both command paths call this only after verifying the receipt.
+  // Use the visible piece until the next summary supplies full metadata.
+  function confirmed(pin, pinned, order) {
+    const key = pinKey(pin);
+    if (!current() || !(order > (confirmedAt.get(key) ?? refusedThrough))) return;
+    confirmedAt.set(key, order);
+    function apply() {
+      if (!current() || confirmedAt.get(key) !== order) return;
+      const pieces = summary ?? [];
+      const index = pieces.findIndex(piece => pinKey(piece) === key);
+      if (pinned && index < 0) paint([...pieces, pin]);
+      if (!pinned && index >= 0) paint(pieces.filter((_, i) => i !== index));
+    }
+    if (press) void press.then(apply);
+    else apply();
+    void readSummary(true).catch(() => {});
   }
 
   function hide() {
@@ -2789,7 +2873,7 @@ function offerPins(page, signal, session, actions) {
         if (owner !== visit) return;
         if (!current()) return close();
         view = module.mountPins({ ...actions, page, signal, session, current, entry, tabs, close,
-          load: () => readSummary(true), searchSignal: () => owner.signal });
+          confirmed, searchSignal: () => owner.signal });
       }
       view.show(summary);
       if (summary) {
@@ -2836,7 +2920,10 @@ function offerPins(page, signal, session, actions) {
     close();
   }, { signal });
   window.addEventListener('clew:pins', event => {
-    if (event.detail === topicId) void readSummary(true).catch(() => {});
+    if (event.detail !== topicId) return;
+    const change = event.pinChange;
+    if (change) confirmed(change.pin, change.pinned, change.order);
+    else void readSummary(true).catch(() => {});
   }, { signal });
   const cancel = afterPaint(window, () => {
     if (current() && !summary) void readSummary().catch(() => {});
@@ -2875,8 +2962,9 @@ function offerPins(page, signal, session, actions) {
   } };
 }
 
-const rails = '#threads a[data-thread-id], #topic-list a[data-thread-id], #all-threads a[data-thread-id], #outline a[data-topic-id], #thread-title, #held-more, #window-actions';
-const threadId = node => node?.id === 'thread-title' || node?.id === 'held-more' || node?.id === 'window-actions' ? node.ownerDocument.getElementById('messages').dataset.threadId :
+const currentThread = '.thread-title-button, #thread-more, #held-more, #window-actions, [data-thread-choice]';
+const rails = '#threads a[data-thread-id], #topic-list a[data-thread-id], #all-threads a[data-thread-id], #outline a[data-topic-id], ' + currentThread;
+const threadId = node => node?.matches(currentThread) ? node.ownerDocument.getElementById('messages').dataset.threadId :
   node?.dataset.threadId;
 
 // The link owns the keyboard shortcut and focus stop. Keep pointer hits on
@@ -4202,11 +4290,13 @@ function connector(rail, signal) {
     const composing = panel.closest('[data-new-thread]');
     if (!composing && name.hidden) return;
     const clip = composing ? box : get$1('threads').getBoundingClientRect();
-    const from = firstLine$1(composing ? draft : held.hidden ? name : heldTitle);
+    const words = held.hidden ? name.firstElementChild : heldTitle;
+    const from = firstLine$1(composing ? draft : words);
     const to = firstLine$1(composing ? writing : active.firstElementChild);
     if (!from || !to || from.y < 0 || from.y > innerHeight ||
         to.y < Math.max(0, clip.top) || to.y > Math.min(innerHeight, clip.bottom)) return;
-    return route(from.right + 10, from.y, box.left + 15, to.y, to.left - 8);
+    const start = !composing && words.offsetHeight <= 25 ? words.parentElement.getBoundingClientRect().right + 8 : from.right + 10;
+    return route(start, from.y, box.left + 15, to.y, to.left - 8);
   }
   function draw() {
     frame = null;
@@ -4878,6 +4968,24 @@ function detailRanges(text, options) {
     if(start===0){if(text.slice(end,end+2)==='\r\n')end+=2;else if(text[end]==='\n')end++;}
     return {start,end};
   });
+}
+
+// By default each visible part is an exact source substring for Core quote
+// validation. Copy may project the visible parts before discarding blanks.
+function detailParts(text, from = 0, to = text.length, project = (start, end) => text.slice(start, end)) {
+  const parts = [];
+  const keep = (start, end) => {
+    const words = project(start, end);
+    if (/\S/.test(words)) parts.push(words);
+  };
+  let at = from;
+  for (const { start, end } of detailRanges(text)) {
+    if (end <= from || start >= to) continue;
+    if (start > at) keep(at, Math.min(start, to));
+    at = Math.max(at, Math.min(end, to));
+  }
+  if (at < to) keep(at, to);
+  return parts;
 }
 
 // Writing comparisons exclude save counters, slot identity and caret hints.
@@ -13139,6 +13247,31 @@ function parseBlocks(text, { partial = false, meter, images = null, coverFragmen
   return blocks;
 }
 
+// Copy projects the selected range onto the authored text, omitting only the
+// source markers read as quotes. Parse the source, since a clipped range can
+// begin inside prose, a fence or a nested quote.
+function copyPassageText(body, start, end, { replyBasis, agentReply, notebook = false, partial = false } = {}) {
+  const headingEnd = notebook ? 0 : replyBasisPresentation(body, { replyBasis, agentReply })?.headingEnd ?? 0;
+  const omitted = headingEnd ? [{ start: 0, end: headingEnd }] : [];
+  if (body.slice(start, end).includes('>')) {
+    const source = Mapped.of(body, notebook).slice(headingEnd);
+    blocksOf(source, partial, 0, undefined, null, omitted);
+    omitted.sort((a, b) => a.start - b.start);
+  }
+  const project = (from, to) => {
+    const parts = [];
+    let at = from;
+    for (const { start, end } of omitted) {
+      if (start >= to) break;
+      if (end <= at) continue;
+      if (start > at) parts.push(body.slice(at, start));
+      at = Math.min(end, to);
+    }
+    return parts.join('') + body.slice(at, to);
+  };
+  return notebook ? detailParts(body, start, end, project).join('') : project(start, end);
+}
+
 // ---- Inline: `code`, **bold** and __bold__, *italics* and _italics_,
 // ~~struck~~, \-escaped marks, [words](https://…), bare addresses and topics'
 // ids (links.mjs). Anything else is words.
@@ -13697,6 +13830,9 @@ function blockNode(block, doc, cut, meter, copyFences = false, html = false, lin
   return sentencePart(el(doc, 'span', 'md-block md-p', children, span), block);
 }
 
+function tableSourceSpan(node) { return SOURCE.get(node); }
+function listItemSourceSpan(node) { return SOURCE.get(node); }
+
 function inheritSourceSpan(node, source, through = source) {
   const span = SOURCE.get(source);
   return placed(node, source === through ? span : { start: span.start, end: SOURCE.get(through).end });
@@ -13912,10 +14048,17 @@ const MESSAGE_DRAWINGS = new WeakMap();
 // Copy must follow the words on screen, rather than a preference changed while
 // a held fence press still defers their redraw.
 const DISPLAY_RULES = new WeakMap();
+const drawnDisplayRules = host => DISPLAY_RULES.get(host) ?? [];
 const drawnText = host => DRAWN.get(host)?.text;
+function copyDrawnPassage(host, start, end) {
+  const drawing = DRAWN.get(host);
+  if (!drawing) return null;
+  return drawing.literal ? drawing.text.slice(start, end) : copyPassageText(drawing.text, start, end, drawing.options);
+}
 // The revision of a message those words are (formatWords' revision), when the
 // one who drew them said: a quote of them names it (docs/message-edit.md).
 const REVISIONS = new WeakMap();
+const drawnRevision = host => REVISIONS.get(host);
 
 // Split words drawn by the formatter without losing their original offsets.
 function sliceFormattedText(doc, node, start, end) {
@@ -14113,6 +14256,25 @@ function mark(host, added) {
     }
   }
   return host;
+}
+
+// The passages of a text, as the Reader draws them (drawPassages): each
+// {start, end}, in order, covering the whole text. A card shows a message's
+// words as blocks, not passages, so what lights on it is read from here.
+// Drawn once into a node no page holds, and kept for the few texts read last.
+const SPANS = new Map();
+function passageSpans(text, doc = globalThis.document, displayRules = []) {
+  text = String(text ?? '');
+  const key = JSON.stringify([displayRules, text]);
+  let spans = SPANS.get(key);
+  if (!spans) {
+    const host = doc.createElement('div');
+    drawPassages(host, text, doc, { displayRules });
+    spans = [...host.childNodes].map(part => ({ start: Number(part.dataset.start), end: Number(part.dataset.end) }));
+    if (SPANS.size >= 32) SPANS.delete(SPANS.keys().next().value);
+  }
+  SPANS.delete(key); SPANS.set(key, spans);
+  return spans;
 }
 
 // Source intervals for the editor's blocks and inline delimiters.
@@ -14782,7 +14944,7 @@ function loadOverview() {
 function overview(doc, signal, paint) {
   const win = doc.defaultView, page = doc.getElementById('clew');
   const list = doc.getElementById('all-threads'), back = doc.getElementById('back-to-thread');
-  const close = doc.getElementById('close-thread'), history = win.history;
+  const close = doc.getElementById('close-thread'), heldClose = doc.getElementById('held-close-thread'), history = win.history;
   const startButton = doc.getElementById('new-thread'), heading = doc.getElementById('thread-heading');
   const controls = [...doc.querySelectorAll('[aria-controls=all-threads]')];
   const views = doc.getElementById('topic-views'), space = doc.createElement('div');
@@ -14896,12 +15058,12 @@ function overview(doc, signal, paint) {
   signal.addEventListener('abort', () => {
     restore = null;
     show(false);
-    close.hidden = true;
+    close.hidden = heldClose.hidden = true;
     for (const id of ['day-list','past-list','thread-total','overview-title','overview-path'])
       doc.getElementById(id).replaceChildren();
   }, { once: true });
   function sync(active) {
-    close.hidden = !active;
+    close.hidden = heldClose.hidden = !active;
     if (!available) {
       available = true;
       if (history.state?.clewThreads && !history.state?.clewSettings) show(true);
@@ -14948,6 +15110,44 @@ function calendarHeadings(now) {
   };
 }
 
+function threadPinCounts(pieces) {
+  const counts = new Map();
+  for (const pin of pieces) {
+    if (!pin.root_id || pin.gone || pin.moved || pin.trashed) continue;
+    counts.set(pin.root_id, (counts.get(pin.root_id) || 0) + 1);
+  }
+  return counts;
+}
+
+// Keep the existing Ask or unread node in place. The overview's optional
+// preview remains the fourth child, including while a pin is added or lost.
+function markThread(node, count) {
+  const slot = node.children[2];
+  const marked = slot.tagName !== 'STRONG';
+  if (!count) {
+    if (marked) slot.replaceWith(slot.firstElementChild);
+    return;
+  }
+  const label = count === 1 ? 'Pinned' : count + ' pinned';
+  if (marked) {
+    const words = slot.lastElementChild.lastChild;
+    if (words.data !== label) words.data = label;
+    return;
+  }
+  const doc = node.ownerDocument;
+  const flags = doc.createElement('div'), pin = doc.createElement('i');
+  flags.className = 'thread-flags';
+  pin.className = 'thread-pin';
+  pin.append(glyph('pin', doc, 16), label);
+  slot.replaceWith(flags);
+  flags.append(slot, pin);
+}
+
+function badge(node) {
+  const slot = node.children[2];
+  return slot.tagName === 'STRONG' ? slot : slot.firstElementChild;
+}
+
 const clock = new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit' });
 const date$2 = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric' });
 const text$2 = (node, value) => { if (node.textContent !== value) node.textContent = value; };
@@ -14985,6 +15185,21 @@ function threadList(doc, signal, session, preview) {
   const nav = doc.getElementById('threads'), current = doc.getElementById('current-thread');
   const opened = new Map(), pages = new Map(), nodes = new Map();
   let views, items, active, counts, more;
+  let pins = new Map();
+  // Late summaries update only the affected marks, never the row order,
+  // keyboard focus or paging cursors. Newly opened folds use the same map.
+  doc.getElementById('pins-rail').addEventListener('thread-pins', event => {
+    const before = pins;
+    pins = threadPinCounts(event.detail);
+    if (!pins.size && !before.size) return;
+    function patch(node, id) {
+      if (pins.get(id) !== before.get(id)) markThread(node, pins.get(id));
+    }
+    if (current.firstChild) patch(current, session.threadRows.get(current)?.id);
+    for (const [key, node] of nodes) {
+      if (node.dataset.threadId && !key.includes('Trash:')) patch(node, node.dataset.threadId);
+    }
+  }, { signal });
   function element(key, tag) {
     if (!nodes.has(key)) nodes.set(key, doc.createElement(tag));
     return nodes.get(key);
@@ -15015,8 +15230,10 @@ function threadList(doc, signal, session, preview) {
     }
     node.toggleAttribute('data-away', Boolean(away));
     text$2(node.children[1], away ? 'in its own window' : when);
-    node.children[2].classList.toggle('ask', Boolean(row.waiting));
-    text$2(node.children[2], row.waiting ? 'Ask' : row.arrivals || (row.count ? row.count + ' new' : ''));
+    const status = badge(node);
+    status.classList.toggle('ask', Boolean(row.waiting));
+    text$2(status, row.waiting ? 'Ask' : row.arrivals || (row.count ? row.count + ' new' : ''));
+    if (pins.size || status !== node.children[2]) markThread(node, key !== 'Trash' && pins.get(row.id));
     if (wide) {
       if (selected) node.setAttribute('aria-current', 'page');
       else node.removeAttribute('aria-current');
@@ -15233,7 +15450,7 @@ function threadList(doc, signal, session, preview) {
     return count => {
       if (rows !== items || !row || row.waiting) return;
       row.arrivals = count + ' new';
-      if (current.parentNode && !page.hasAttribute('data-new-thread')) text$2(current.children[2], row.arrivals);
+      if (current.parentNode && !page.hasAttribute('data-new-thread')) text$2(badge(current), row.arrivals);
     };
   };
 }
@@ -15509,12 +15726,14 @@ function visitBoundary(thread, reader, boundary) {
 function mountThreads(host, signal, session) {
   const doc = host.ownerDocument;
   const title = doc.getElementById('thread-title');
+  const heading = title.parentElement;
+  const actions = doc.getElementById('thread-more');
   const people = doc.getElementById('thread-people'), end = doc.getElementById('thread-end');
   const list = threadList(doc, signal, session, previewRows);
   let active = session.topicOnly ? null : undefined, boundary;
   signal.addEventListener('abort', () => {
-    title.textContent = people.textContent = '';
-    title.hidden = people.hidden = end.hidden = true;
+    title.firstElementChild.textContent = people.textContent = '';
+    heading.hidden = actions.hidden = people.hidden = end.hidden = true;
     end.replaceChildren();
     delete host.dataset.threadId;
   }, { once: true });
@@ -15524,13 +15743,13 @@ function mountThreads(host, signal, session) {
     if (!thread || active !== thread.id) boundary = null;
     active = thread?.id ?? null;
     host.dataset.threadId = active ?? '';
-    title.hidden = people.hidden = !thread;
+    heading.hidden = actions.hidden = people.hidden = !thread;
     if (thread) boundary = visitBoundary(thread, views.reader, boundary);
     const showCount = list(views, groups.filter(activeThread).map(group => threadRow(group, views.threadSizes, views.reader)), active);
     end.hidden = !thread || !!thread.count;
     if (!thread) return null;
     thread.showCount = showCount;
-    text$1(title, thread.title);
+    text$1(title.firstElementChild, thread.title);
     const writers = new Set(thread.messages.filter(item => !item.removal && !item.withheld).map(messageWriter));
     const position = thread.messages[0].stack_position;
     const state = position?.below && !position.aside_keep ? position.aside_done ? 'Done · ' : 'Archived · ' : '';
@@ -16251,28 +16470,39 @@ function revealSection(surface) {
 // There is one cover and one pending request, whichever way it is shown.
 // A drop-down keeps its space in the page. Changing the reading width or
 // returning different tab contents uses the same anchor as history paging.
-function coverPosition(doc, signal, place, surface, held, name, title) {
+function coverPosition(doc, signal, place, surface, held, name, title, info, active, paintInfo, observeTitle) {
   const main = doc.getElementById('clew');
   const home = doc.getElementById('cover-home');
   const content = doc.getElementById('cover-content');
   const questions = doc.getElementById('thread-asks');
-  const empty = () => surface.hidden && !questions.childElementCount;
   const drop = doc.getElementById('cover-drop');
   const side = doc.getElementById('cover-side');
   const back = side.querySelector('button');
   const wide = doc.defaultView.matchMedia('(min-width: 1200px) and (min-height: 640px)');
+  const mouse = doc.defaultView.matchMedia('(min-width: 761px) and (pointer: fine)');
   const listen = (node, type, handler) => node.addEventListener(type, handler, { signal });
   const focus = node => node.focus({ preventScroll: true });
+  let openAtHome, firstClick;
+  const expanded = (node, open) => {
+    const value = String(open);
+    if (node.getAttribute('aria-expanded') !== value) node.setAttribute('aria-expanded', value);
+  };
+  for (const node of [title, name]) node.setAttribute('aria-controls', 'cover-content');
 
   function describe() {
-    if (empty() && !home.contains(content)) close(doc.activeElement === doc.body);
-    if (empty() || !side.hidden) {
+    const inline = openAtHome ?? !surface.hidden;
+    const inHome = home.contains(content);
+    home.toggleAttribute('data-cover-closed', !inline);
+    const current = active();
+    info.hidden = !current || !surface.hidden || (inHome && !inline);
+    if (!current) {
+      title.removeAttribute('aria-expanded');
       name.removeAttribute('aria-expanded');
-      name.removeAttribute('aria-controls');
-    } else {
-      name.setAttribute('aria-expanded', String(!drop.hidden));
-      name.setAttribute('aria-controls', drop.id);
+      return;
     }
+    if (!info.hidden) paintInfo();
+    expanded(title, inHome && inline || !side.hidden);
+    expanded(name, !drop.hidden || !side.hidden);
   }
   function move(to) {
     if (to === drop) home.style.height = home.getBoundingClientRect().height + 'px';
@@ -16297,24 +16527,78 @@ function coverPosition(doc, signal, place, surface, held, name, title) {
     const pin = held.hidden || readingCover ? null : place.visible(inset);
     place.paint(() => move(to), false, null, pin);
   }
-  function close(returnFocus = false) {
+  function close(returnFocus = false, returnInfo = false) {
     if (drop.hidden && side.hidden) return;
+    if (surface.hidden) openAtHome = returnInfo || undefined;
     change(home);
-    if (returnFocus) focus(held.hidden ? surface : name);
+    if (returnFocus) focus(held.hidden ? title : name);
   }
   function go() {
+    openAtHome = true;
     if (!drop.hidden) move(home);
     doc.defaultView.scrollTo({ top: 0, behavior: 'instant' });
+    held.hidden = true;
+    // A scroll before the next frame can skip the observer's at-top state.
+    // Start a fresh observation after making the title available for focus.
+    observeTitle();
     focus(title);
   }
   const changes = new doc.defaultView.MutationObserver(describe);
   changes.observe(questions, { childList: true });
   signal.addEventListener('abort', () => changes.disconnect(), { once: true });
-  listen(name, 'click', () => {
-    if (empty()) go();
-    else if (!side.hidden) focus(back);
-    else if (drop.hidden) move(drop);
+  function toggle(button) {
+    if (!active() || main.hasAttribute('data-thread-renaming')) return;
+    if (!side.hidden) focus(back);
+    else if (button === title) {
+      openAtHome = (openAtHome ?? !surface.hidden) ? (surface.hidden ? undefined : false) : true;
+      describe();
+    } else if (drop.hidden) move(drop);
     else close(true);
+  }
+  for (const node of [title, name]) {
+    let spaceDown;
+    const selecting = event => {
+      const selection = doc.getSelection();
+      return event.detail > 0 && selection && !selection.isCollapsed &&
+        (node.contains(selection.anchorNode) || node.contains(selection.focusNode));
+    };
+    listen(node, 'click', event => {
+      const rename = node === title && event.detail > 0 && mouse.matches && main.hasAttribute('data-inline-rename') &&
+        !event.shiftKey && !event.ctrlKey && !event.altKey && !event.metaKey;
+      if (rename && event.detail > 1) return;
+      firstClick = undefined;
+      if (event.defaultPrevented || selecting(event)) return;
+      if (rename && side.hidden) firstClick = { openAtHome };
+      toggle(node);
+    });
+    listen(node, 'keydown', event => {
+      if (event.defaultPrevented || event.isComposing || event.keyCode === 229 ||
+          event.metaKey || event.ctrlKey || event.altKey ||
+          (event.key !== ' ' && event.key !== 'Enter')) return;
+      event.preventDefault();
+      if (event.repeat) return;
+      if (event.key === ' ') spaceDown = true;
+      else {
+        firstClick = undefined;
+        toggle(node);
+      }
+    });
+    // WebKit will not select the words of a native button. Give the
+    // selectable title the same Enter and Space behavior as a button.
+    listen(node, 'keyup', event => {
+      if (event.defaultPrevented || event.isComposing || event.key !== ' ' || !spaceDown) return;
+      spaceDown = false;
+      event.preventDefault();
+      firstClick = undefined;
+      toggle(node);
+    });
+    listen(node, 'blur', () => { spaceDown = false; });
+  }
+  listen(title, 'dblclick', event => {
+    if (!firstClick || event.shiftKey || event.ctrlKey || event.altKey || event.metaKey) return;
+    openAtHome = firstClick.openAtHome;
+    firstClick = undefined;
+    describe();
   });
   listen(drop.querySelector('[data-go]'), 'click', go);
   listen(drop.querySelector('[data-dismiss]'), 'click', () => close(true));
@@ -16328,19 +16612,42 @@ function coverPosition(doc, signal, place, surface, held, name, title) {
     if (!side.hidden && !wide.matches) close(side.contains(doc.activeElement));
   });
   listen(doc, 'keydown', event => {
-    if (event.key !== 'Escape' || event.defaultPrevented || drop.hidden || doc.querySelector('.clew-ask-later[open]')) return;
+    if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing || content.closest('[inert]') ||
+        doc.querySelector('dialog[open], .clew-menu')) return;
+    firstClick = undefined;
+    if (drop.hidden && info.hidden) return;
+    const focused = doc.activeElement;
+    const fromInfo = info.contains(focused) || focused === title || focused === name;
+    if (!info.hidden && !fromInfo && focused?.matches('textarea,input,[contenteditable]')) {
+      dismissInfo(false);
+      return;
+    }
     event.preventDefault();
-    close(true);
+    if (!info.hidden) dismissInfo(fromInfo);
+    else close(true);
   });
+  function dismissInfo(returnFocus) {
+    if (!drop.hidden || !side.hidden) close(returnFocus);
+    else {
+      openAtHome = undefined;
+      describe();
+      if (returnFocus) focus(title);
+    }
+  }
   function outside(event) {
-    if (!drop.hidden && !held.contains(event.target) && !event.target.closest('.clew-ask-later')) close();
+    if (!title.contains(event.target)) firstClick = undefined;
+    if (info.hidden && !drop.hidden && !held.contains(event.target) && !event.target.closest('.clew-ask-later')) close();
   }
   listen(doc, 'click', outside);
   listen(doc, 'focusin', outside);
   return {
     describe,
-    inline() { if (!drop.hidden || !side.hidden) move(home); },
-    atTitle() { if (!drop.hidden) close(); },
+    inline() {
+      firstClick = undefined;
+      openAtHome = undefined;
+      if (!drop.hidden || !side.hidden) move(home);
+    },
+    atTitle() { if (!drop.hidden) close(false, !info.hidden); },
   };
 }
 
@@ -16499,32 +16806,93 @@ function draw(surface, content, cover, credit, request, selected, remember) {
 
 function mountCover(doc, signal, { api, bootstrap, refresh, place }) {
   const surface = doc.getElementById('thread-cover');
+  const info = doc.getElementById('thread-info');
   const held = doc.getElementById('held'), title = doc.getElementById('thread-title');
   const topic = held.querySelector('.held-topic'), name = held.querySelector('.held-title');
-  const position = coverPosition(doc, signal, place, surface, held, name, title);
+  const started = info.querySelector('[data-thread-started]'), people = info.querySelector('[data-thread-people]');
+  const count = info.querySelector('[data-thread-count]');
+  let infoThread, infoNames, infoSizes;
+  const position = coverPosition(doc, signal, place, surface, held, name, title, info, () => Boolean(infoThread), () => {
+    const items = infoThread.messages;
+    const root = items.find(item => item.id === infoThread.id);
+    const writers = new Set(items.filter(item => !item.removal && !item.withheld).map(messageWriter));
+    const total = infoSizes?.get(infoThread.id);
+    const latest = items.reduce((last, item) => Math.max(last, item.sent_ms), 0);
+    const person = id => id === bootstrap.actor ? 'You' : infoNames(id);
+    const when = root && dayStart(root.sent_ms) === dayStart(Date.now()) ? 'today at ' : '';
+    started.textContent = root && !root.removal && !root.withheld
+      ? person(messageWriter(root)) + ', ' + when + shownTime(root.sent_ms) : 'Unavailable';
+    const names = [...writers].map(person).join(', ');
+    const incomplete = total > items.length;
+    people.textContent = names ? names + (incomplete ? ' and others' : '') : 'Unavailable';
+    count.textContent = (Number.isFinite(total) ? Math.max(total, items.length) : items.length + (total === Infinity ? '+' : '')) +
+      (latest > 0 ? ', last one ' + spokenTime(latest, 'at') : '');
+  }, observe);
   let active, selected, key;
   configureCoverRefresh(() => ({ api, bootstrap, changed: () => { if (!signal.aborted) refresh(); } }));
   const header = doc.querySelector('#clew > header');
+  const titleRow = doc.getElementById('thread-head');
   const desktop = doc.defaultView.matchMedia('(min-width: 1200px) and (min-height: 640px)');
+  const phone = doc.defaultView.matchMedia('(max-width: 760px)');
+  const titleWords = [title.firstElementChild, name.firstElementChild];
+  function caretAfterWords(words) {
+    if (!desktop.matches) return;
+    const bounds = words.getBoundingClientRect();
+    if (!bounds.width) return;
+    const range = doc.createRange();
+    range.selectNodeContents(words);
+    const text = range.getBoundingClientRect();
+    // Leave the caret at the edge when the last line is clipped. Otherwise
+    // follow the last word without changing the wrapping or the hit area.
+    let offset = 0;
+    if (text.bottom <= bounds.bottom + 1) {
+      const rects = [...range.getClientRects()].filter(box => box.width && box.bottom > text.bottom - 1);
+      const end = Math.max(bounds.left, ...rects.map(box => box.right));
+      offset = Math.min(0, end - bounds.right);
+    }
+    words.parentElement.style.setProperty('--caret-offset', offset + 'px');
+  }
   let observer;
   function observe() {
     observer?.disconnect();
     const height = header.getBoundingClientRect().height;
     const top = desktop.matches && !doc.documentElement.hasAttribute('data-shrink') && height < doc.defaultView.innerHeight / 2 ? Math.ceil(height) : 0;
+    const early = top > 0 || phone.matches;
     header.classList.toggle('held-header', !!top);
     header.parentElement.style.setProperty('--held-top', top + 'px');
     observer = new IntersectionObserver(([entry], source) => {
       if (source !== observer || !active) return;
       // On desktop the topic header already covers a partially visible
       // first line. Swap titles at its leading edge without changing flow.
-      held.hidden = top ? entry.boundingClientRect.top >= top :
+      held.hidden = early ? entry.boundingClientRect.top >= top :
         entry.isIntersecting || entry.boundingClientRect.bottom > 0;
       if (held.hidden) position.atTitle();
-    }, { threshold: top ? 1 : 0, rootMargin: '-' + top + 'px 0px 100000px' });
-    if (active) observer.observe(title);
+    }, { threshold: early ? 1 : 0, rootMargin: '-' + top + 'px 0px 100000px' });
+    // The row stays in flow when inline rename clips the title itself.
+    if (active) observer.observe(titleRow);
   }
   const resize = new ResizeObserver(observe);
   resize.observe(header);
+  let sizes, letters;
+  function watchTitleWords() {
+    if (!desktop.matches) {
+      sizes?.disconnect();
+      letters?.disconnect();
+      return;
+    }
+    sizes ??= new ResizeObserver(entries => {
+      for (const { target } of entries) caretAfterWords(target);
+    });
+    letters ??= new MutationObserver(records => {
+      for (const { target } of records) caretAfterWords(target);
+    });
+    for (const words of titleWords) {
+      sizes.observe(words);
+      letters.observe(words, { childList: true });
+    }
+  }
+  watchTitleWords();
+  desktop.addEventListener('change', watchTitleWords, { signal });
   doc.documentElement.addEventListener('readingchoice', event => {
     if (event.detail === 'shrink') observe();
   }, { signal });
@@ -16539,6 +16907,7 @@ function mountCover(doc, signal, { api, bootstrap, refresh, place }) {
     observer?.disconnect();
     position.inline();
     active = key = selected = undefined;
+    infoThread = infoNames = infoSizes = undefined;
     held.hidden = surface.hidden = true;
     position.describe();
     topic.textContent = name.firstChild.textContent = '';
@@ -16547,24 +16916,29 @@ function mountCover(doc, signal, { api, bootstrap, refresh, place }) {
   signal.addEventListener('abort', () => {
     clear();
     resize.disconnect();
+    sizes?.disconnect();
+    letters?.disconnect();
     header.classList.remove('held-header');
     header.parentElement.style.removeProperty('--held-top');
     topics.onclick = null;
   }, { once: true });
-  return (thread, topicTitle, nameOf) => {
+  return (thread, topicTitle, nameOf, sizes) => {
     if (!thread) return clear();
     if (active !== thread.id) {
       clear();
       active = thread.id;
       observe();
     }
+    infoThread = thread;
+    infoNames = nameOf;
+    infoSizes = sizes;
     if (topic.textContent !== topicTitle) topic.textContent = topicTitle;
     if (name.firstChild.textContent !== thread.title) name.firstChild.textContent = thread.title;
     const cover = thread.cover;
     const credit = cover?.by && nameOf(cover.by);
     const nextKey = cover && JSON.stringify([cover.revision, cover.refresh_revision, cover.refresh, credit, cover.at_ms,
       cover.stands, cover.birth, cover.sections]);
-    if (nextKey === key) return;
+    if (nextKey === key) return position.describe();
     key = nextKey;
     // Only restore a control from this cover. A live edit must never
     // take focus from the reply, or carry it across a thread change.
@@ -17154,6 +17528,10 @@ function paint(host, item, session, showChanges) {
     struck: item.struck, showChanges, images: { of: lineImage, node: picture },
     afterDraw() {
       if (signal?.aborted) return;
+      // Paint on the bubble itself. Its opaque background would hide
+      // the shared painter’s default field on the enclosing card.
+      host.toggleAttribute('data-designed-words', !item.preview);
+      host.dataset.revision = item.revision;
       spacePassages(host);
       if (item.body?.includes('?')) handOffLinks(host);
       for (const file of pictures.values()) if (!used.has(file.id)) host.append(picture(file));
@@ -17560,7 +17938,7 @@ function mountCards(host, signal, session, onRead, handlers) {
     const names = new Map(views.participants.map(person => [actorId(person), actorName(person)]));
     const nameOf = id => names.get(id) || nameForId(id);
     const thread = choose(views, target, nameOf);
-    cover(thread, views.topic.title, nameOf);
+    cover(thread, views.topic.title, nameOf, views.threadSizes);
     const items = thread?.messages ?? [];
     const visible = new Set(items.map(item => item.id));
     for (const [id, entry] of cards) if (!visible.has(id)) {
@@ -18292,9 +18670,10 @@ function loadMenus() {
 }
 function mountMenus(page, signal, session, actions) {
   const doc = page.ownerDocument, win = doc.defaultView;
+  page.toggleAttribute('data-inline-rename', Boolean(actions.renamePlace));
   const current = () => !signal.aborted && !session.api.peopleChecking && !page.hidden;
   const initial = reactionChips(doc, session.bootstrap.actor);
-  let live, loading, pending, lit, messages, tools, topics;
+  let live, loading, pending, lit, messages, tools, topics, point;
   // Reader notices sit behind the phone panels. Keep action failures visible
   // above either rail, including when no messages were loaded on this visit.
   let notice, until;
@@ -18316,6 +18695,7 @@ function mountMenus(page, signal, session, actions) {
   // running. Keep no live press after a timeout, only an explicit retry.
   let opening, deadline, note, returnFocus;
   function forget() {
+    point = null;
     win.clearTimeout(opening);
     win.clearTimeout(deadline);
     note?.remove();
@@ -18375,7 +18755,11 @@ function mountMenus(page, signal, session, actions) {
         live = module.mountMenus(page, scope, session, { ...actions, explain, request });
         if (messages) live.messages(messages, tools);
         if (topics) live.topics(topics);
-        if (current() && !doc.hidden && lit?.isConnected && !pending) live.light(lit);
+        if (current() && !doc.hidden && lit?.isConnected && !pending) {
+          live.light(lit);
+          if (point && hover.matches && lit.contains(point.target) &&
+              doc.elementFromPoint(point.clientX, point.clientY) === point.target) live.point(point);
+        }
       } catch {
         return failed();
       }
@@ -18446,7 +18830,9 @@ function mountMenus(page, signal, session, actions) {
     });
   }
   const selected = () => doc.getElementById('messages').dataset.threadId;
-  doc.getElementById('close-thread').addEventListener('click', () => finish(selected(), 'close-thread'), { signal });
+  for (const id of ['close-thread', 'held-close-thread']) {
+    doc.getElementById(id).addEventListener('click', () => finish(selected(), 'close-thread'), { signal });
+  }
   // Escape, a different press or a new editing gesture supersedes the request.
   function supersede(event) {
     if (!pending && !note) return;
@@ -18471,13 +18857,23 @@ function mountMenus(page, signal, session, actions) {
   }, { signal, capture: true });
   const hover = win.matchMedia('(hover: hover) and (pointer: fine)');
   page.addEventListener('pointermove', event => {
-    if (!live && hover.matches && event.pointerType !== 'touch' && !event.buttons) {
-      const card = event.target.closest('.message-card');
-      if (card && lit !== card && !note) start();
-      lit = card;
-    }
+    if (live) return;
+    point = null;
+    if (!hover.matches || event.pointerType === 'touch' || event.buttons) return;
+    // A stationary pointer won't send the lazy passage listener a second move.
+    const { target, clientX, clientY, pointerType, shiftKey } = event;
+    const card = target.closest('.message-card');
+    if (card && !pending && !note) point = { target, clientX, clientY, pointerType, shiftKey };
+    const changed = lit !== card;
+    lit = card;
+    if (card && changed && !note) start();
   }, { signal });
-  page.addEventListener('pointerleave', () => { lit = null; }, { signal });
+  const cancelPoint = () => { point = null; };
+  for (const type of ['pointerdown', 'pointercancel', 'focusin', 'keydown']) {
+    doc.addEventListener(type, cancelPoint, { signal, capture: true });
+  }
+  win.addEventListener('blur', cancelPoint, { signal });
+  page.addEventListener('pointerleave', () => { lit = point = null; }, { signal });
   page.addEventListener('focusin', event => {
     if (live) return;
     lit = event.target.matches('.message-card') ? event.target : null;
@@ -18486,6 +18882,7 @@ function mountMenus(page, signal, session, actions) {
   // Ignore momentum events if the anchor is stationary. A delayed menu
   // must never appear at the old pointer position after scrolling away.
   doc.addEventListener('scroll', event => {
+    if (point && event.target.contains(point.target)) cancelPoint();
     if (!pending || !event.target.contains(pending.anchor)) return;
     const { anchor, origin } = pending;
     const rect = anchor.getBoundingClientRect();
@@ -18519,7 +18916,7 @@ function mountMenus(page, signal, session, actions) {
     cancelHold();
     held = null;
     const row = event.target.closest(rails);
-    if (!narrow.matches || !row || row.id === 'thread-title' || row.id === 'window-actions' || !event.isPrimary || event.button) return;
+    if (!narrow.matches || !row || row.matches('button, .thread-title-button') || !event.isPrimary || event.button) return;
     const timer = win.setTimeout(() => {
       cancelHold();
       if (!row.isConnected || !narrow.matches) return;
@@ -18541,10 +18938,10 @@ function mountMenus(page, signal, session, actions) {
     }
     if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     const rail = event.target.closest(rails);
-    if (rail?.id === 'held-more' || rail?.id === 'window-actions') return open(event);
+    if (rail?.matches('[data-thread-choice]')) return open(event, rail.dataset.threadChoice);
+    if (rail?.matches('#thread-more, #held-more, #window-actions')) return open(event);
     if (!rail || !event.detail) return;
     if (event.target.closest('.rail-actions')) return open(event);
-    if (rail.id === 'thread-title' && event.clientX >= rail.getBoundingClientRect().right - 44) open(event);
   }, { signal, capture: true });
   // WebKit selects the word under a secondary press before contextmenu.
   // Respect an earlier selection, and leave native link and text tools alone.
@@ -18567,7 +18964,6 @@ function mountMenus(page, signal, session, actions) {
     const node = event.target;
     if (!node.matches(rails + ', .message-actions, .message-card') || node !== doc.activeElement) return;
     if (!event.altKey && (event.key === 'ContextMenu' || event.shiftKey && event.key === 'F10')) return open(event);
-    if (node.id === 'thread-title' && (event.key === 'Enter' || event.key === ' ')) return open(event);
     if (!node.matches('.message-card') || event.shiftKey) return;
     if (fileDossierKey(event)) return open(event, 'wiki');
     if (event.altKey) return;
@@ -20521,16 +20917,31 @@ function replyTarget(bootstrap, topicId, messageId) {
   };
 }
 
+function quoteText(writer, item, excerpt) {
+  const { field, editor } = writer;
+  if (field.readOnly || !excerpt.trim() || writer.target?.id !== item.id ||
+      !Number.isSafeInteger(item.revision) || item.revision < 1) return;
+  const source = { kind: 'message', id: item.id, revision: item.revision };
+  const prefix = !field.value || field.value.endsWith('\n\n') ? '' : field.value.endsWith('\n') ? '\n' : '\n\n';
+  const quote = excerpt.split('\n').map(line => '> ' + line).join('\n');
+  editor.edit({ quotes: [...editor.draft.quotes, { source, excerpt }] });
+  field.ownerDocument.getSelection()?.removeAllRanges();
+  field.focus({ preventScroll: true });
+  field.setRangeText(prefix + quote + '\n\n', field.value.length, field.value.length, 'end');
+  field.dispatchEvent(new Event('input', { bubbles: true }));
+}
+
 // Read exactly the addressed draft.
 // Session storage keeps only a pointer, never text, file data or credentials.
 async function mountReply(host, options) {
   const { journal, signal, refresh, messages, selection, newThread } = options;
-  const target = selection.id ? messages().get(selection.id) : null;
+  const target = options.quoteSwitch?.item ?? (selection.id ? messages().get(selection.id) : null);
   if (selection.id && !target) {
     selection.remember(null);
     throw Error('This reply target is unavailable. Reload to choose a new one.');
   }
   signal.throwIfAborted();
+  let installed = !options.quoteSwitch;
   let session, timer, busy = false, waitingForTab = false, composing = false, notice = '';
   const cancelSave = () => clearTimeout(timer);
   function schedule() {
@@ -20545,7 +20956,7 @@ async function mountReply(host, options) {
   signal.addEventListener('abort', () => {
     cancelSave();
     for (const upload of session?.uploads.aborters.values() ?? []) upload.abort();
-    setWriting(false);
+    if (installed) setWriting(false);
   }, { once: true });
 
   function published(_, item, timing) {
@@ -20619,6 +21030,10 @@ async function mountReply(host, options) {
   }
   const missingPictures = new Set();
   let pasteWarning = '';
+  if (options.quoteSwitch) {
+    if (heldWarning || pendingReply(editor) || editor.sendConflict || session.recovery || !options.quoteSwitch.install()) return;
+    installed = true;
+  }
   // Replacing a focused notice can clamp the page to a shorter layout
   // before the new field and its controls have been measured.
   const readingY = options.retrying && !newThread ? scrollY : null;
@@ -20965,7 +21380,7 @@ async function mountReply(host, options) {
       return false;
     }
   }
-  return Object.assign(keepReply, { target, journal, field, editor, host, save });
+  return Object.assign(keepReply, { target, journal, field, editor, host, save, failed });
 }
 
 // A thread can come home while the opener is unable to leave another
@@ -21154,6 +21569,10 @@ function mountWriting(host, { editor, replyEditor, ...options }, { write, publis
     if (retrying) retry.focus({ preventScroll: true });
   }
 
+  function confirmed(result) {
+    if (result?.answered_ask?.id === target && !creating) confirmAnswer?.(result);
+  }
+
   async function show(create, { initial, openingEditor, requested = target, retrying, recipient } = {}) {
     if (signal.aborted || switching || leaving || create && !canStart) return;
     // Close the full list through its own history entry before opening
@@ -21223,9 +21642,8 @@ function mountWriting(host, { editor, replyEditor, ...options }, { write, publis
       if (signal.aborted) return;
       keep = await mountReply(host, {
         ...options, journal, shortcut, retrying, signal: owner.signal,
-        confirmed(result) {
-          if (result?.answered_ask?.id === target && !creating) confirmAnswer?.(result);
-        },
+        confirmed,
+        // The opening's topic draft predates any edits made in this visit.
         editor: openingEditor,
         selection: create ? { remember() {} } : selection,
         newThread: create ? {
@@ -21305,6 +21723,52 @@ function mountWriting(host, { editor, replyEditor, ...options }, { write, publis
       // that is still waiting to find the original writer.
       if (creating || leaving || switching && keep || journal?.heldWriter || !keep && reloading()) return null;
       return { primary: keep, target };
+    },
+    async quote(item, excerpt) {
+      await settled;
+      if (switching || !keep || keep.field.readOnly) return;
+      const version = keep.editor.localVersion, revision = item.revision;
+      const current = () => {
+        const live = !signal.aborted && !leaving && !creating && messages().get(item.id);
+        return live && live.revision === revision && !live.removal && !live.withheld &&
+          !live.withdrawal && !live.whisper && !document.querySelector('dialog[open]') &&
+          !keep.field.readOnly && keep.editor.localVersion === version;
+      };
+      if (!current()) return;
+      if (item.id === target) return quoteText(keep, item, excerpt);
+
+      // Leave the original field usable until the new draft is ready. A
+      // stale destination or more typing during either wait cancels the switch.
+      switching = true;
+      const next = new AbortController();
+      try {
+        if (!await keep() || !current()) return;
+        const reply = await mountReply(host, {
+          ...options, journal, shortcut, confirmed, signal: AbortSignal.any([signal, next.signal]),
+          quoteSwitch: { item, install() {
+            if (!current()) return false;
+            owner.abort();
+            owner = next;
+            confirmAnswer = null;
+            target = selection.id = item.id;
+            return true;
+          } },
+        });
+        if (reply) {
+          keep = reply;
+          quoteText(keep, item, excerpt);
+        }
+      } catch (error) {
+        if (signal.aborted) return;
+        if (owner !== next) keep.failed(error);
+        else {
+          keep = null;
+          unavailable(error, false);
+        }
+      } finally {
+        if (owner !== next) next.abort();
+        switching = false;
+      }
     },
     async answer(id, done) {
       await settled;
@@ -21933,6 +22397,7 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed, sent
     confirmEdit: source => paging.confirmEdit(source),
   });
   const room = { ...session, topicId, refresh, refreshSaved, signal, place, more: menus.more,
+    quote: (item, excerpt) => writer?.quote(item, excerpt),
     messages: () => currentMessages, handoff: () => writer?.handoff(), get primary() { return writer?.primary(); } };
   const fold = mountFolds(messages, signal, room, topicId, place, menus, searchTarget);
   const paging = threadHistory({ fold, api, bootstrap, signal, topicId, messageId, topicOnly, place, host: messages, paint,
@@ -22343,4 +22808,4 @@ else connect({ timing: cold, token: document.querySelector('meta[name="aim-next-
   navigate(undefined, { transfer: session.windowView?.ticket });
 }).catch(expired);
 
-export { fileDigest as $, glyph as A, attemptOf as B, mayReact as C, reactionChips as D, label as E, rails as F, reactionsOf as G, thumbed as H, orderOf as I, arrangeItems as J, moved as K, toSave as L, same$1 as M, rememberReturn as N, openWindow as O, pendingReturn as P, hasMessageActions as Q, threadId as R, pagedThreads as S, readFailure as T, menuRouteHash as U, dossierMenuRoute as V, dayStart as W, nextDayStart as X, spokenTime as Y, imageTypes as Z, fileAttachmentType as _, askWords as a, shownTime as a0, writtenLink as a1, actorName as a2, mountMentions as a3, messagePreview as a4, watchDays as a5, initials as a6, faceTone as a7, actorChoice as a8, sourcePosition as a9, editorKey as aA, restoreEditor as aB, Editor as aC, EditorSession as aD, Uploads as aE, WaitingWrites as aF, isBusy as aG, SharedReadTiming as aH, unconfirmed as aI, timingCall as aJ, pngPicture as aK, shownSize as aL, fileSize as aM, fileGlyph as aN, afterPaint as aO, RuntimeAuthority as aP, actorId as aQ, nameForId as aR, rangeOf as aa, drawWords as ab, mountReply as ac, fenceOpen as ad, fenceEnd as ae, opaquePersonId as af, paintActorChoice as ag, appendOutside as ah, markSeatEnded as ai, sourceSpan as aj, atomicLinkSpan as ak, inlineSpanAt as al, listIndentColumns as am, hasBlockMarker as an, parseBlocks as ao, caretRangeOf as ap, cells as aq, paintEdges as ar, inheritSourceSpan as as, markSourceDecoration as at, drawnText as au, caretPosition as av, rejectedPaste as aw, WRITING_FIELDS as ax, RecoveryJournal as ay, imageBarrier as az, mountAsk as b, listLineParts as c, checkedView as d, editMark as e, formatWords as f, routeHref as g, linkNode as h, inlineWords as i, literalTextAt as j, mayAskForUpdate as k, laterMenu as l, messageDetails as m, editCaption as n, markTableCells as o, handOffLinks as p, quoteLinePrefix as q, reloader as r, formatNodes as s, timeNode as t, literalHTMLNodes as u, sliceFormattedText as v, pinKey as w, syncPins as x, pinHeading as y, pinUpdateButton as z };
+export { threadId as $, pinUpdateButton as A, glyph as B, tableSourceSpan as C, drawnText as D, drawnRevision as E, passageSpans as F, drawnDisplayRules as G, rangeOf as H, listItemSourceSpan as I, sourcePosition as J, copyDrawnPassage as K, attemptOf as L, mayReact as M, reactionChips as N, label as O, rails as P, reactionsOf as Q, thumbed as R, orderOf as S, arrangeItems as T, moved as U, toSave as V, same$1 as W, rememberReturn as X, openWindow as Y, pendingReturn as Z, hasMessageActions as _, askWords as a, pagedThreads as a0, readFailure as a1, menuRouteHash as a2, dossierMenuRoute as a3, dayStart as a4, nextDayStart as a5, spokenTime as a6, imageTypes as a7, fileAttachmentType as a8, fileDigest as a9, paintEdges as aA, inheritSourceSpan as aB, markSourceDecoration as aC, caretPosition as aD, rejectedPaste as aE, WRITING_FIELDS as aF, RecoveryJournal as aG, imageBarrier as aH, editorKey as aI, restoreEditor as aJ, Editor as aK, EditorSession as aL, Uploads as aM, WaitingWrites as aN, isBusy as aO, SharedReadTiming as aP, unconfirmed as aQ, timingCall as aR, pngPicture as aS, shownSize as aT, fileSize as aU, fileGlyph as aV, afterPaint as aW, RuntimeAuthority as aX, actorId as aY, nameForId as aZ, shownTime as aa, writtenLink as ab, actorName as ac, mountMentions as ad, messagePreview as ae, watchDays as af, initials as ag, faceTone as ah, actorChoice as ai, drawWords as aj, quoteText as ak, mountReply as al, fenceOpen as am, fenceEnd as an, opaquePersonId as ao, paintActorChoice as ap, appendOutside as aq, markSeatEnded as ar, sourceSpan as as, atomicLinkSpan as at, inlineSpanAt as au, listIndentColumns as av, hasBlockMarker as aw, parseBlocks as ax, caretRangeOf as ay, cells as az, mountAsk as b, listLineParts as c, checkedView as d, editMark as e, formatWords as f, routeHref as g, linkNode as h, inlineWords as i, literalTextAt as j, mayAskForUpdate as k, laterMenu as l, messageDetails as m, editCaption as n, markTableCells as o, handOffLinks as p, quoteLinePrefix as q, reloader as r, formatNodes as s, timeNode as t, literalHTMLNodes as u, sliceFormattedText as v, pinKey as w, syncPins as x, pinAttempt as y, pinHeading as z };

@@ -60,8 +60,10 @@ async function exercise(engine, browser, width) {
             return Response.json({ recorded: false, error: { code: 'FORBIDDEN' } }, { status: 403 });
           }
           if (window.failSummary) {
+            const status = window.failSummary;
             window.failSummary = false;
-            return Response.json({ recorded: false, error: { code: 'FORBIDDEN' } }, { status: 403 });
+            const code = status === 403 ? 'FORBIDDEN' : 'UNAVAILABLE';
+            return Response.json({ recorded: false, error: { code } }, { status });
           }
           if (window.holdSummary) await new Promise(resolve => { window.resumeSummary = resolve; });
         }
@@ -188,7 +190,8 @@ async function exercise(engine, browser, width) {
     await grouped('reload');
     const confirmed = await grouped('burst');
     const beforeFailure = await metrics();
-    await page.evaluate(() => { window.failSummary = true; });
+    // A temporary failure preserves the last good body, picker and focus.
+    await page.evaluate(() => { window.failSummary = 500; });
     await edit();
     await page.waitForFunction(n => window.probe.reads > n, beforeFailure.reads);
     await stable();
@@ -333,6 +336,18 @@ async function exercise(engine, browser, width) {
     await ready(cards.nth(5));
     await cards.nth(2).scrollIntoViewIfNeeded();
     await ready(cards.nth(2).filter({ hasText: 'Revised topic route' }));
+    // A current refusal must instead retire the cached gallery, rail and
+    // marks together. Only another good answer can bring the cards back.
+    await page.evaluate(() => {
+      window.failSummary = 403;
+      window.dispatchEvent(new CustomEvent('clew:pins', { detail: 'trail' }));
+    });
+    await cards.first().waitFor({ state: 'detached' });
+    assert.equal(await rows.count(), 0);
+    assert.equal(await find('.thread-pin').count(), 0);
+    await page.evaluate(() => window.dispatchEvent(new CustomEvent('clew:pins', { detail: 'trail' })));
+    await ready(cards.nth(5));
+    assert.equal(await rows.count(), 6);
     assert.deepEqual(errors, []);
     console.log(JSON.stringify({ engine: engine.name(), width, version: browser.version(), ...result, more: await metrics() }));
   } catch (error) {
