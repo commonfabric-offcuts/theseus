@@ -152,7 +152,7 @@ async function run(browser, width, surface, scenario) {
         // Resolve an earlier interrupted attempt as SEND_NOT_RECEIVED.
         // It stays first in the oldest-first list of unsent submissions.
         await interrupt(third);
-        await a.reload(true);
+        await a.reload();
         const resolved = a.wait('submission.resolve');
         await press(a.root.locator('[data-check]'));
         await resolved;
