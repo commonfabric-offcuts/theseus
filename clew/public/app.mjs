@@ -17865,6 +17865,185 @@ function mountCover(doc, signal, { api, bootstrap, refresh, place }) {
   };
 }
 
+// A clipped address can itself contain e.g. /[part](en)/. Find the
+// outer target still open on this line, then have the parser check it.
+function openTarget(body, end) {
+  const angled = body.lastIndexOf('](<', end - 3);
+  if (angled >= 0 && /^[^<>\r\n]*>?$/.test(body.slice(angled + 3, end))) return angled;
+  const open = [];
+  for (let i = body.lastIndexOf('\n', end - 1) + 1; i < end; i++) {
+    if (body[i] === '\\' && /[\\()]/.test(body[i + 1])) i++;
+    else if (/\s/.test(body[i])) open.length = 0;
+    else if (body[i] === '(') open.push(i);
+    else if (body[i] === ')') open.pop();
+  }
+  return (open.find(i => body[i - 1] === ']') ?? 0) - 1;
+}
+
+// Read the same Markdown as the message, including escaped brackets, code
+// and nested parentheses. Never resolve IDs or activate links in old text.
+function linkRanges(body, doc, clipped = []) {
+  const links = [];
+  if (!body.includes('](')) return links;
+  function read(words) {
+    if (!words.text.includes('](')) return;
+    inlineNodes(words, {
+      doc,
+      renderLink(doc, text, link, place) {
+        const node = place(doc.createElement('span'));
+        if (link.written) {
+          const { start, end } = sourceSpan(node);
+          links.push({ start, end, node });
+        }
+        return node;
+      },
+      linkLabelRanges(from, to) { links.at(-1).to = to; return true; },
+    });
+  }
+  function visit(blocks) {
+    for (const block of blocks) {
+      if (block.kind === 'code') continue;
+      if (block.blocks) visit(block.blocks);
+      else if (block.kind === 'list') block.items.forEach(item => read(item.words));
+      else if (block.kind === 'table') {
+        for (const row of [block.head, ...block.rows]) row.cells.forEach(read);
+      } else if (block.words) read(block.words);
+    }
+  }
+  visit(parseBlocks(body));
+  // A preview or a bounded cut can end before the closing parenthesis,
+  // even inside a nested or angle-wrapped address. Let the formatter
+  // check the opener with a complete inert target. Never paint the probe.
+  for (const end of clipped) {
+    const to = openTarget(body, end);
+    if (to < 0 || links.some(link => link.start <= to && to < link.end)) continue;
+    const probe = linkRanges(body.slice(0, to + 2) + '</>)', doc).at(-1);
+    if (probe?.to !== to) continue;
+    // An apparent inner link belongs to the unfinished address.
+    for (let i = links.length - 1; i >= 0; i--) {
+      if (links[i].start >= to && links[i].start < end) links.splice(i, 1);
+    }
+    links.push({ ...probe, end });
+  }
+  return links.sort((a, b) => a.start - b.start);
+}
+
+// Leave a slot for each UTF-16 unit, but count only the characters the
+// formatter drew inside links. A cut can split a bold or escaped label.
+function projected(body, links) {
+  const chars = body.split('');
+  function label(node) {
+    const words = sourceSpan(node)?.words;
+    if (words) {
+      for (let i = 0; i < words.text.length; i++) chars[words.pos(i)] = words.text[i];
+    } else for (const child of node.childNodes) label(child);
+  }
+  for (const { start, end, node } of links) {
+    chars.fill('', start, end);
+    label(node);
+  }
+  return {
+    run(start, end) {
+      while (start < end && !chars[start]?.trim()) start++;
+      while (end > start && !chars[end - 1]?.trim()) end--;
+      return { words: chars.slice(start, end).join(''), start, end };
+    },
+  };
+}
+
+function editWords(body, changes, doc, partial = false) {
+  if (!changes || Array.isArray(changes)) return changes;
+  const { cuts = [], added = [] } = changes;
+  if (!body.includes('[') && !cuts.some(cut => cut.words.includes('['))) return changes;
+
+  // A cut may consist solely of an ID in the middle of a destination.
+  // Put the bounded cuts back in context to find its enclosing link.
+  const runs = new Map(added.map(({ start, end }) => [start, { start, end, words: '' }]));
+  for (const { at, words } of cuts) runs.set(at, { start: at, end: runs.get(at)?.end ?? at, words });
+  const ordered = [...runs.values()].sort((a, b) => a.start - b.start);
+  const clipped = [];
+  let prior = '', cursor = 0;
+  for (const run of ordered) {
+    prior += body.slice(cursor, run.start);
+    // Core trims outer spaces. If only the target disappeared, the
+    // replacement can start after the space that followed the old link.
+    if (run.words.startsWith('(') && prior.trimEnd().endsWith(']')) prior = prior.trimEnd();
+    run.before = prior.length;
+    prior += run.words;
+    if (run.words.endsWith('…')) clipped.push(prior.length);
+    cursor = run.end;
+  }
+  prior += body.slice(cursor);
+  if (partial) clipped.push(prior.length);
+  const old = linkRanges(prior, doc, clipped);
+  const current = linkRanges(body, doc, partial ? [body.length] : []);
+  if (!old.length && !current.length) return changes;
+  const result = { ...changes, cuts: [], added: [] };
+  const was = projected(prior, old), now = projected(body, current);
+  // Swapping two destinations can move the same words between runs
+  // separated only by hidden URL text. Compare those as one visible edit.
+  // Keep the original boundaries for real edits. Core omits spaces at
+  // either end of a cut, so joining them can fuse separate words.
+  const groups = [];
+  for (const run of ordered) {
+    const last = groups.at(-1)?.at(-1);
+    if (!last || now.run(last.end, run.start).words ||
+        was.run(last.before + last.words.length, run.before).words) groups.push([]);
+    groups.at(-1).push(run);
+  }
+  const visible = groups.flatMap(group => {
+    if (group.length === 1) return group;
+    const first = group[0], last = group.at(-1);
+    return was.run(first.before, last.before + last.words.length).words ===
+      now.run(first.start, last.end).words ? [] : group;
+  });
+  for (const { start, end, before, words } of visible) {
+    const removed = was.run(before, before + words.length);
+    const replacement = now.run(start, end);
+    if (removed.words === replacement.words) continue;
+    // A clipped ID may no longer be a valid old destination. Its current
+    // position still proves a replacement confined to a target is hidden.
+    if (current.some(link => start > link.to && end < link.end) &&
+        !old.some(link => before >= link.to && before < link.end)) continue;
+    if (removed.words) {
+      const at = replacement.words ? replacement.start : start;
+      const link = current.find(link => link.start <= at && at < link.end);
+      const position = !link ? at : at < link.to ? link.start : link.end;
+      result.cuts.push({ at: position, words: removed.words });
+    }
+    if (replacement.words) result.added.push({ start: replacement.start, end: replacement.end });
+  }
+  return result;
+}
+
+// A named link is atomic for quotes. Give strike a mapped insertion point
+// outside the anchor even when it is the only word in the passage.
+function showEditWords(host, item) {
+  const doc = host.ownerDocument;
+  const changes = editWords(item.body, item.struck, doc, item.preview);
+  const gaps = [];
+  if (changes?.cuts?.length && item.body.includes('](')) {
+    const positions = new Set(changes.cuts.map(cut => cut.at));
+    for (const link of host.querySelectorAll('.words-link')) {
+      const span = sourceSpan(link);
+      if (!span?.atomic) continue;
+      if (positions.delete(span.start)) {
+        const gap = literalTextAt(doc, ' ', span.start);
+        link.before(gap);
+        gaps.push({ gap, at: span.start });
+      }
+      if (positions.delete(span.end)) {
+        const gap = literalTextAt(doc, ' ', span.end - 1);
+        link.after(gap);
+        gaps.push({ gap, at: span.end });
+      }
+    }
+  }
+  strike(host, changes);
+  for (const { gap, at } of gaps) markSourceDecoration(gap, at);
+  mark(host, changes?.added);
+}
+
 function fileGlyph(doc) {
   const ns = 'http://www.w3.org/2000/svg';
   const icon = doc.createElementNS(ns, 'svg'), path = doc.createElementNS(ns, 'path');
@@ -18436,13 +18615,14 @@ function paint(host, item, session, showChanges) {
   }
   const options = {
     replyBasis: item.reply_basis, agentReply: item.author_kind === 'agent', copyFences: true,
-    struck: item.struck, showChanges, images: { of: lineImage, node: picture },
+    images: { of: lineImage, node: picture },
     afterDraw() {
       if (signal?.aborted) return;
       // Paint on the bubble itself. Its opaque background would hide
       // the shared painter’s default field on the enclosing card.
       host.toggleAttribute('data-designed-words', !item.preview);
       host.dataset.revision = item.revision;
+      if (showChanges) showEditWords(host, item);
       spacePassages(host);
       if (item.body?.includes('?')) handOffLinks(host);
       for (const file of pictures.values()) if (!used.has(file.id)) host.append(picture(file));
@@ -23997,4 +24177,4 @@ else connect({ timing: cold, token: document.querySelector('meta[name="aim-next-
   navigate(undefined, { transfer: session.windowView?.ticket });
 }).catch(expired);
 
-export { hasMessageActions as $, pinUpdateButton as A, glyph as B, tableSourceSpan as C, drawnText as D, drawnRevision as E, passageSpans as F, drawnDisplayRules as G, rangeOf as H, listItemSourceSpan as I, sourcePosition as J, copyDrawnPassage as K, attemptOf as L, mayReact as M, reactionChips as N, label as O, pieceFailed as P, rails as Q, reactionsOf as R, thumbed as S, orderOf as T, arrangeItems as U, moved as V, toSave as W, same$1 as X, rememberReturn as Y, openWindow as Z, pendingReturn as _, askWords as a, threadId as a0, pagedThreads as a1, readFailure as a2, menuRouteHash as a3, dossierMenuRoute as a4, dayStart as a5, nextDayStart as a6, spokenTime as a7, imageTypes as a8, fileAttachmentType as a9, cells as aA, paintEdges as aB, inheritSourceSpan as aC, markSourceDecoration as aD, caretPosition as aE, rejectedPaste as aF, WRITING_FIELDS as aG, RecoveryJournal as aH, imageBarrier as aI, editorKey as aJ, restoreEditor as aK, Editor as aL, EditorSession as aM, Uploads as aN, WaitingWrites as aO, isBusy as aP, SharedReadTiming as aQ, unconfirmed as aR, timingCall as aS, pngPicture as aT, shownSize as aU, fileSize as aV, fileGlyph as aW, afterPaint as aX, RuntimeAuthority as aY, actorId as aZ, nameForId as a_, fileDigest as aa, shownTime as ab, writtenLink as ac, actorName as ad, mountMentions as ae, messagePreview as af, watchDays as ag, initials as ah, faceTone as ai, actorChoice as aj, drawWords as ak, quoteText as al, mountReply as am, fenceOpen as an, fenceEnd as ao, opaquePersonId as ap, paintActorChoice as aq, appendOutside as ar, markSeatEnded as as, sourceSpan as at, atomicLinkSpan as au, inlineSpanAt as av, listIndentColumns as aw, hasBlockMarker as ax, parseBlocks as ay, caretRangeOf as az, mountAsk as b, laterMenu as c, checkedView as d, editMark as e, formatWords as f, routeHref as g, linkNode as h, inlineWords as i, literalTextAt as j, mayAskForUpdate as k, listLineParts as l, messageDetails as m, editCaption as n, markTableCells as o, handOffLinks as p, quoteLinePrefix as q, reloader as r, formatNodes as s, timeNode as t, literalHTMLNodes as u, sliceFormattedText as v, pinKey as w, syncPins as x, pinAttempt as y, pinHeading as z };
+export { pendingReturn as $, pinHeading as A, pinUpdateButton as B, glyph as C, tableSourceSpan as D, drawnText as E, drawnRevision as F, passageSpans as G, drawnDisplayRules as H, rangeOf as I, listItemSourceSpan as J, sourcePosition as K, copyDrawnPassage as L, attemptOf as M, mayReact as N, reactionChips as O, label as P, pieceFailed as Q, rails as R, reactionsOf as S, thumbed as T, orderOf as U, arrangeItems as V, moved as W, toSave as X, same$1 as Y, rememberReturn as Z, openWindow as _, askWords as a, nameForId as a$, hasMessageActions as a0, threadId as a1, pagedThreads as a2, readFailure as a3, menuRouteHash as a4, dossierMenuRoute as a5, dayStart as a6, nextDayStart as a7, spokenTime as a8, imageTypes as a9, caretRangeOf as aA, cells as aB, paintEdges as aC, inheritSourceSpan as aD, markSourceDecoration as aE, caretPosition as aF, rejectedPaste as aG, WRITING_FIELDS as aH, RecoveryJournal as aI, imageBarrier as aJ, editorKey as aK, restoreEditor as aL, Editor as aM, EditorSession as aN, Uploads as aO, WaitingWrites as aP, isBusy as aQ, SharedReadTiming as aR, unconfirmed as aS, timingCall as aT, pngPicture as aU, shownSize as aV, fileSize as aW, fileGlyph as aX, afterPaint as aY, RuntimeAuthority as aZ, actorId as a_, fileAttachmentType as aa, fileDigest as ab, shownTime as ac, writtenLink as ad, actorName as ae, mountMentions as af, messagePreview as ag, watchDays as ah, initials as ai, faceTone as aj, actorChoice as ak, drawWords as al, quoteText as am, mountReply as an, fenceOpen as ao, fenceEnd as ap, opaquePersonId as aq, paintActorChoice as ar, appendOutside as as, markSeatEnded as at, sourceSpan as au, atomicLinkSpan as av, inlineSpanAt as aw, listIndentColumns as ax, hasBlockMarker as ay, parseBlocks as az, mountAsk as b, laterMenu as c, checkedView as d, editMark as e, formatWords as f, routeHref as g, linkNode as h, inlineWords as i, literalTextAt as j, mayAskForUpdate as k, listLineParts as l, messageDetails as m, editCaption as n, markTableCells as o, handOffLinks as p, quoteLinePrefix as q, reloader as r, showEditWords as s, timeNode as t, formatNodes as u, literalHTMLNodes as v, sliceFormattedText as w, pinKey as x, syncPins as y, pinAttempt as z };
