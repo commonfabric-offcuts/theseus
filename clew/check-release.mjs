@@ -335,27 +335,36 @@ try {
   assert.match(board.origin, /^http:\/\/127\.0\.0\.1:\d+$/);
   assert.match(board.instance, /^synthetic-/);
   assert.notEqual(board.before, board.after);
-  for (const engine of [chromium, webkit]) {
-    const browser = await engine.launch(engine === chromium ? { executablePath: AIM_CHROME } : {});
-    try {
-      for (const width of [1280, 390]) {
-        if (process.env.CLEW_WIDTH && Number(process.env.CLEW_WIDTH) !== width) continue;
-        const names = process.env.CLEW_CASES?.split(',') ?? (CLEW_CONTROL ? ['Team', 'Knowledge'] : Object.keys(views));
-        if (!CLEW_CONTROL && names.includes('Team')) {
-          for (const drop of ['', 'app.mjs', 'reply.css']) await checkReload(browser, width, drop);
+  const names = process.env.CLEW_CASES?.split(',') ?? (CLEW_CONTROL ? ['Team', 'Knowledge'] : Object.keys(views));
+  async function walk(check) {
+    for (const engine of [chromium, webkit]) {
+      const browser = await engine.launch(engine === chromium ? { executablePath: AIM_CHROME } : {});
+      try {
+        for (const width of [1280, 390]) {
+          if (process.env.CLEW_WIDTH && Number(process.env.CLEW_WIDTH) !== width) continue;
+          await check(browser, width);
         }
-        for (const name of names) {
-          const modes = ['early'];
-          if (!CLEW_CONTROL) modes.push('warm');
-          if (!CLEW_CONTROL && name === 'For you') modes.push('superseded', 'repeat');
-          if (!CLEW_CONTROL && ['Team', 'Pinned'].includes(name)) modes.push('transient');
-          for (const mode of modes) {
-            try { await exercise(browser, engine.name(), width, mode, name); }
-            catch (error) { console.error(error.stack); process.exitCode = 1; }
-          }
-        }
+      } finally { await browser.close(); }
+    }
+  }
+  await walk(async (browser, width) => {
+    for (const name of names) {
+      const modes = ['early'];
+      if (!CLEW_CONTROL) modes.push('warm');
+      if (!CLEW_CONTROL && name === 'For you') modes.push('superseded', 'repeat');
+      if (!CLEW_CONTROL && ['Team', 'Pinned'].includes(name)) modes.push('transient');
+      for (const mode of modes) {
+        try { await exercise(browser, browser.browserType().name(), width, mode, name); }
+        catch (error) { console.error(error.stack); process.exitCode = 1; }
       }
-    } finally { await browser.close(); }
+    }
+  });
+  // Sending adds replies to the shared thread. Keep the original cards in
+  // the opening window until every existing exercise has used them.
+  if (!CLEW_CONTROL && names.includes('Team')) {
+    await walk(async (browser, width) => {
+      for (const drop of ['', 'app.mjs', 'reply.css']) await checkReload(browser, width, drop);
+    });
   }
 } finally {
   if (!host.stdin.destroyed) host.stdin.end('stop\n');
