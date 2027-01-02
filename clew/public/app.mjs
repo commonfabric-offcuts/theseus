@@ -8,17 +8,42 @@ const pieces = [
   'menus.mjs', 'room-edit.mjs', 'create.mjs', 'thread-overview.mjs', 'summary.mjs', 'emoji-picker-data.mjs',
 ]);
 
+function hint(doc, file) {
+  const link = doc.createElement('link');
+  link.rel = file.endsWith('.css') ? 'preload' : 'modulepreload';
+  if (link.rel === 'preload') link.as = 'style';
+  link.setAttribute('fetchpriority', 'low');
+  link.href = new URL(file, import.meta.url).href;
+  return link;
+}
+
+// Match the requests in Clew's document. A plain fetch can leave WebKit
+// downloading the same bytes again on Reload. Never execute the next app
+// or apply its styles to this page, and never wait for hints before leaving.
+function warmRelease(doc, stamp, signal) {
+  if (typeof stamp !== 'string' || !/^[0-9a-f]{20}$/.test(stamp)) return;
+  for (const file of ['app.mjs', 'clew.css', 'messages.css', 'reply.css', 'topics.css', 'ask.css']) {
+    const link = hint(doc, '/b/' + stamp + '/' + file);
+    link.onload = () => link.remove();
+    link.onerror = () => {
+      link.remove();
+      // WebKit can reuse a failed hint on Reload, leaving a dead script
+      // or an empty stylesheet. Bypass that entry once, even if the file
+      // is still unavailable. The next navigation can then fetch normally.
+      void fetch(link.href, { cache: 'reload', priority: 'low', mode: 'same-origin',
+        redirect: 'error', signal }).catch(() => {});
+    };
+    doc.head.append(link);
+  }
+}
+
 let warming;
 function warmPieces(doc, signal) {
   if (warming) return warming;
   return warming = (async () => {
     for (const file of pieces) {
       if (signal.aborted) break;
-      const link = doc.createElement('link');
-      link.rel = file.endsWith('.css') ? 'preload' : 'modulepreload';
-      if (link.rel === 'preload') link.as = 'style';
-      link.setAttribute('fetchpriority', 'low');
-      link.href = new URL(file, import.meta.url).href;
+      const link = hint(doc, file);
       const ok = await new Promise(resolve => {
         link.onload = () => resolve(true);
         link.onerror = () => resolve(false);
@@ -7238,12 +7263,19 @@ async function connect({ token, signal, refresh, reading, expired, cover, reconn
   }
   // A people session can confirm the same token on a different build.
   // Only use a stamp after the shared identity check succeeds.
-  let live, generation = 0, confirmed = bootstrap.clew_build;
+  let live, generation = 0, confirmed;
+  function confirmBuild(stamp) {
+    if (confirmed === stamp) return;
+    confirmed = stamp;
+    if (!build || stamp === build || signal.aborted) return;
+    try { warmRelease(document, stamp, signal); } catch { /* Cache hints cannot block session recovery. */ }
+  }
+  confirmBuild(bootstrap.clew_build);
   class ClewRenewal extends SessionRenewal {
     confirm(answer, token, change) {
       const result = super.confirm(answer, token, change);
       if (result === 'current') api.adoptReadFormats(answer);
-      if (result) confirmed = answer.clew_build;
+      if (result) confirmBuild(answer.clew_build);
       return result;
     }
   }

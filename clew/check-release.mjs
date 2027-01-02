@@ -13,13 +13,17 @@ const { AIM_CHROME, AIM_PLAYWRIGHT_CORE, CLEW_PICTURES, CLEW_CONTROL } = process
 assert(fixture && scratch && AIM_PLAYWRIGHT_CORE && AIM_CHROME?.endsWith('/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing'));
 const { chromium, webkit } = createRequire(import.meta.url)(AIM_PLAYWRIGHT_CORE);
 
-function beforeOpening(hold) {
+function beforeOpening({ hold, holdStamp, missing }) {
+  if (missing) {
+    const entries = performance.getEntriesByName.bind(performance);
+    performance.getEntriesByName = (url, type) => url === missing ? [] : entries(url, type);
+  }
   const append = document.head?.append ?? Element.prototype.append;
   const test = window.hints = { started: [], done: [], failure: [], max: 0, active: 0 };
   Element.prototype.append = function(...nodes) {
     const [link] = nodes;
     if (this === document.head && link instanceof HTMLLinkElement && ['modulepreload', 'preload'].includes(link.rel)) {
-      if (hold) return;
+      if (hold || (holdStamp && link.href.includes('/b/' + holdStamp + '/'))) return;
       test.started.push({ name: link.href.split('/').at(-1), rel: link.rel, as: link.as,
         priority: link.getAttribute('fetchpriority'), ready: !!document.querySelector('#reply[data-journal=ready]'),
         painted: !!document.querySelector('#messages .message-card')?.getClientRects().length });
@@ -70,7 +74,7 @@ async function exercise(browser, engine, width, mode, name) {
   page.on('response', response => { if (response.status() === 404) rejected.push(response.url()); });
   try {
     await change('before');
-    await page.addInitScript(beforeOpening, mode !== 'warm');
+    await page.addInitScript(beforeOpening, { hold: mode !== 'warm' });
     await page.goto(board.origin + '/clew/?topic=orchard&message=' + board.thread);
     await ready.waitFor({ state: 'attached' });
     await get('#outline [data-topic-id=orchard]').waitFor({ state: 'attached' });
@@ -247,6 +251,75 @@ async function exercise(browser, engine, width, mode, name) {
   } finally { await page.close(); }
 }
 
+// Refuse the new app on exactly one side of Reload. A successful warm-up
+// must work without the server, and a failed one must allow a normal request.
+async function checkReload(browser, width, drop) {
+  const phone = width === 390, errors = [], sends = [];
+  const page = await browser.newPage({ viewport: { width, height: phone ? 844 : 960 }, isMobile: phone, hasTouch: phone });
+  page.setDefaultTimeout(6000);
+  const press = node => phone ? node.tap() : node.click();
+  const app = board.origin + '/b/' + board.after + '/app.mjs';
+  const ready = page.locator('#reply[data-journal=ready] textarea');
+  const appFailed = drop === 'app.mjs';
+  const draft = ['Recovered draft', browser.browserType().name(), width, drop].join(' ').trim();
+  page.on('pageerror', error => errors.push(error.message));
+  page.on('request', request => {
+    if (request.url() === board.origin + '/api/command' && request.postDataJSON().kind === 'message.send') sends.push(request);
+  });
+  async function opening(navigate, stamp) {
+    const [response] = await Promise.all([page.waitForResponse(r => r.url() === board.origin + '/api/command' &&
+      r.request().postDataJSON().args?.records?.some(row => row.kind === 'topic_open' && row.opening === 'cold')), navigate()]);
+    assert.equal((await response.json()).status, 'committed');
+    const row = response.request().postDataJSON().args.records.find(row => row.kind === 'topic_open');
+    assert.equal(row.startup.build, stamp);
+    return row.startup.app.transfer_bytes;
+  }
+  try {
+    await change('before');
+    // Keep the old lazy pieces cold. In one trial also remove the old
+    // script's timing entry, without hiding the one on the next load.
+    await page.addInitScript(beforeOpening, { holdStamp: board.before,
+      missing: appFailed ? board.origin + '/b/' + board.before + '/app.mjs' : null });
+    const first = await opening(() => page.goto(board.origin + '/clew/?topic=orchard&message=' + board.thread), board.before);
+    if (appFailed) assert.equal(first, null);
+    else assert(first > 0);
+    const assets = await page.evaluate(() => ['app.mjs', ...Array.from(document.querySelectorAll(
+      'head link[rel=stylesheet]'), link => link.href.split('/').at(-1))]);
+    await ready.fill(draft);
+    await change(drop ? 'after ' + drop : 'after');
+    await press(page.locator(views.Team[0]));
+    const reload = page.locator('.piece-failure').getByRole('button', { name: 'Reload' });
+    await reload.waitFor();
+    await page.waitForFunction(n => hints.done.length + hints.failure.length >= n, assets.length);
+    const hints = await page.evaluate(() => window.hints);
+    assert.deepEqual(hints.failure, drop ? [new URL(drop, app).href] : []);
+    assert.deepEqual([...hints.done, ...hints.failure].sort(), assets.map(file => new URL(file, app).href).sort());
+    assert.equal(hints.started.length, assets.length);
+    assert(hints.started.every(h => h.priority === 'low' &&
+      (h.name === 'app.mjs' ? h.rel === 'modulepreload' : h.rel === 'preload' && h.as === 'style')));
+    assert(await page.locator('#load-error').isHidden());
+    await change(appFailed ? 'after' : 'after app.mjs');
+    const next = await opening(() => press(reload), board.after);
+    if (appFailed) assert(next > 0);
+    else assert.equal(next, 0);
+    await page.locator(views.Team[1]).waitFor();
+    assert(await page.evaluate(() => [...document.styleSheets].some(sheet =>
+      sheet.href?.endsWith('/reply.css') && sheet.cssRules.length > 0)));
+    await press(page.locator('#team-list .open-feed'));
+    assert.equal(await ready.inputValue(), draft);
+    assert.equal(sends.length, 0);
+    if (drop) {
+      await ready.press('Meta+Enter');
+      await page.locator('#messages .message-words').getByText(draft, { exact: true }).waitFor();
+      assert.equal(sends.length, 1);
+      const receipt = await sends[0].response();
+      assert.equal((await receipt.json()).status, 'committed');
+    }
+    assert.deepEqual(errors, []);
+    console.log(JSON.stringify({ engine: browser.browserType().name(), width, mode: 'prefetch', drop, first, next, sends: sends.length }));
+  } finally { await page.close(); }
+}
+
 const host = spawn('/usr/bin/python3', ['-IB', fileURLToPath(new URL('./check-release.py', import.meta.url)),
   fixture, checkout, scratch], { stdio: ['pipe', 'pipe', 'inherit'] });
 const exited = once(host, 'exit');
@@ -268,6 +341,9 @@ try {
       for (const width of [1280, 390]) {
         if (process.env.CLEW_WIDTH && Number(process.env.CLEW_WIDTH) !== width) continue;
         const names = process.env.CLEW_CASES?.split(',') ?? (CLEW_CONTROL ? ['Team', 'Knowledge'] : Object.keys(views));
+        if (!CLEW_CONTROL && names.includes('Team')) {
+          for (const drop of ['', 'app.mjs', 'reply.css']) await checkReload(browser, width, drop);
+        }
         for (const name of names) {
           const modes = ['early'];
           if (!CLEW_CONTROL) modes.push('warm');
