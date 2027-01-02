@@ -217,9 +217,60 @@ class WorkerProtocol(unittest.TestCase):
         self.assertGreaterEqual(self.guards.call_count, 4)
         from io import BytesIO
         for bad in (self.request[:-1], self.request + b"junk",
-                    self.request.replace(b"--test-reporter=tap", b"--test-reporter=dot")):
+                    self.request.replace(b'"suite":[', b'"suite":[1,')):
             with self.assertRaises(ValueError):
                 self.host.request(BytesIO(bad))
+
+    def test_changed_command_is_refused_before_start_and_bound_to_the_same_job(self):
+        from unittest.mock import patch
+
+        def older_kit(profile, request, output, deadline):
+            changed = request.replace(b"--test-reporter=tap", b"--test-reporter=dot")
+            self.exchange(profile, changed, output, deadline)
+
+        with patch.object(self.client, "exchange", older_kit):
+            with self.assertRaisesRegex(receipts.Unavailable, "tools"):
+                self.run_side()
+        self.assertFalse(self.starts)
+
+    def test_missing_tool_or_git_timeout_before_start_allows_local_execution(self):
+        from unittest.mock import patch
+        import subprocess
+        timeout = subprocess.TimeoutExpired(["git"], 1)
+        with patch.object(self.client, "exchange") as send:
+            with patch.object(self.client, "git", side_effect=timeout):
+                with self.assertRaisesRegex(receipts.Unavailable, "deadline"):
+                    self.run_side()
+            with patch.object(self.client, "digest", side_effect=FileNotFoundError()):
+                with self.assertRaisesRegex(receipts.Unavailable, "preflight"):
+                    self.run_side()
+            send.assert_not_called()
+        with patch.object(self.host, "prepare", side_effect=timeout):
+            with self.assertRaisesRegex(receipts.Unavailable, "deadline"):
+                self.run_side()
+        self.profile.tool_pins = {self.root / "removed-tool": "e" * 64}
+        with self.assertRaisesRegex(receipts.Unavailable, "preflight"):
+            self.run_side()
+        self.assertFalse(self.starts)
+        self.assertFalse((self.out / "carry.exit").exists())
+
+    def test_no_operational_fallback_on_fault_after_start(self):
+        from unittest.mock import patch
+        import subprocess
+        with patch.object(self.host.evidence, "reply", side_effect=subprocess.TimeoutExpired(["git"], 1)):
+            with self.assertRaises(subprocess.TimeoutExpired):
+                self.run_side()
+        self.assertEqual(len(self.starts), 1)
+        self.assertTrue(self.closed)
+        self.assertFalse((self.out / "carry.exit").exists())
+
+    def test_dirty_source_must_stop_before_exchange(self):
+        from unittest.mock import patch
+        (self.source / "fixture").write_text("changed")
+        with patch.object(self.client, "exchange") as send:
+            with self.assertRaisesRegex(ValueError, "dirty"):
+                self.run_side()
+            send.assert_not_called()
 
     def test_source_change_is_a_hard_refusal(self):
         self.tree = "0" * 40
@@ -307,6 +358,9 @@ class HostAdmission(unittest.TestCase):
             self.assertEqual(argv[-1], "commonfabric@fixture.invalid")
             self.assertIn("-oStrictHostKeyChecking=yes", argv)
             self.assertIn("-oClearAllForwardings=yes", argv)
+            self.assertIn("-oServerAliveInterval=5", argv)
+            self.assertIn("-oServerAliveCountMax=3", argv)
+            self.assertEqual(client.TIME_LIMIT, 120)
             self.assertIn("-oUserKnownHostsFile=pinned", argv)
             self.assertEqual(run.call_args.kwargs["env"], client.BASIC)
             run.side_effect = client.subprocess.TimeoutExpired(argv, 1)

@@ -89,7 +89,10 @@ comparisons always run here. Worker output never enters the local cache.
 
 A busy or unreachable worker, owner activity, unreadable idle time, a hold,
 insufficient disk, a deadline without evidence or a failed preflight
-returns the job to the build Mac. A partial result, incorrect binding,
+returns the job to the build Mac. The worker attempt has a 120-second
+deadline. SSH checks a silent connection every five seconds and gives up
+after three unanswered probes. Only a busy slot warrants trying the worker
+again for the second tree. A partial result, incorrect binding,
 invalid receipt or surviving descendant stops the comparison. Keep the
 request and reply in the attempt folder for diagnosis.
 
@@ -104,6 +107,19 @@ receipt against the test children. It must stop the entire job, including
 detached descendants, on cancellation or disconnection. It must verify
 these limits for every run. The existing shared preview environment
 cannot meet this contract.
+
+Keep verified worker results in a separate cache before enabling this path.
+Key it by the existing suite binding plus the host identity, pinned tools and
+isolation policy. Recheck the saved receipt and its source before reuse so
+a landing can reuse the preflight result without repeating the suite.
+Confirm differences involving a worker locally before deciding the gate.
+When the two sides ran on different Macs, repeat the worker side on the
+build Mac even if the failures appear to match.
+
+The unchanged suite must retain access to the system Python lookup cache
+inside the isolated job. The earlier sandbox trial added 54 failures without
+that access. Resolve this in the supervisor or obtain separate approval for
+a change to the release command.
 
 Keep the worker unavailable until Tony Hands and Audit verify the boundary,
 including denial probes, interruption by input, connection loss and low

@@ -125,7 +125,7 @@ def compare_shadows(pairs):
 # A single line specifies the exact lengths of three binary captures. Never
 # extract a remote archive or accept a filename chosen by a worker.
 MAX_HEADER = 256 * 1024
-REFUSALS = frozenset(("busy", "held", "active", "idle-unknown", "disk", "tools", "isolation", "deadline"))
+REFUSALS = frozenset(("busy", "held", "active", "idle-unknown", "disk", "tools", "isolation", "deadline", "preflight"))
 
 
 class Unavailable(Exception):

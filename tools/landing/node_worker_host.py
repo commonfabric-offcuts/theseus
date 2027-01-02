@@ -6,7 +6,7 @@ SSH client nor the source tree supplies a command, environment, path or policy.
 """
 from __future__ import annotations
 
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 import fcntl
 from hashlib import sha256
 import os
@@ -37,7 +37,8 @@ def request(stream):
     evidence.require(len(line) <= evidence.MAX_HEADER and line.endswith(b"\n"), "invalid Node request")
     job = evidence.parse(line)
     evidence.require(isinstance(job, dict) and set(job) == FIELDS and job["host"] == "worker"
-                     and job["side"] in ("carry", "live") and job["suite"] == client.RELEASE_ARGS, "unknown Node job")
+                     and job["side"] in ("carry", "live") and isinstance(job["suite"], list)
+                     and all(isinstance(arg, str) for arg in job["suite"]), "unknown Node job")
     for length, keys in ((32, ("job",)), (40, ("tree", "head")), (64, ("policy", "node_sha256", "pack_sha256"))):
         for key in keys:
             value = job[key]
@@ -108,19 +109,23 @@ def prepare(root, job, data, deadline):
 def run(profile, job, data, deadline):
     if profile is None or profile.policy_sha256 != job["policy"]:
         raise evidence.Unavailable("isolation")
-    with reserve(profile, deadline) as directory:
-        source, protected, scratch = (directory / name for name in ("source", "protected", "scratch"))
-        for path in (source, protected, scratch):
-            path.mkdir(mode=0o700)
-        if (profile.version != job["node_version"] or profile.node_sha256 != job["node_sha256"]
-                or client.digest(profile.node) != profile.node_sha256
-                or any(client.digest(path) != pin for path, pin in profile.tool_pins.items())):
-            raise evidence.Unavailable("tools")
-        paths = prepare(source, job, data, deadline)
-        guard(profile.root, deadline)
-        # The supervisor owns the network namespace and protects the event
-        # destination from test children. Never launch Node directly here.
-        with profile.isolate(job["job"], source, scratch, protected, deadline) as sandbox:
+    if job["suite"] != client.RELEASE_ARGS:
+        raise evidence.Unavailable("tools")
+    with ExitStack() as resources, ExitStack() as execution:
+        with client.preflight():
+            directory = resources.enter_context(reserve(profile, deadline))
+            source, protected, scratch = (directory / name for name in ("source", "protected", "scratch"))
+            for path in (source, protected, scratch):
+                path.mkdir(mode=0o700)
+            if (profile.version != job["node_version"] or profile.node_sha256 != job["node_sha256"]
+                    or client.digest(profile.node) != profile.node_sha256
+                    or any(client.digest(path) != pin for path, pin in profile.tool_pins.items())):
+                raise evidence.Unavailable("tools")
+            paths = prepare(source, job, data, deadline)
+            guard(profile.root, deadline)
+            # Keep the supervisor alive through the entire run. Its exit must
+            # destroy the isolated job on cancellation, disconnection or error.
+            sandbox = execution.enter_context(profile.isolate(job["job"], source, scratch, protected, deadline))
             if sandbox.limits() != {key: True for key in LIMITS}:
                 raise evidence.Unavailable("isolation")
             args = ["/usr/bin/nice", "-n", "15", str(profile.node), *client.FLAGS[:-1],
@@ -128,19 +133,17 @@ def run(profile, job, data, deadline):
             env = dict(client.BASIC, HOME=str(scratch), TMPDIR=str(scratch) + "/",
                        PATH=str(profile.node.parent) + ":" + client.BASIC["PATH"])
             guard(profile.root, deadline)
-            with (protected / "tap").open("xb") as tap:
-                process = sandbox.start(args, cwd=source, env=env, stdin=subprocess.DEVNULL,
-                                        stdout=tap, stderr=subprocess.STDOUT)
-                while process.poll() is None:
-                    guard(profile.root, deadline)
-                    time.sleep(0.5)
+            tap = execution.enter_context((protected / "tap").open("xb"))
+        process = sandbox.start(args, cwd=source, env=env, stdin=subprocess.DEVNULL,
+                                stdout=tap, stderr=subprocess.STDOUT)
+        while process.poll() is None:
             guard(profile.root, deadline)
-            evidence.require(sandbox.drained(), "test descendants remain")
-            status = process.returncode
-        # The supervisor's context exit must also destroy the entire isolated
-        # job on deadline, owner input, disconnection or any other exception.
+            time.sleep(0.5)
+        guard(profile.root, deadline)
+        evidence.require(sandbox.drained(), "test descendants remain")
+        execution.close()
         client.check_source(source, deadline, job["head"], job["tree"])
-        (protected / "exit").write_text(str(status) + "\n")
+        (protected / "exit").write_text(str(process.returncode) + "\n")
         return evidence.reply(protected, job)
 
 

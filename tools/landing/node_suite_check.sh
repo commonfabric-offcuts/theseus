@@ -104,6 +104,7 @@ cache() {
     "$suite_node" "$suite_version" "$suite_command" "${4:-}"
 }
 
+worker_refusal=
 run_side() {
   local tag="$1" dir="$2" tree="$3" head="$4" clean=no detail result rc worker=local-only verified=no
   rm -f "$OUT/$tag.worker.json" || return 2
@@ -126,12 +127,15 @@ run_side() {
   rm -f "$OUT/$tag.events.jsonl" || return 2
   # Only a clean release cache miss can leave this machine. The guarded
   # launcher returns 75 for unavailability and refuses any invalid evidence.
-  if [ "$clean" = yes ] && [ -n "$SPEC" ]; then
+  if [ -n "$worker_refusal" ]; then
+    worker=$worker_refusal
+  elif [ "$clean" = yes ] && [ -n "$SPEC" ]; then
     worker=$(/usr/bin/python3 -IB "$K/node_worker.py" "$dir" "$OUT" "$tag" "$head" "$tree" \
       "$suite_node" "$suite_version" "${release_args[@]}")
     case $? in
       0) verified=yes ;;
-      75) : ;;
+      75) # Only a transient slot conflict merits trying the other side.
+          [ "$worker" = busy ] || worker_refusal=$worker ;;
       *) echo "$tag worker comparison refused"; return 2 ;;
     esac
   fi

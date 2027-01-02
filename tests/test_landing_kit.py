@@ -1399,6 +1399,22 @@ class NodeSuite(Seat):
         binding = (self.root / 'out' / 'binding.txt').read_text()
         self.assertEqual(binding.count('host build source fresh worker busy'), 2)
 
+    def test_unreachable_worker_is_only_tried_once_for_the_comparison(self):
+        carry, live = self.trees('true')
+        self.watch_node()
+        (self.kit / 'node_worker.py').write_text("""
+from pathlib import Path
+import sys
+(Path(sys.argv[2]) / "first-attempt").touch(exist_ok=False)
+print("unreachable")
+raise SystemExit(75)
+""")
+        result = self.check(carry, live)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.calls.read_text().splitlines(), ['run', 'run'])
+        binding = (self.root / 'out' / 'binding.txt').read_text()
+        self.assertEqual(binding.count('host build source fresh worker unreachable'), 2)
+
     def test_worker_results_run_the_same_local_checks_and_never_fill_the_cache(self):
         # Simulate a verified response at the trusted kit boundary. Use the
         # real Node executable to create the three files in the disposable kit.

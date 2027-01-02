@@ -5,6 +5,7 @@ variable cannot choose an endpoint or enable it. Keep diagnostics local.
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
 from hashlib import sha256
 import os
 from pathlib import Path
@@ -24,7 +25,7 @@ from tools.landing import node_worker_receipts as evidence
 APPROVED_WORKER = None
 HISTORICAL = "c1ac9d303d07e305ce421a503681127a9382a9e3"
 HISTORICAL_TREE = "1066edcc588668cb49993be3310144000b3ae96a"
-TIME_LIMIT = 360
+TIME_LIMIT = 120
 MAX_PACK = 256 * 1024 * 1024
 FLAGS = evidence.FLAGS
 RELEASE_ARGS = evidence.RELEASE_ARGS
@@ -37,6 +38,21 @@ def remaining(deadline):
     if left <= 0:
         raise evidence.Unavailable("deadline")
     return left
+
+
+@contextmanager
+def preflight():
+    """Only operational failures during preparation permit a local run.
+
+    Source, protocol and integrity errors remain hard failures. Never wrap
+    test execution, transport or verification of returned evidence here.
+    """
+    try:
+        yield
+    except subprocess.TimeoutExpired as exc:
+        raise evidence.Unavailable("deadline") from exc
+    except (OSError, subprocess.CalledProcessError) as exc:
+        raise evidence.Unavailable("preflight") from exc
 
 
 def digest(path):
@@ -85,6 +101,7 @@ def pack_source(root, deadline, head, tree):
 def exchange(profile, request, output, deadline):
     # No remote arguments. The key is restricted to the one installed command.
     argv = ["/usr/bin/ssh", "-F", "/dev/null", "-T", "-a", "-x", "-oBatchMode=yes", "-oConnectTimeout=5",
+            "-oServerAliveInterval=5", "-oServerAliveCountMax=3",
             "-oIdentitiesOnly=yes", "-oIdentityAgent=none", "-oClearAllForwardings=yes", "-oStrictHostKeyChecking=yes",
             "-oGlobalKnownHostsFile=/dev/null", "-oUserKnownHostsFile=" + str(profile.known_hosts),
             "-i", str(profile.key), "commonfabric@" + profile.host]
@@ -109,25 +126,31 @@ def compare_side(root, out, tag, head, tree, node, version, command, profile):
     evidence.require(tag in ("carry", "live"), "invalid comparison side")
     if profile is None:
         raise evidence.Unavailable("disabled")
-    if command != RELEASE_ARGS or version != profile.version or digest(node) != profile.node_sha256:
-        raise evidence.Unavailable("tools")
-    deadline = time.monotonic() + TIME_LIMIT
-    pack = pack_source(root, deadline, head, tree)
-    paths = test_paths(root)
-    evidence.require(paths, "empty Node suite")
-    binding = dict(job=secrets.token_hex(16), host="worker", head=head, tree=tree, suite=command,
-                   side=tag, node_sha256=profile.node_sha256, node_version=version,
-                   policy=profile.policy_sha256, paths=paths, pack_sha256=sha256(pack).hexdigest(),
-                   pack_size=len(pack))
-    header = evidence.canonical(binding) + b"\n"
-    evidence.require(len(header) <= evidence.MAX_HEADER, "Node request is too large")
-    work = Path(tempfile.mkdtemp(dir=out, prefix=tag + "-worker-"))
-    (work / "request.json").write_bytes(header)
-    response = work / "reply"
+    with preflight():
+        if command != RELEASE_ARGS or version != profile.version or digest(node) != profile.node_sha256:
+            raise evidence.Unavailable("tools")
+        deadline = time.monotonic() + TIME_LIMIT
+        pack = pack_source(root, deadline, head, tree)
+        paths = test_paths(root)
+        evidence.require(paths, "empty Node suite")
+        binding = dict(job=secrets.token_hex(16), host="worker", head=head, tree=tree, suite=command,
+                       side=tag, node_sha256=profile.node_sha256, node_version=version,
+                       policy=profile.policy_sha256, paths=paths, pack_sha256=sha256(pack).hexdigest(),
+                       pack_size=len(pack))
+        header = evidence.canonical(binding) + b"\n"
+        evidence.require(len(header) <= evidence.MAX_HEADER, "Node request is too large")
+        work = Path(tempfile.mkdtemp(dir=out, prefix=tag + "-worker-"))
+        (work / "request.json").write_bytes(header)
+        response = work / "reply"
     exchange(profile, header + pack, response, deadline)
     with response.open("rb") as stream:
         receipt = evidence.receive(stream, work, binding)
-    check_source(root, deadline, head, tree)
+    # Once a receipt arrives, failure to confirm the source must stop the
+    # comparison, even if the original deadline expired during verification.
+    try:
+        check_source(root, deadline, head, tree)
+    except evidence.Unavailable as exc:
+        raise ValueError("cannot confirm Node source after execution") from exc
     for name in evidence.FILES:
         os.replace(work / name, out / (tag + "." + name))
     (out / (tag + ".worker.json")).write_bytes(evidence.canonical(receipt) + b"\n")
