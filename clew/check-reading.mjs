@@ -293,22 +293,39 @@ async function check(page, name, { origin, messages }, ask) {
   await frame();
   const position = () => original.evaluate(el => {
     const box = el.nextElementSibling.getBoundingClientRect();
-    return [el.getBoundingClientRect().top + scrollY, box.top + scrollY];
+    return { divider: el.getBoundingClientRect().top, next: box.top, scrollY };
   });
   const start = await position();
+  assert.equal(start.scrollY, 0);
   const visibleGap = page.locator('#messages .history-gap:visible');
+  const retry = visibleGap.filter({ hasText: /Messages didn’t load Retry/ });
+  // The next message moves down as history fills in. The message just
+  // above the button and the button itself should stay put in the window.
+  const gapPosition = () => visibleGap.evaluate(button => {
+    const above = button.previousElementSibling;
+    const neighbor = above.getBoundingClientRect();
+    const box = button.getBoundingClientRect();
+    const inView = rect => rect.height > 0 && rect.top >= 0 && rect.bottom <= innerHeight;
+    if (!above.matches('.message-card') || above.dataset.id !== button.dataset.after ||
+        !inView(neighbor) || !inView(box)) {
+      throw new Error('Expected the history gap and preceding message in view');
+    }
+    return { id: above.dataset.id, neighbor: neighbor.top, top: box.top, height: box.height };
+  });
   const url = origin + '/api/view';
+  const isHistory = ({ name, args }) =>
+    name === 'topic_messages' && args.dossier_id && args.cursor && !args.exchange_layout;
   // Let the first three retries run in real time. The scroll fold and
   // opening measurements also use 250 and 1500 ms and must finish normally.
   await page.evaluate(installClock, { longOnly: true });
   let count = 15;
   for (const [n, outcome] of [[36, 'short'], [120, 'error'], [120, 'sustained']]) {
     const update = Promise.withResolvers(), history = Promise.withResolvers();
+    const retried = Promise.withResolvers();
     let fail = outcome === 'error', busy = !fail, refusals = 0;
     const hold = async route => {
-      const { name, args } = route.request().postDataJSON();
       await update.promise;
-      if (name === 'topic_messages' && args.dossier_id && args.cursor && !args.exchange_layout) {
+      if (isHistory(route.request().postDataJSON())) {
         await history.promise;
         if (fail) {
           fail = false;
@@ -318,6 +335,7 @@ async function check(page, name, { origin, messages }, ask) {
           ++refusals;
           return route.fulfill({ status: 503, json: { recorded: false, error: { code: 'SERVER_BUSY' } } });
         }
+        if (outcome !== 'short') await retried.promise;
       }
       return route.continue();
     };
@@ -331,11 +349,14 @@ async function check(page, name, { origin, messages }, ask) {
       assert.match(held, /^[0-9]+[+] new$/);
       assert.equal(await page.locator('#current-thread strong').innerText(), held);
       assert.deepEqual(await position(), start);
+      let loading;
+      if (outcome !== 'short') {
+        await visibleGap.evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
+        await frame();
+        loading = await gapPosition();
+      }
       history.resolve();
-      if (outcome === 'error') {
-        await visibleGap.filter({ hasText: /Messages didn’t load Retry/ }).click();
-        await page.evaluate(() => window.scrollTo(0, 0));
-      } else {
+      if (outcome !== 'error') {
         const advance = ms => page.evaluate(ms => window.refusals.advance(ms), ms);
         const delay = async () => {
           await page.waitForFunction(() => window.refusals.delays().length > 0);
@@ -357,15 +378,31 @@ async function check(page, name, { origin, messages }, ask) {
           await delay();
           await advance(1);
           busy = false;
-          await visibleGap.filter({ hasText: /Messages didn’t load Retry/ }).click();
-          await page.evaluate(() => window.scrollTo(0, 0));
         }
+      }
+      if (loading) {
+        await retry.waitFor();
+        assert.deepEqual(await gapPosition(), loading);
+        await Promise.all([
+          page.waitForRequest(request => request.url() === url && isHistory(request.postDataJSON())),
+          retry.click(),
+        ]);
+        // Keep the response pending until the clicked row has painted.
+        await frame();
+        assert.deepEqual(await gapPosition(), loading);
+        retried.resolve();
       }
       await cards.nth(expected.length - 1).waitFor({ state: 'attached' });
       await frame();
       assert.deepEqual(await cards.evaluateAll(nodes => nodes.map(node => node.dataset.id)), expected);
       assert.equal(await visibleGap.count(), 0);
       assert.equal(await original.innerText(), count + ' new');
+      if (loading) {
+        const above = page.locator('#messages .message-card[data-id="' + loading.id + '"]');
+        assert.equal(await above.evaluate(el => el.getBoundingClientRect().top), loading.neighbor);
+        await page.evaluate(() => window.scrollTo(0, 0));
+        await frame();
+      }
       assert.deepEqual(await position(), start);
       // After the idle fold runs, replies that just loaded must still be
       // readable without opening an earlier-messages control.
@@ -378,6 +415,7 @@ async function check(page, name, { origin, messages }, ask) {
     } finally {
       update.resolve();
       history.resolve();
+      retried.resolve();
       await page.unroute(url, hold);
     }
   }
