@@ -349,11 +349,13 @@ async function openForYou({ parent, opener, session, workspace, waitingRail, sho
   const details = visibleDetails({ overlay, signal, loaded, session, read, usable });
   const rows = new Map(), seenDuringRead = new Set();
   let reading, cursor, pages = 1, writing = false, closing = false;
-  let pressedSlot, reply, concealedFocus, expanded, refreshPending = false, pageFailed = false, loadedWaits = false;
+  let pressedSlot, reply, concealedFocus, expanded;
+  let recheckOnLift = false, fallbackPending = false;
+  let refreshPending = false, pageFailed = false, loadedWaits = false;
   let count, counts = new Map(), pendingRows = [], schedule = [], news = [];
   const key = row => row.kind + ':' + (row.delivery ?? row.id);
   const stamp = row => JSON.stringify(row);
-  const working = entry => entry.slot === pressedSlot || entry.pending || entry.check || entry.node.querySelector('[aria-busy=true], .clew-ask-pressed');
+  const working = entry => entry.pending || entry.check || entry.node.querySelector('[aria-busy=true], .clew-ask-pressed');
   const limits = Math.min(20, bootstrap.limits.page_max);
 
   async function close() {
@@ -381,7 +383,7 @@ async function openForYou({ parent, opener, session, workspace, waitingRail, sho
     total.textContent = count ? ' ' + count : '';
     empty.hidden = count !== 0;
     updateWaitCount(count);
-    showWaits(counts);
+    showWaits(counts, pendingRows.length === count);
     for (const [id, group] of outcomes) group.count.textContent = String(counts.get(id) ?? 0);
   }
 
@@ -688,6 +690,8 @@ async function openForYou({ parent, opener, session, workspace, waitingRail, sho
       } else if (entry.stamp === stamp(row)) {
         entry.lane = lane;
         if (!entry.node.hidden) details.observe(row, entry);
+      } else if (entry.slot === pressedSlot) {
+        recheckOnLift = true;
       } else {
         entry.retireDetails?.();
         if (reply?.entry === entry) {
@@ -714,6 +718,10 @@ async function openForYou({ parent, opener, session, workspace, waitingRail, sho
     const keep = new Set(items.map(key));
     for (const [id, entry] of rows) {
       if (!include(entry) || keep.has(id)) continue;
+      if (entry.slot === pressedSlot) {
+        recheckOnLift = true;
+        continue;
+      }
       entry.retireDetails?.();
       if (working(entry) || reply?.entry === entry) continue;
       if (entry.slot.contains(doc.activeElement)) dismiss.focus({ preventScroll: true });
@@ -726,8 +734,7 @@ async function openForYou({ parent, opener, session, workspace, waitingRail, sho
 
   // Directory names and order can arrive after the panel opens. Move
   // siblings around the reader's active section without detaching it.
-  function alignRail() {
-    const rail = waitingRail();
+  function alignRail(rail) {
     const fixed = (pressedSlot ?? doc.activeElement)?.closest('[data-outcome-id]');
     const ordered = [];
     for (const id of new Set([workspace, ...rail.keys(), ...outcomes.keys()])) {
@@ -742,7 +749,17 @@ async function openForYou({ parent, opener, session, workspace, waitingRail, sho
       next = section;
     }
   }
-  waitingRail(() => paint(alignRail), signal);
+  waitingRail(() => paint(() => {
+    const rail = waitingRail();
+    alignRail(rail);
+    // Global rows may have painted before the sidebar chose the first
+    // outcome. Correct only the untouched automatic choice.
+    if (!fallbackPending || !rail.size) return;
+    fallbackPending = false;
+    const { first } = groupWaits(pendingRows, workspace, rail.keys());
+    if (first && !reply && !writing && doc.activeElement === title) expand(rows.get(key(first)));
+  }), signal);
+  panel.addEventListener('focusin', () => { fallbackPending = false; }, { signal });
 
   function paintWaits(result, local, lane, updateWaitCount) {
     const items = result.items.map(waitRow);
@@ -752,8 +769,7 @@ async function openForYou({ parent, opener, session, workspace, waitingRail, sho
     pendingRows = items;
     count = result.total;
     counts = new Map();
-    if (!local) for (const id of rail.keys()) counts.set(id, 0);
-    else counts.set(workspace, 0);
+    if (local) counts.set(workspace, 0);
     let previous;
     for (const [id, rows] of groups) {
       let section = outcomes.get(id);
@@ -777,8 +793,9 @@ async function openForYou({ parent, opener, session, workspace, waitingRail, sho
         outcomes.delete(id);
       }
     }
-    alignRail();
+    alignRail(rail);
     if (!loadedWaits && first) {
+      fallbackPending = !rail.size && !groups.has(workspace);
       expand(rows.get(key(first)));
       loadedWaits = true;
     }
@@ -841,12 +858,26 @@ async function openForYou({ parent, opener, session, workspace, waitingRail, sho
       items.length = accepted;
       next = resume;
     }
-    if (!replace && next != null) {
-      const part = await page('deliveries', { limit: limits, cursor: next });
-      items.push(...part.items);
-      next = part.next_cursor ?? null;
+    const found = new Map(replay ? [] : news.map(row => [key(row), row]));
+    const add = item => {
+      const row = deliveryRow(item);
+      if (row) found.set(key(row), row);
+    };
+    items.forEach(add);
+    // An older page can contain only duplicates or withdrawn messages.
+    // Bound the work for a press, and replay the same depth next time.
+    let depth = 0;
+    if (!replace) {
+      const hidden = new Set([...pendingRows.map(row => row.id), ...schedule.map(row => row.message)]);
+      while (next != null && depth < 3) {
+        const part = await page('deliveries', { limit: limits, cursor: next });
+        depth++;
+        part.items.forEach(add);
+        next = part.next_cursor ?? null;
+        if ([...found].some(([id, row]) => !rows.has(id) && !hidden.has(row.id))) break;
+      }
     }
-    return { items: items.map(deliveryRow).filter(Boolean), next, replay };
+    return { items: [...found.values()], next, depth };
   }
 
   async function load(replace, { quiet = false, supersede = false } = {}) {
@@ -856,7 +887,7 @@ async function openForYou({ parent, opener, session, workspace, waitingRail, sho
     }
     if (!replace && (more.hidden || more.hasAttribute('aria-disabled'))) return;
     more.setAttribute('aria-disabled', 'true');
-    if (replace) details.pause();
+    if (replace || pageFailed) details.pause();
     seenDuringRead.clear();
     refreshPending = false;
     reading?.abort();
@@ -899,9 +930,9 @@ async function openForYou({ parent, opener, session, workspace, waitingRail, sho
         title: item.topic_title, topic: item.topic_id, words: item.what, when: item.next_ms,
       }));
       if (deliveries.value) {
-        news = deliveries.value.replay ? deliveries.value.items : news.concat(deliveries.value.items);
+        news = deliveries.value.items;
         cursor = deliveries.value.next;
-        if (!replace) pages++;
+        pages += deliveries.value.depth;
       }
       paint(() => paintBelow(lane));
       if ([waitingResult, deliveries, timers].some(value => value.status === 'rejected'))
@@ -941,12 +972,19 @@ async function openForYou({ parent, opener, session, workspace, waitingRail, sho
   // pressed control mounted through the browser's activation event.
   const lift = () => {
     const slot = pressedSlot;
-    setTimeout(() => { if (slot === pressedSlot) pressedSlot = null; }, 0);
+    if (!slot) return;
+    setTimeout(() => {
+      if (slot === pressedSlot) pressedSlot = null;
+      if (!recheckOnLift || pressedSlot || signal.aborted || !overlay.open) return;
+      recheckOnLift = false;
+      void load(true, { quiet: true });
+    }, 0);
   };
   doc.addEventListener('pointerup', lift, { signal });
   doc.addEventListener('pointercancel', lift, { signal });
   let pointerBeganOutside = false;
   overlay.addEventListener('pointerdown', event => {
+    fallbackPending = false;
     pressedSlot = event.target.closest('.for-you-slot');
     pointerBeganOutside = outside(event);
   }, { signal });

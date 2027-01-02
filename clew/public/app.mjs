@@ -2526,7 +2526,8 @@ function mountOutcomes({ api, bootstrap, live }, signal, choose, moved, expired)
         button.append(document.createElement('span'), document.createElement('small'));
         buttons.set(row.id, button);
       }
-      const number = panelCounts?.get(row.id) ?? waiting(row);
+      // A complete snapshot also covers outcomes whose names arrived late.
+      const number = panelCounts?.counts.get(row.id) ?? (panelCounts?.complete ? 0 : waiting(row));
       text$4(button.firstChild, initials$1(row.title));
       text$4(button.lastChild, number > 0 ? String(number) : '');
       button.title = row.title;
@@ -2674,11 +2675,11 @@ function mountOutcomes({ api, bootstrap, live }, signal, choose, moved, expired)
       }
       return new Map(rows?.map(row => [row.id, row.title]));
     },
-    showWaits(counts) {
+    showWaits(counts, complete) {
       // An older directory read can still provide names and order, but
       // must not put back a badge the reader just cleared in For you.
       countVersion++;
-      panelCounts = counts;
+      panelCounts = { counts, complete };
       paint();
     },
     async first() { await load(); return rows?.[0]; },
