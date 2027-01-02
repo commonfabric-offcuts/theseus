@@ -132,6 +132,25 @@ class PromptReservation(schedule_fixture.HostedCase):
 
 
 class PromptInspection(unittest.TestCase):
+    def test_active_dispatch_inspects_a_saved_refresh_before_steering(self):
+        host = SimpleNamespace(core=Mock(return_value={'controls': {}}), threads={}, apply_controls=Mock(),
+                               _fresh_prompt=Mock(), _request=Mock())
+        thread = SimpleNamespace(id='native-thread', actor='agent-a', config=SimpleNamespace(permission_mode='full'),
+                                 applied_mode='full', status='active', active_turn='prior-turn',
+                                 control_stopped=False, connectors_needing_sign_in=[])
+        work = SimpleNamespace(thread=thread, claim={'recover_refresh_start': True},
+                               notice={'input': [], 'additionalContext': None}, client_id='theseus:new', fallback=False)
+
+        Host._send(host, work)
+        host._fresh_prompt.assert_called_once_with(
+            work, {'threadId': 'native-thread', 'input': [], 'clientUserMessageId': 'theseus:new'})
+        host._request.assert_not_called()
+
+        work.claim.clear()
+        Host._send(host, work)
+        self.assertEqual(host._request.call_args.args[1], 'turn/steer')
+        self.assertEqual(host._request.call_args.args[2]['expectedTurnId'], 'prior-turn')
+
     def test_prior_process_check_precedes_the_history_snapshot(self):
         client = 'theseus:previous'
         core = Mock(side_effect=[
@@ -141,7 +160,7 @@ class PromptInspection(unittest.TestCase):
         host = SimpleNamespace(core=core, children={'home': SimpleNamespace(child_id='current-child')},
                                _settle=Mock(), _last_turn=Mock(return_value=None))
         work = SimpleNamespace(thread=SimpleNamespace(home='home', actor='agent-a', id='native-thread'),
-                               claim={'claim_token': 'claim'}, refused_steer=None)
+                               claim={'claim_token': 'claim'}, notice={}, refused_steer=None)
 
         with patch('aim_next.codex_host.os.kill') as process_check:
             def read_history(work, method, params, answer):

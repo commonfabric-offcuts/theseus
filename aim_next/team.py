@@ -1065,7 +1065,8 @@ class Team(TeamOutputs):
     def _command_for_you_check(self, db, actor, envelope):
         ask_id = self._for_you_check_target(db, actor, envelope)
         ask = self._message_access(db, actor, ask_id)
-        if ask["private_to"] is not None or withheld(ask_id):
+        source = db.execute("SELECT intent,sent_ms FROM messages WHERE id=?", (ask_id,)).fetchone()
+        if source["intent"] != "ask" or ask["private_to"] is not None or withheld(ask_id):
             raise Refusal("ASK_NOT_WAITING", "Checking is for public Asks in For you", recorded=False)
         for _, authors, _ in self._waiting_dossiers(db, actor, topic_id=ask["topic_id"]):
             if not any(wait.get("ask_id") == ask_id for waits in authors.values() for _, wait, _ in waits.values()):
@@ -1080,7 +1081,7 @@ class Team(TeamOutputs):
         name = self._actor(db, actor)["name"]
         question_id = "m-" + uuid.uuid4().hex
         checked_ms = _now_ms()
-        sent_ms = db.execute("SELECT sent_ms FROM messages WHERE id=?", (ask_id,)).fetchone()["sent_ms"]
+        sent_ms = source["sent_ms"]
         hours = max(0, checked_ms - sent_ms) // stale_asks.HOUR_MS
         count, unit = (hours // 24, "day") if hours >= 24 else (hours, "hour")
         age = f"{count} {unit}{'s' if count != 1 else ''} ago" if count else "less than an hour ago"
@@ -1134,7 +1135,7 @@ class Team(TeamOutputs):
                 closed = None if confirmed else stale_asks.close_check_question(
                     self, db, topic, actor, marker["question_id"])
                 version = self._touch_topic(db, topic)
-                message = db.execute("SELECT * FROM messages WHERE id=?", (ask_id,)).fetchone()
+                message = db.execute("SELECT " + ASK_COLUMNS + " FROM messages m WHERE id=?", (ask_id,)).fetchone()
                 self._question_changed(db, actor, message, version)
                 if closed is not None:
                     self._question_changed(db, actor, closed, version)
@@ -1357,9 +1358,10 @@ class Team(TeamOutputs):
                                        (topic_id,)).fetchone()[0]
                     titles[topic_id] = _prefix(title)[0]
                 wait = self._team_wait_row(db, reader, source, prompt, None, for_you=True)
-                if "edited_ms" not in wait:
-                    wait["text"] = prompt.get("text") or wait["text"]
-                wait["text"] = wait["text"][:280]
+                # The message excerpt was clipped before marking. Only a
+                # replacement from the cover still needs the card limit.
+                if "edited_ms" not in wait and prompt.get("text"):
+                    wait["text"] = prompt["text"][:280]
                 if "edited_ms" in wait:
                     basis = reply_passages.read(db, source["id"])
                     if basis is not None:
@@ -1684,7 +1686,7 @@ class Team(TeamOutputs):
         edit_time = "," + edited() + " AS edited_ms" if for_you else ""
         result = db.execute("SELECT " + ASK_COLUMNS + edit_time + "," + revision() + " AS revision," + words("m", chars=280, plain=True) + " AS prompt "
                             "FROM messages m WHERE m.id=?", (source["id"],)).fetchone()
-        prompt = " ".join((result["prompt"] or "").split())
+        prompt = mark(source["id"], result["revision"], " ".join((result["prompt"] or "").split()))
         row["text"] = wait.get("text") or prompt or "Open the message"
         action = next((answer for answer in ask_rows(db, actor, source["id"], [actor])
                        if answer["actor_id"] == actor and answer["answer"] is None), {})

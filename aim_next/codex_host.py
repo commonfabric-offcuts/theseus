@@ -1085,7 +1085,8 @@ class Host:
         if work.thread.control_stopped:
             return self._settle(work, 'busy', None, 'operator_stopped')
         thread, config, notice = work.thread, work.thread.config, work.notice
-        if "queue_item" in work.claim and thread.status == "active":
+        recover_refresh = work.claim.get("recover_refresh_start")
+        if "queue_item" in work.claim and thread.status == "active" and not recover_refresh:
             return self._settle(work, "busy", None, "queue_turn_active")
         if (config.permission_mode != thread.applied_mode or
                 config.permission_mode == 'workspace' and (thread.bridge is None or not thread.proxy_verified)):
@@ -1106,9 +1107,9 @@ class Host:
         params = {"threadId": thread.id, "input": inputs, "clientUserMessageId": work.client_id}
         if notice["additionalContext"] is not None:
             params["additionalContext"] = notice["additionalContext"]
-        if "builder_wake" in work.claim:
+        if "builder_wake" in work.claim or recover_refresh:
             # A previous native start may already have created this turn.
-            # Inspect its exact reservation before a continuation can start.
+            # Inspect its exact reservation before starting or steering.
             return self._fresh_prompt(work, params)
         if thread.status == "active" and thread.active_turn is not None and not work.fallback:
             expected = thread.active_turn
@@ -1148,6 +1149,8 @@ class Host:
                 return self._settle(work, 'queued', None, 'builder_wake_delivered')
             elif status != 'current':
                 raise HostFault('invalid_prompt_start')
+            elif work.claim.get('recover_refresh_start') and thread.active_turn is not None:
+                return self._settle(work, 'busy', None, 'prompt_turn_active')
             self._start(work, params)
 
         replay_end = False
@@ -1185,15 +1188,18 @@ class Host:
                        and isinstance(item.get('clientId'), str) and item['clientId'].startswith(CLIENT_PREFIX)]
             # The current dispatch already got a native steer refusal for
             # this exact turn. Stale history must not cancel that fallback.
-            checking_builder = "builder_wake" in work.claim or (pending and pending.get('builder_wake'))
-            replay_end = bool(checking_builder and last and pending and pending['client_id'] in clients[:128]
+            refresh_deliveries = work.notice.get('refresh_deliveries', [])
+            checking_start = ("builder_wake" in work.claim or refresh_deliveries
+                              or (pending and (pending.get('builder_wake') or pending.get('refresh_handoff'))))
+            replay_end = bool(checking_start and last and pending and pending['client_id'] in clients[:128]
                               and last['id'] in thread.early_ends)
             active = bool(last and thread.status == 'active' and last['id'] != work.refused_steer and not replay_end)
             observed = {'turn_id': last['id'] if last else None, 'active': active, 'clients': clients[:128],
                         'settled_client': settled_client}
-            if checking_builder:
+            if checking_start:
                 observed.update(turn_status=last['status'] if last else None,
-                                announced_seq=work.notice['announced_seq'], replay_end=replay_end)
+                                announced_seq=work.notice['announced_seq'], replay_end=replay_end,
+                                refresh_deliveries=refresh_deliveries)
             proceed(self.core('hosted_prompt_for_start', *subject, observed))
 
         return self._request(work, 'thread/turns/list', dict(LAST_TURN, threadId=thread.id, itemsView='summary'), inspected)
@@ -1382,7 +1388,8 @@ class Host:
 
     def _handed(self, work, turn_id, mode):
         return {"thread_id": work.thread.id, "turn_id": turn_id, "mode": mode, "client_id": work.client_id,
-                "announced_seq": work.notice["announced_seq"]}
+                "announced_seq": work.notice["announced_seq"],
+                "refresh_deliveries": work.notice.get("refresh_deliveries", [])}
 
     def _steered(self, work, expected, result, error):
         if error is GONE:

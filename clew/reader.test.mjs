@@ -4,6 +4,7 @@ import { setImmediate as settle } from 'node:timers/promises';
 import { Api } from '../web/api.mjs';
 import { directArrival, threadHistory } from './src/history.mjs';
 import { admitOpening, reader, workingSet } from './src/reader.mjs';
+import { openingRetries } from './src/opening-retry.mjs';
 import { leaveFormattedText, listen, shell } from './src/format-visit.mjs';
 
 const bootstrap = { instance_id: 'board', actor: 'reader', authority: { authority_id: 'test', authority_epoch: 1 }, limits: { page_max: 20 } };
@@ -316,6 +317,59 @@ test('a sparse opening keeps all six attention previews between the root and las
   assert.deepEqual([...views.messages.keys()], items.map(m => m.id));
 });
 
+test('a quiet boundary can change hands without a commit and still rejects an older read', async () => {
+  const sent = { root_id: 'id-1', hands: 'theirs', sign: 'received', message_id: 'id-1', agent_count: 0,
+    who: null, since: 100, reason: null };
+  const quiet = { ...sent, hands: 'yours', sign: 'no_answer_yet', reason: 'no_answer' };
+  const reads = [[4, sent], [4, quiet], [3, sent]];
+  const { refresh, painted } = setup(async () => {
+    const [commit, hand] = reads.shift();
+    const result = opening(commit);
+    result.feed.dossiers = [hand];
+    return result;
+  });
+  await refresh();
+  await refresh(true);
+  await refresh(true);
+  assert.deepEqual(painted.map(update => update.views.threadHands.get('id-1').hands), ['theirs', 'yours']);
+});
+
+test('renewal and Retry still confirm a failed quiet check when neither cursor moved', async () => {
+  for (const renewal of [true, false]) {
+    let reads = 0;
+    const api = { view: (_name, { cursor }) => changes(cursor, []) };
+    const { refresh, painted } = setup(async () => {
+      if (++reads === 2) throw Object.assign(Error('missed'), { renewal: Promise.resolve(renewal) });
+      return opening();
+    }, { api });
+    await refresh();
+    if (renewal) await refresh(true);
+    else {
+      await assert.rejects(refresh(true), /missed/);
+      await refresh();
+    }
+    assert.equal(reads, 3);
+    assert.equal(painted.length, 2);
+    await refresh();
+    assert.equal(reads, 3);
+  }
+});
+
+test('a deadline queued as the tab hides stays due for the next visible pass', async () => {
+  let visible = true, reads = 0;
+  const api = { view: (_name, { cursor }) => changes(cursor, []) };
+  const { refresh, painted } = setup(async () => { reads++; return opening(); }, { api, visible: () => visible });
+  await refresh();
+  visible = false;
+  await refresh(true);
+  await refresh();
+  assert.equal(reads, 1);
+  visible = true;
+  await refresh();
+  assert.equal(reads, 2);
+  assert.equal(painted.length, 2);
+});
+
 test('private pin hits, including unloaded edits and workspace pages, do not reopen the chat', async () => {
   const hits = [];
   let seq = 4;
@@ -529,6 +583,61 @@ test('Retry goes directly to the opening even at the same commit and reports cur
   await refresh.foreground();
   assert.equal(painted.length, 1);
   assert.equal(confirmations, 2);
+});
+
+
+test('a live update reopens the topic when the newest message changes before first paint', async t => {
+  const life = new AbortController();
+  t.after(() => life.abort());
+  let reads = 0;
+  const { refresh, painted } = setup(async () => opening(++reads + 3), {
+    openingRetries: openingRetries(new EventTarget(), life.signal),
+    prepare() {
+      if (reads === 1) throw Error('The newest message changed.');
+    },
+  });
+
+  await assert.rejects(refresh(), /The newest message changed/);
+  assert.equal(reads, 1);
+  assert.deepEqual(painted, []);
+  await refresh();
+  assert.equal(reads, 2);
+  assert.deepEqual(painted.map(({ opening: answer }) => answer.commit), [5]);
+});
+
+test('a queued live refresh preserves the terminal opening error and an explicit Retry starts fresh', async () => {
+  const denied = Object.assign(new Error('denied'), { code: 'FORBIDDEN' });
+  const response = Promise.withResolvers();
+  let calls = 0;
+  const { refresh, painted } = setup(async (_api, _bootstrap, _topic, options) => {
+    assert.equal(options.singleRead, true);
+    return ++calls === 1 ? response.promise : opening();
+  }, { openingRetries: () => ({ read: run => run(), retry: () => false }) });
+  const initial = refresh();
+  assert.equal(refresh(), initial);
+  const refused = assert.rejects(initial, error => error === denied);
+  response.reject(denied);
+  await refused;
+  assert.equal(calls, 1);
+  assert.deepEqual(painted, []);
+  await assert.rejects(refresh(), error => error === denied);
+  assert.equal(calls, 1);
+  await refresh.foreground();
+  assert.equal(calls, 2);
+  assert.equal(painted.length, 1);
+});
+
+
+test('an opening still retries once after successful reader renewal', async () => {
+  const refusal = Object.assign(new Error('renewal required'), { renewal: Promise.resolve(true) });
+  let calls = 0;
+  const { refresh, painted } = setup(async () => {
+    if (++calls === 1) throw refusal;
+    return opening();
+  }, { openingRetries: () => ({ read: run => run(), retry: () => false }) });
+  await refresh();
+  assert.equal(calls, 2);
+  assert.equal(painted.length, 1);
 });
 
 test('one warning deadline covers changes, reopening and named confirmations of held cards', async t => {

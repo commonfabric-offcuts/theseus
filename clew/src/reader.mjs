@@ -1,3 +1,4 @@
+import { handOf } from './thread-hands.mjs';
 import { refreshQueue } from './refresh.mjs';
 import { timingCall } from '../../web/action-timing.mjs';
 import { arrangeItems, orderOf } from '../../web/outline-order.mjs';
@@ -6,6 +7,7 @@ import { readTopicOpening } from '../../web/topic-opening.mjs';
 import { TopicViews } from '../../web/topic-views.mjs';
 import { TOPIC_RECORD_BUDGET } from '../../web/topic-working-set.mjs';
 import { reloader } from '../../web/live.mjs';
+import { openingReadOptions } from './opening-retry.mjs';
 
 // A busy server, broken connection or access refusal is not evidence
 // that the combined view is unusable. Keep the original retry/guard path.
@@ -20,11 +22,24 @@ function unusable(error) {
 // asking for content. The next Live or polling pass replays from here,
 // including private deliveries between the feed read and its arrival.
 async function ordinaryOpening(api, bootstrap, topicId, options) {
-  const read = async (name, args) => checkedView(await api.view(name, args, options), bootstrap.instance_id);
-  const baseline = async scope => scopedChangesPage(await read('changes', { scope, limit: 50 }), bootstrap, scope);
-  const [topic, actor] = await Promise.all([
+  const read = async (name, args, readOptions = options) =>
+    checkedView(await api.view(name, args, readOptions), bootstrap.instance_id);
+  const baselines = new AbortController();
+  const baselineOptions = { ...options, signal: AbortSignal.any([options.signal, baselines.signal]) };
+  const baseline = async scope =>
+    scopedChangesPage(await read('changes', { scope, limit: 50 }, baselineOptions), bootstrap, scope);
+  const windows = [
     baseline({ kind: 'topic', id: topicId }), baseline({ kind: 'actor', id: bootstrap.actor }),
-  ]);
+  ];
+  let topic, actor;
+  try {
+    [topic, actor] = await Promise.all(windows);
+  } catch (error) {
+    // Retire the sibling before a retry starts another pair of windows.
+    baselines.abort();
+    await Promise.allSettled(windows);
+    throw error;
+  }
   options.signal.throwIfAborted();
   const header = await read('topic', { topic_id: topicId });
   if (header.topic?.id !== topicId || !['topic', 'conversation'].includes(header.topic.kind) ||
@@ -65,6 +80,7 @@ export function admitOpening(bootstrap, topicId, opening) {
   // A sparse preview can prove a lower bound without reading old replies.
   views.threadSizes = new Map((page.dossiers ?? []).map(row => [row.root_id,
     row.message_cursor == null ? 0 : (row.reply_total ?? Infinity) + 1]));
+  views.threadHands = new Map((page.dossiers ?? []).map(row => [row.root_id, handOf(row)]));
   views.threadCounts = page.counts;
   views.threadCursor = page.next_cursor;
   views.newest = page.newest_seq;
@@ -130,8 +146,8 @@ function followOpening(api, bootstrap, live, topicId, options, pinsChanged, pinn
 // Each save or Retry starts a new set of reads for this visit. Keep the
 // last confirmed snapshot, but retire the old reads and their queued pass.
 export function reader({ api, bootstrap, live, topicId, messageId, selection, signal: visit,
-  changed, prepare, preview, pinsChanged, pinnedSource, refreshes = refreshQueue(api), warn, confirmed, read = readTopicOpening }) {
-  let state;
+  changed, prepare, preview, pinsChanged, pinnedSource, refreshes = refreshQueue(api), warn, confirmed, openingRetries, waiting, visible = () => true, read = readTopicOpening }) {
+  let state, requested = 0, confirmedHands = 0;
   async function update(owner, direct, timing) {
     const { signal, passiveOwner } = owner;
     if (signal.aborted) return;
@@ -139,9 +155,14 @@ export function reader({ api, bootstrap, live, topicId, messageId, selection, si
     owner.recovering = false;
     const initial = !state;
     const account = api?.peopleCheckVersion;
-    const options = initial || direct ? { signal, readClass: 'foreground' } : passiveOwner.options;
+    const options = initial || direct ? { signal, readClass: 'foreground',
+      ...(initial && openingRetries && openingReadOptions) } : passiveOwner.options;
     if (timing) options.timing = timing;
-    if (state && !direct) {
+    // A quiet deadline can pass without a commit. A hidden, failed or
+    // stale pass leaves this request due for the next visible refresh.
+    const ticket = requested;
+    const timed = ticket !== confirmedHands && visible();
+    if (state && !direct && !timed) {
       const follow = followOpening(api, bootstrap, live, topicId, options, pinsChanged, pinnedSource);
       const cursors = await follow(state);
       if (signal.aborted) return;
@@ -153,7 +174,7 @@ export function reader({ api, bootstrap, live, topicId, messageId, selection, si
     let opening, views;
     try {
       opening = await read(api, bootstrap, topicId, { ...options, propagateOpeningErrors: true,
-        ...(initial || direct ? { retryBusy: 'opening', whileBusy: () => !signal.aborted } : {}),
+        ...(!options.singleRead && (initial || direct) ? { retryBusy: 'opening', whileBusy: () => !signal.aborted } : {}),
       }, undefined, messageId);
     } catch (error) {
       if (!unusable(error)) throw error;
@@ -174,7 +195,7 @@ export function reader({ api, bootstrap, live, topicId, messageId, selection, si
     // right edge. Invalidate after the new snapshot, even on a resync.
     if (!initial) pinsChanged?.(new Set(['reload']));
     if (state && opening.commit < state.commit) return;
-    if (state && opening.commit === state.commit) {
+    if (state && !timed && opening.commit === state.commit) {
       // An ordinary read's baselines can predate a delivery already
       // reflected in its feed. Retire them even when no repaint is due.
       state.cursors = [opening.checkpoint, opening.actorCheckpoint];
@@ -202,8 +223,9 @@ export function reader({ api, bootstrap, live, topicId, messageId, selection, si
           !views.messages.has(pinned)) throw invalidOpening('This message is unavailable.');
     }
     if (prepare) await prepare(views, initial, options);
-    if (signal.aborted || state && opening.commit <= state.commit) return;
+    if (signal.aborted || state && (opening.commit < state.commit || !timed && opening.commit === state.commit)) return;
     changed({ views, opening, initial });
+    if (timed) confirmedHands = ticket;
     state = { commit: opening.commit, version: views.topic.version, ids: views.messages,
       cursors: [opening.checkpoint, opening.actorCheckpoint] };
   }
@@ -234,22 +256,32 @@ export function reader({ api, bootstrap, live, topicId, messageId, selection, si
   function start() {
     const controller = new AbortController();
     const signal = AbortSignal.any([visit, controller.signal]);
-    const owner = { controller, signal, passiveOwner: refreshes.owner(signal, warn) };
+    const owner = { controller, signal, passiveOwner: refreshes.owner(signal, warn), opening: openingRetries?.(signal, waiting) };
+    owner.load = (direct, timing) => {
+      if (owner.refusal) throw owner.refusal;
+      if (state || !owner.opening) return load(owner, direct, timing);
+      return owner.opening.read(() => load(owner, direct, timing));
+    };
     owner.passive = reloader(async () => {
       // A later arrival follows the new opening's checkpoints. The person
       // waiting for their receipt never waits for that background pass.
       if (owner.direct) await owner.direct.catch(() => {});
-      if (!signal.aborted) await load(owner, false);
+      if (!signal.aborted) await owner.load(false);
     });
     return owner;
   }
   let current = start();
-  const refresh = () => current.passive();
+  const refresh = (timed = false) => {
+    if (timed) requested++;
+    return current.passive();
+  };
   refresh.foreground = timing => {
+    const pending = !state && current.opening?.retry();
+    if (pending) return pending;
     current.controller.abort();
     current = start();
     timingCall(timing, 'watch', current.signal);
-    current.direct = load(current, true, timing);
+    current.direct = current.load(true, timing);
     return current.direct;
   };
   return refresh;

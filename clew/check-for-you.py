@@ -43,6 +43,42 @@ def seed(board):
     return dict(ask=ask, second=second, preview=preview, arrival=arrival, elsewhere=elsewhere)
 
 
+def grouped(board):
+    result = seed(board)
+    # Three real waiting threads per outcome, deliberately interleaved.
+    extra = {}
+    for name in ("Reef", "Summit"):
+        workspace = "w-" + name.lower()
+        board.command("workspace.create", {"id": workspace, "title": name, "team": ["worker"]}, actor="reader")
+        extra[name] = board.view("workspace", {"workspace_id": workspace})["workspace"]["conversation_id"]
+    harbor = board.view("workspace", {"workspace_id": "w-elsewhere"})["workspace"]["conversation_id"]
+    for topic, words in [
+        (extra["Reef"], "Two divers or three?"), (extra["Summit"], "Which trail for the climb?"),
+        (harbor, "Is the early ferry the right one?"), ("orchard", "Can the gate stay open on Friday?"),
+        (extra["Summit"], "Lunch at the lookout?"), (harbor, "Paint the boat blue or green?"),
+        (extra["Reef"], "Where should we moor?"), (extra["Summit"], "Who will bring the map?"),
+        (extra["Reef"], "Shall we start at low tide?"),
+    ]:
+        message = post(board, topic, words, intent="ask", addressees=["reader"],
+             ask_wait={"root_id": None, "cover_revision": 0, "questions": [
+                 {"actor_id": "reader", "text": words, "options": ["Yes", "No"],
+                  "default": "Yes", "reason": None}]})
+        if topic == "orchard":
+            result["gate"] = message
+    # Two distinct Asks share a single waiting thread. Core presents the
+    # newer one until the reader answers it.
+    root = result["second"]
+    revision = board.store.view("worker", "dossier_cover", {"message_id": root})["cover_revision"]
+    result["followup"] = post(board, "orchard", "Can we use the other crates first?", reply_to=root,
+                              reply_without_quote="A second question in this thread.", intent="ask", addressees=["reader"],
+                              ask_wait={"root_id": root, "cover_revision": revision, "questions": [
+                                  {"actor_id": "reader", "text": "Use the other crates?", "options": ["Yes", "No"],
+                                   "default": "Yes", "reason": None}]})
+    waiting = board.view("for_you", {"window": True})
+    assert waiting["count"] == 12 and len(waiting["items"]) == 6 and waiting["next_cursor"] is not None, waiting
+    return result
+
+
 def seed_cards(board):
     topic = {"topic_id": "orchard"}
     board.command("participation.set", {"actor_id": "worker", "present": True}, topic,
@@ -76,6 +112,7 @@ def main():
     parser.add_argument("scratch", type=Path)
     parser.add_argument("--checkout", type=Path, default=Path(__file__).resolve().parents[1])
     parser.add_argument("--cards", action="store_true")
+    parser.add_argument("--grouped", action="store_true")
     args = parser.parse_args()
     checkout = args.checkout.resolve(strict=True)
     sys.path[:0] = [str(checkout), str(checkout / "tests"), str(args.fixture.parent)]
@@ -84,7 +121,8 @@ def main():
     spec.loader.exec_module(fixture)
     while True:
         with fixture.running(checkout, args.scratch, fixture.placeholders()) as (server, board):
-            print(json.dumps(dict(origin=server.origin, instance=board.instance, harbor=board.roots["harbor"], **(seed_cards if args.cards else seed)(board))), flush=True)
+            seeded = (seed_cards if args.cards else grouped if args.grouped else seed)(board)
+            print(json.dumps(dict(origin=server.origin, instance=board.instance, harbor=board.roots["harbor"], **seeded)), flush=True)
             root = board.roots["harbor"]
             for line in sys.stdin:
                 if line.strip() == "fresh":
@@ -97,6 +135,15 @@ def main():
                     print(json.dumps(dict(root=root)), flush=True)
                 if line.strip() == "arrive":
                     arrival = board.post("harbor", f"New sailing {board.serial}", root)
+                    print(json.dumps(dict(arrival=arrival)), flush=True)
+                if line.strip() == "ask-again" and args.grouped:
+                    thread = seeded["ask"]
+                    # A second author keeps the original question open.
+                    arrival = post(board, "orchard", "Should we bring a ladder?", actor="owner", reply_to=thread,
+                                   reply_without_quote="A second question about the trees.", intent="ask",
+                                   addressees=["reader"])
+                    original = board.view("source", {"source_ref": {"kind": "message", "id": thread}})
+                    assert original["question"]["can_answer_by_reply"]
                     print(json.dumps(dict(arrival=arrival)), flush=True)
                 if line.strip() == "tell":
                     arrival = post(board, "harbor", "New arrival while the panel is open.",

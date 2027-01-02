@@ -256,6 +256,8 @@ WHY = {
     "deadline": "the Codex app did not answer in time",
     "surviving_descendant": "a process the wake's helper started did not exit",
     "busy": "the agent was busy",
+    "queue_turn_active": "the queued work is waiting for the current turn to finish",
+    "builder_wake_delivered": "the builder already received this wake",
     "missing_route": "it has no route file",
     "route_unavailable": "its route file is missing or not valid",
     "invalid_route": "its route file is not valid",

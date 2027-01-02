@@ -422,7 +422,7 @@ def shown(db, actor, value, by, at_ms, owner, archived=False, *, root, owner_nam
             if not wait.get(key):
                 continue
             source = db.execute(
-                "SELECT m.seq,m.author_id,m.sent_ms,m.go_ahead,m.private_to,a.kind AS author_kind," + edited() +
+                "SELECT m.seq,m.author_id,m.sent_ms,m.go_ahead,m.intent,m.private_to,a.kind AS author_kind," + edited() +
                 " AS edited_ms,json_extract(external.value,'$.owner_label') AS outside_owner"
                 " FROM messages m JOIN actors a ON a.id=m.author_id"
                 " LEFT JOIN metadata external ON external.key=:outside_prefix||m.author_id WHERE m.id=:id AND " + VISIBLE,
@@ -434,7 +434,8 @@ def shown(db, actor, value, by, at_ms, owner, archived=False, *, root, owner_nam
                 outside_owner = source["outside_owner"]
                 if key == "ask_id" and wait.get("actor_id") == actor:
                     wait["ask_seq"] = source["seq"]
-            if key == "ask_id" and source is not None and source["private_to"] is None and source["author_kind"] == "agent":
+            if (key == "ask_id" and source is not None and source["intent"] == "ask"
+                    and source["private_to"] is None and source["author_kind"] == "agent"):
                 who = wait.get("actor_id") or owner
                 check = open_check(db, wait[key], source["author_id"], who,
                                    human and who == actor and not withheld(wait[key]))
