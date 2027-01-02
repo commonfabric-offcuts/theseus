@@ -70,6 +70,12 @@ is placed in its dossier:
   deliveries as they stand, never stored, so a reload, another device and
   the CLI all read the same.
 
+For an agent’s Ask, a person’s thumbs-up can deliver the original Ask back
+to its author. That receipt counts as an agent delivery for `awaiting_reply`
+and `no_agent_notified`, even if no agent received the original post. A written
+reply has its own delivery. The folded Ask’s `awaiting_ask_reply` still
+depends on which agents the Ask named.
+
 Where the rule begins is the sequence of the first message posted by a
 release that holds it: that post writes it once into the store's metadata
 (`reply_wait_from_seq.597`, `record_wait_start` in `aim_next/stacks.py`,

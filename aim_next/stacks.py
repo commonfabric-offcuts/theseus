@@ -554,9 +554,17 @@ def awaiting_fields(db, actor, topic, items):
     if own:
         ids = [item["id"] for item in own]
         marks = ",".join("?" * len(ids))
+        # The ordinary index excludes answers. A person's thumbs-up can be
+        # the only delivery of the original Ask to an agent (its author).
         received = {row[0] for row in db.execute(
-            "SELECT DISTINCT d.message_id FROM deliveries d JOIN actors a ON a.id=d.recipient_id "
-            "WHERE d.message_id IN (%s) AND d.revision=1 AND a.kind='agent'" % marks, ids)}
+            "SELECT d.message_id FROM deliveries d INDEXED BY ordinary_message_delivery "
+            "CROSS JOIN actors a ON a.id=d.recipient_id "
+            "WHERE d.message_id IN (%s) AND d.answer_id IS NULL AND d.revision=1 AND a.kind='agent' "
+            "UNION "
+            "SELECT r.message_id FROM answer_receipts r INDEXED BY answer_receipt_message "
+            "CROSS JOIN deliveries d ON d.answer_id=r.id "
+            "CROSS JOIN actors a ON a.id=d.recipient_id "
+            "WHERE r.message_id IN (%s) AND d.revision=1 AND a.kind='agent'" % (marks, marks), ids + ids)}
         answered = {row[0] for row in db.execute(
             "SELECT DISTINCT m.reply_to FROM messages m INDEXED BY message_reply_links WHERE m.reply_to IN (%s) "
             "AND m.author_id<>:actor AND %s" % (",".join(":m%d" % n for n in range(len(ids))), VISIBLE)
