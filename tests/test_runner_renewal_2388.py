@@ -67,6 +67,29 @@ class RenewalCase(pipeline.PipelineCase):
         after = light(self)
         self.assertEqual(after["browser_content"], after["seq"])
 
+    def test_renewal_that_settles_a_health_deadline_refreshes_even_without_a_notice(self):
+        self.committed(self.on(ships_in_releases=True))
+        sent = self.store.view("owner", "health", {})["read_ms"]
+        asks = []
+        for offset in (0, 9000):
+            with patch("aim_next.conversation._now_ms", return_value=sent + offset):
+                asks.append(self.post("Please check this", actor="owner", intent="ask", addressees=["agent-a"]))
+
+        self.start(sent + 300000 - 9000)
+        self.assertEqual(light(self)["red"], [])
+        # The second Ask changes the open Health page even though it is already red.
+        for count in (1, 2):
+            self.now += 9000
+            self.assertEqual(self.sql("SELECT value FROM metadata WHERE key='health_due'"), [(str(self.now),)])
+            self.renew()
+            after = light(self)
+            self.assertIn("owner_posts", after["red"])
+            posts = self.store.view("agent-a", "health", {})["owner_posts"]["items"]
+            self.assertCountEqual([row["message_id"] for row in posts], asks[:count])
+            self.assertEqual(self.sql("SELECT id FROM messages WHERE author_id='theseus' AND body LIKE 'Health: %'"), [])
+            self.assertEqual(self.store.settle_health_due(self.now)["status"], "unchanged")
+            self.assertEqual(after["browser_content"], after["seq"])
+
     def test_a_health_notice_due_during_renewal_still_reaches_readers(self):
         self.committed(self.on(ships_in_releases=True))
         ask = self.post("Check this drop", actor="owner", intent="ask", addressees=["agent-a"])

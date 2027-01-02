@@ -13,7 +13,7 @@ from . import journal, request_trace
 from .database_contention import WriteHold, read_refusals
 from . import work
 from .wake_health import ANSWERING
-from .health import REASON
+from .health import DUE_KEY, REASON
 from .hosted_notice import MAX_LISTED
 from .hosted_recovery import IDLE_REFRESH, MCP_RETRYABLE_STATES
 from . import builder_wake, checks_watch
@@ -185,8 +185,8 @@ def _usage(value):
     return counts
 
 
-# A renewal must commit even when only the lease changed.
-_LEASE_ONLY = object()
+# An idle renewal still commits the lease and moves the Health deadline.
+_IDLE_RENEWAL = object()
 
 
 class Runner:
@@ -217,7 +217,7 @@ class Runner:
             result, changed = action(db, now, prepared) if prepare is not None else action(db, now)
             if changed:
                 # What is red may have changed with this act (health.py).
-                self._health_commit(db, now, content_unchanged=content_unchanged or changed is _LEASE_ONLY)
+                self._health_commit(db, now, content_unchanged=content_unchanged or changed is _IDLE_RENEWAL)
                 guard.verify()
                 commit_started = True
                 journal.commit(db, self.path)
@@ -325,9 +325,12 @@ class Runner:
             action_schedules.tick(self, db, now)
             pulse_cadence.tick(self, db, now)
             self._tick_day_cover(db, now, refused, runner=state)
-            # Include pruning and every tick. Health can still post a due notice.
-            lease_only = lease.rowcount == 1 and db.total_changes == before + 1
-            return {"status": "renewed", "lease_until_ms": until}, _LEASE_ONLY if lease_only else True
+            # Count pruning and every tick. A due Health deadline can also
+            # change the open Health page without posting a notice.
+            idle = (lease.rowcount == 1 and db.total_changes == before + 1 and
+                    db.execute("SELECT 1 FROM metadata WHERE key=? AND CAST(value AS INTEGER)>?",
+                               (DUE_KEY, now)).fetchone() is not None)
+            return {"status": "renewed", "lease_until_ms": until}, _IDLE_RENEWAL if idle else True
         if getattr(self, "_day_cover_pruning", False):
             return self._effect(guard, action, prepare=lambda: day_cover_history.prepare(self, guard, runner_token))
         return self._effect(guard, action)
