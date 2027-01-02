@@ -4,17 +4,21 @@ import { PencilInput } from '../../web/pencil-keys.mjs';
 import { holdsWriting, keyAction, written } from '../../web/editor.mjs';
 import { imageChoices, namedPastedImage, pasteImages } from '../../web/writing-helpers.mjs';
 import { readInTurn } from '../../web/image-pick.mjs';
-import { imageTypes } from '../../web/upload-state.mjs';
+import { imageTypes, rejectedPaste } from '../../web/upload-state.mjs';
+import { pictureWork, queuedSend, recoverPicture, refused, uncertain } from './queued-send.mjs';
+import { timingCall } from '../../web/action-timing.mjs';
+import { timeSend } from './send-timing.mjs';
 import { draftNotice } from './reply-notice.mjs';
 import { openWriter, pendingReply, visibleQuote } from './writer.mjs';
 
 // A selection keeps its picture while the upload status and buttons change.
 // Restored drafts may need a media read. Queue those with the other images
 // and never install a late response into a new selection or visit.
-function replyPictures(uploads, signal) {
+function replyPictures(uploads, signal, missing, repaint) {
   const pictures = new Map();
   function discard(id) {
     const image = pictures.get(id);
+    missing.delete(id);
     pictures.delete(id);
     if (image.src) URL.revokeObjectURL(image.src);
   }
@@ -26,6 +30,9 @@ function replyPictures(uploads, signal) {
       const entry = uploads.find(id);
       if (!imageTypes.has(entry.file?.type ?? entry.ready_descriptor?.content_type)) continue;
       ids.add(id);
+      // A lost local preview can still have a confirmed upload. Give
+      // it a fresh preview attempt once the receipt arrives.
+      if (missing.has(id) && entry.ready_descriptor) discard(id);
       if (pictures.has(id)) continue;
       const image = document.createElement('img');
       image.alt = '';
@@ -33,6 +40,15 @@ function replyPictures(uploads, signal) {
       pictures.set(id, image);
       const current = () => pictures.get(id) === image;
       const unavailable = () => { image.alt = 'Preview unavailable'; };
+      const unreadable = () => {
+        if (!current()) return;
+        unavailable();
+        // A missing thumbnail alone says nothing about a confirmed upload.
+        if (!submission && !entry.ready_descriptor && entry.origin === 'file') {
+          missing.add(id);
+          repaint();
+        }
+      };
       image.onerror = unavailable;
       readInTurn(() => {
         if (!current()) return null;
@@ -40,8 +56,8 @@ function replyPictures(uploads, signal) {
       }).then(blob => {
         if (!current()) return;
         if (blob) image.src = URL.createObjectURL(blob);
-        else unavailable();
-      }).catch(unavailable);
+        else unreadable();
+      }).catch(unreadable);
     }
     for (const id of pictures.keys()) if (!ids.has(id)) discard(id);
     return pictures;
@@ -98,16 +114,31 @@ export function replyTarget(bootstrap, topicId, messageId) {
   };
 }
 
+export function quoteText(writer, item, excerpt) {
+  const { field, editor } = writer;
+  if (field.readOnly || !excerpt.trim() || writer.target?.id !== item.id ||
+      !Number.isSafeInteger(item.revision) || item.revision < 1) return;
+  const source = { kind: 'message', id: item.id, revision: item.revision };
+  const prefix = !field.value || field.value.endsWith('\n\n') ? '' : field.value.endsWith('\n') ? '\n' : '\n\n';
+  const quote = excerpt.split('\n').map(line => '> ' + line).join('\n');
+  editor.edit({ quotes: [...editor.draft.quotes, { source, excerpt }] });
+  field.ownerDocument.getSelection()?.removeAllRanges();
+  field.focus({ preventScroll: true });
+  field.setRangeText(prefix + quote + '\n\n', field.value.length, field.value.length, 'end');
+  field.dispatchEvent(new Event('input', { bubbles: true }));
+}
+
 // Read exactly the addressed draft.
 // Session storage keeps only a pointer, never text, file data or credentials.
 export async function mountReply(host, options) {
   const { journal, signal, refresh, messages, selection, newThread } = options;
-  const target = selection.id ? messages().get(selection.id) : null;
+  const target = options.quoteSwitch?.item ?? (selection.id ? messages().get(selection.id) : null);
   if (selection.id && !target) {
     selection.remember(null);
     throw Error('This reply target is unavailable. Reload to choose a new one.');
   }
   signal.throwIfAborted();
+  let installed = !options.quoteSwitch;
   let session, timer, busy = false, waitingForTab = false, composing = false, notice = '';
   const cancelSave = () => clearTimeout(timer);
   function schedule() {
@@ -116,17 +147,20 @@ export async function mountReply(host, options) {
   }
   function save() {
     cancelSave();
-    if (signal.aborted || busy || pendingReply(editor) || !(editor.dirty || session.unsettledSave()) || editor.sendConflict || session.recovery) return;
+    if (signal.aborted || journal.heldWriter || busy || pendingReply(editor) || !(editor.dirty || session.unsettledSave()) || editor.sendConflict || session.recovery) return;
     void drafts.save().catch(failed).finally(changed);
   }
   signal.addEventListener('abort', () => {
     cancelSave();
     for (const upload of session?.uploads.aborters.values() ?? []) upload.abort();
-    setWriting(false);
+    if (installed) setWriting(false);
   }, { once: true });
 
-  function published(_, item) {
+  function published(_, item, timing) {
     if (signal.aborted) return;
+    // The receipt can retire this writer synchronously. The destination
+    // owns the trace from here until its read and paint finish.
+    timingCall(timing, 'watch', null);
     if (newThread) {
       const id = item.receipt.result.message_id;
       if (id && editor.journalExtras?.clewCopies?.length) {
@@ -134,9 +168,13 @@ export async function mountReply(host, options) {
         const link = find('[data-view-sent]');
         link.hidden = false;
         link.onclick = () => newThread.published(id);
+        timingCall(timing, 'finish', 'incomplete', 'unknown');
         void refresh();
-      } else if (typeof id === 'string' && id) newThread.published(id);
-      else notice = 'Sent. Reload to find the thread.';
+      } else if (typeof id === 'string' && id) newThread.published(id, timing);
+      else {
+        timingCall(timing, 'finish', 'incomplete', 'unknown');
+        notice = 'Sent. Reload to find the thread.';
+      }
       return;
     }
     selection.remember(null);
@@ -151,7 +189,7 @@ export async function mountReply(host, options) {
       done.hidden = false;
       done.onclick = () => options.confirmed(item.receipt.result);
       done.focus();
-      void refresh(item.receipt.result);
+      void refresh(item.receipt.result, timing);
       return;
     }
     options.confirmed?.(item.receipt.result);
@@ -159,7 +197,7 @@ export async function mountReply(host, options) {
     if (!copied) host.dispatchEvent(new Event('clew-sent'));
     // A pointer send can move focus off the textarea. Follow this receipt
     // once, after its row is painted, without focusing or reopening a draft.
-    void Promise.resolve(refresh(item.receipt.result)).then(() => {
+    void Promise.resolve(refresh(item.receipt.result, timing)).then(() => {
       if (!follow || signal.aborted || document.hidden ||
           !host.hasAttribute('data-writing') || host.closest('dialog, [inert], [hidden]') ||
           field.value || (document.activeElement !== document.body && !host.contains(document.activeElement))) return;
@@ -178,6 +216,21 @@ export async function mountReply(host, options) {
   session = await openWriter({ ...options, journal, target, changed, published, schedule, cancelSave });
   if (signal.aborted) return;
   const { editor, uploads } = session;
+  let heldWarning = '';
+  if (journal.heldWriter) {
+    const id = JSON.stringify([editor.key, journal.heldWriter]);
+    const [row] = await journal.current(editor.key, [id]);
+    if (signal.aborted) return;
+    const picture = row?.id === id && (row.uploadPresent || row.snapshot?.uploadState?.entries?.some(e => e.selected));
+    heldWarning = (picture ? "The picture wasn’t restored." : 'This draft is still open.') +
+      ' Close the other copy and reload.';
+  }
+  const missingPictures = new Set();
+  let pasteWarning = '';
+  if (options.quoteSwitch) {
+    if (heldWarning || pendingReply(editor) || editor.sendConflict || session.recovery || !options.quoteSwitch.install()) return;
+    installed = true;
+  }
   // Replacing a focused notice can clamp the page to a shorter layout
   // before the new field and its controls have been measured.
   const readingY = options.retrying && !newThread ? scrollY : null;
@@ -199,6 +252,12 @@ export async function mountReply(host, options) {
   if (host.classList.contains('for-you-write')) field.id = 'for-you-writing-body';
   const mentions = mountMentions(field, options, target);
   const recipients = find('.reply-to strong');
+  const shortcut = send.querySelector('span');
+  const queue = queuedSend({ editor, uploads, signal, changed, mentions,
+    // Reader can borrow the same reply box and return it to the thread.
+    view: () => field.isConnected && host.hasAttribute('data-writing') && !field.readOnly && !composing &&
+      !host.closest('[hidden], dialog:not([open])') && host.parentElement,
+  });
   const drafts = draftNotice(session, options, find, changed, failed, schedule);
   if (newThread) {
     field.rows = 3;
@@ -218,7 +277,23 @@ export async function mountReply(host, options) {
     window.addEventListener('resize', fitText, { signal });
     document.fonts.ready.then(() => { if (!signal.aborted) fitText(); });
   }
-  const previews = replyPictures(uploads, signal);
+  const previews = replyPictures(uploads, signal, missingPictures, () => {
+    fileState = undefined;
+    changed();
+  });
+  const checking = new Set();
+  async function recover(entry, retry) {
+    if (checking.has(entry.selection_id)) return;
+    checking.add(entry.selection_id);
+    changed();
+    try { await recoverPicture(uploads, entry, retry); }
+    catch (error) { failed(error); }
+    finally {
+      checking.delete(entry.selection_id);
+      changed();
+      if (!signal.aborted && editor.dirty) schedule();
+    }
+  }
   let fileState;
   function showFiles() {
     // Preparing a send moves the selections out of the draft. Only show
@@ -230,6 +305,21 @@ export async function mountReply(host, options) {
       return { id: entry?.selection_id ?? ref.id, file: !entry, text: name + ' · Attached',
         submission, ref, view: submission.id, actions: [] };
     }) : imageChoices(uploads, !field.readOnly);
+    for (const row of rows) {
+      if (row.rejected || row.submission || row.file) continue;
+      const entry = uploads.find(row.id), attempt = entry.attempts[entry.choice];
+      if (checking.has(row.id) && !uploads.running.has(row.id)) {
+        row.text = entry.file.name + ' · Checking the picture…';
+        row.actions = row.actions.filter(action => action.method === 'remove');
+      } else if (row.needsAttention && !entry.ready_descriptor && attempt?.role === 'image' &&
+          !entry.local_error && attempt.phase !== 'authority-blocked' &&
+          !refused(attempt)) {
+        row.text = entry.file.name + ' · Couldn’t upload your picture.';
+        row.actions = [{ method: 'recover', label: 'Try again' }, { method: 'remove', label: 'Remove' }];
+      } else if (refused(attempt)) {
+        row.actions = row.actions.filter(action => action.method !== 'retry');
+      }
+    }
     const next = JSON.stringify(rows.map(row => [row.id, row.view, row.text, row.actions]));
     if (next === fileState) return;
     fileState = next;
@@ -237,13 +327,13 @@ export async function mountReply(host, options) {
     files.replaceChildren(...rows.map(({ id, text, actions, needsAttention, rejected }) => {
       const row = document.createElement('div');
       const name = rejected ? 'failed paste' : text.slice(0, text.lastIndexOf(' · '));
-      const picture = pictures.get(id);
+      const picture = !missingPictures.has(id) && pictures.get(id);
       if (picture) {
         row.className = 'reply-picture';
         row.append(picture);
       }
       const caption = document.createElement('span');
-      if (rejected) caption.textContent = text;
+      if (rejected) caption.textContent = rejectedPaste(editor).message;
       else {
         const state = document.createElement('span');
         state.className = 'reply-file-status';
@@ -260,9 +350,10 @@ export async function mountReply(host, options) {
         button.setAttribute('aria-label', label + ' ' + name);
         button.onclick = async () => {
           if (signal.aborted || field.readOnly || !button.isConnected) return;
-          mentions.cancelSubmit();
+          queue.cancel();
           button.disabled = true;
           notice = '';
+          if (method === 'recover') return recover(uploads.find(id), true);
           try { await uploads[method](id); }
           catch (error) { failed(error); }
           finally { button.disabled = field.readOnly; changed(); }
@@ -278,8 +369,19 @@ export async function mountReply(host, options) {
   }
   function changed() {
     if (signal.aborted) return;
-    const pending = pendingReply(editor), locked = Boolean(busy || pending || editor.sendConflict || session.recovery);
-    const disabled = locked || composing || !written(editor.draft) || Boolean(uploads.pending());
+    const pending = pendingReply(editor), locked = Boolean(heldWarning || busy || pending || editor.sendConflict || session.recovery);
+    if (locked || composing) queue.cancel();
+    else queue.observe();
+    const disabled = locked || composing || (!written(editor.draft) || uploads.pending()) && !pictureWork(uploads);
+    if (queue.waiting !== send.hasAttribute('aria-busy')) {
+      if (queue.waiting) {
+        send.setAttribute('aria-busy', 'true');
+        send.replaceChildren('Sending…');
+      } else {
+        send.removeAttribute('aria-busy');
+        send.replaceChildren('Send', shortcut);
+      }
+    }
     const waiting = busy && options.api.peopleChecking;
     const hideCheck = !waiting && (busy || !pending || Boolean(session.recovery));
     check.disabled = busy;
@@ -291,12 +393,16 @@ export async function mountReply(host, options) {
       .map(id => id === newThread?.recipient?.id ? newThread.recipient.label : nameForId(id));
     text(recipients, names.join(', ') || (newThread ? 'everyone here' : 'this thread'));
     const recovery = drafts.paint(busy);
-    text(status, recovery ? recovery :
+    const message = recovery ? recovery :
       editor.sendConflict ? 'This draft needs review. Copy your words before opening the full editor.' :
       editor.journalError ? 'Couldn’t keep this draft on this device. Keep this page open.' :
       busy && waitingForTab ? 'Waiting for another tab to finish sending.' :
       busy ? 'Sending…' : pending ? 'Send unconfirmed. Check before trying again.' :
-      session.unsettledSave()?.error ? 'Draft saved on this device only.' : notice);
+      queue.message || (session.unsettledSave()?.error ? 'Draft saved on this device only.' : notice);
+    const restoreWarning = missingPictures.size && uploads.current().some(e =>
+      missingPictures.has(e.selection_id) && !checking.has(e.selection_id) && !e.ready_descriptor)
+        ? "The picture wasn’t restored. Remove it and paste it again." : '';
+    text(status, [pasteWarning, heldWarning, restoreWarning, message].filter(Boolean).join(' '));
     if (editor.uploadState || editor.rejectedPaste || files.childElementCount) showFiles();
   }
   function showWriting() {
@@ -317,11 +423,19 @@ export async function mountReply(host, options) {
     if (!await options.confirm() || signal.aborted || busy || pendingReply(editor) !== item) return;
     await submit();
   }
-  function submit() { return mentions.whenChecked(sendDraft, () => editor.localVersion); }
-  async function sendDraft() {
-    if (busy || composing || signal.aborted) return;
+  function submit() {
+    if (busy || composing || signal.aborted || queue.waiting || mentions.waiting) return;
     const prior = pendingReply(editor);
-    if (!prior && send.disabled) return;
+    if (prior) return mentions.whenChecked(() => sendDraft(prior), () => editor.localVersion);
+    if (send.disabled) return;
+    notice = '';
+    // Keep one timing for the original press across both pending checks.
+    return timeSend(options.sendClock, signal, timing => queue.submit(
+      () => sendDraft(prior, timing), () => timingCall(timing, 'finish', 'incomplete', 'cancelled')));
+  }
+  async function sendDraft(prior, timing) {
+    if (busy || composing || signal.aborted || pendingReply(editor) !== prior ||
+        !prior && (send.disabled || uploads.pending() || !written(editor.draft))) return;
     busy = true;
     cancelSave();
     changed();
@@ -329,15 +443,18 @@ export async function mountReply(host, options) {
       if (!prior && options.beforeSubmit) {
         if (options.api.peopleChecking && !await options.confirm()) return;
         signal.throwIfAborted();
-        await options.beforeSubmit();
+        await options.beforeSubmit(timing);
         signal.throwIfAborted();
       }
-      const item = await drafts.send(prior, waiting => { waitingForTab = waiting; changed(); });
+      const item = await drafts.send(prior, waiting => { waitingForTab = waiting; changed(); }, timing);
       if (!item) return;
       if (!prior && !signal.aborted && pendingReply(editor) === item) void resumeAfterCheck(item).catch(failed);
       if (item.status === 'refused') notice = item.receipt?.error?.message ?? 'Couldn’t send. Review your draft.';
-    } catch (error) { failed(error); }
-    finally {
+      return item;
+    } catch (error) {
+      timingCall(timing, 'finish', 'failed', 'unknown');
+      failed(error);
+    } finally {
       busy = waitingForTab = false;
       if (!signal.aborted) {
         showWriting();
@@ -351,8 +468,13 @@ export async function mountReply(host, options) {
     else delete host.dataset.replyTarget;
     selection.id = open ? target?.id : null;
   }
+  function cancelSend() {
+    const waiting = queue.waiting;
+    queue.cancel();
+    if (waiting) changed();
+  }
   function close() {
-    mentions.cancelSubmit();
+    cancelSend();
     if (options.close) return void options.close();
     if (newThread) return newThread.close();
     setWriting(false);
@@ -394,6 +516,7 @@ export async function mountReply(host, options) {
   }, { signal });
   field.addEventListener('input', () => {
     if (signal.aborted || field.readOnly) return;
+    pasteWarning = '';
     notice = '';
     selection.remember(target?.id);
     const patch = { body: field.value, caret: { start: field.selectionStart, end: field.selectionEnd } };
@@ -420,27 +543,47 @@ export async function mountReply(host, options) {
       if (!send.disabled) void submit();
     }
   });
-  add.onclick = () => { mentions.cancelSubmit(); picker.click(); };
+  add.onclick = () => { cancelSend(); picker.click(); };
   field.addEventListener('paste', event => {
-    if (signal.aborted || field.readOnly) return;
-    pasteImages(event, images => {
-      selection.remember(target?.id);
-      if (images.length) mentions.cancelSubmit();
-      for (const image of images) {
-        void uploads.add(image && namedPastedImage(image), { pasted: true }).catch(failed);
-      }
-    });
+    if (signal.aborted) return;
+    const images = pasteImages(event, files => files);
+    // Keep native text paste, including whitespace. WebKit can offer both
+    // a picture and its string representation in a single event.
+    if (!images && event.clipboardData?.getData?.('text/plain')) return;
+    cancelSend();
+    const warning = 'The picture wasn’t added.';
+    if (field.readOnly) {
+      pasteWarning = warning;
+      changed();
+      return;
+    }
+    pasteWarning = '';
+    if (!images || images.some(image => !image)) {
+      // Match a refused upload: keep Send blocked until the writer
+      // acknowledges the failed paste, scoped to this writing cycle.
+      editor.rejectedPaste = { id: crypto.randomUUID(), cycle: editor.clientCycleId, message: warning };
+      changed();
+    }
+    if (!images) return;
+    selection.remember(target?.id);
+    for (const image of images) {
+      if (image) void uploads.add(namedPastedImage(image), { pasted: true }).catch(failed);
+    }
   });
   picker.onchange = () => {
     const file = picker.files[0];
     picker.value = '';
     if (!signal.aborted && file && !add.disabled) {
-      mentions.cancelSubmit();
+      cancelSend();
       selection.remember(target?.id);
       void uploads.add(file, { fromFilePicker: true }).catch(failed);
     }
   };
   find('[data-close]').onclick = close;
+  // A pointer press must not dismiss a phone keyboard during the wait.
+  send.onmousedown = event => {
+    if (document.activeElement === field && (queue.waiting || pictureWork(uploads))) event.preventDefault();
+  };
   send.onclick = event => {
     // Return the caret as the user clicks. A late receipt must never
     // steal it back from a different field or a newly opened dialog.
@@ -461,18 +604,25 @@ export async function mountReply(host, options) {
       notice = 'Everyone in this topic can read this message.';
     }
   }
-  setWriting(Boolean(newThread || options.retrying || pendingReply(editor) || editor.holdsReplyWriting));
+  setWriting(Boolean(newThread || options.retrying || heldWarning || pendingReply(editor) || editor.holdsReplyWriting));
   showWriting();
   host.dataset.journal = 'ready';
   if (newThread || options.retrying) field.focus({ preventScroll: !newThread });
   if (readingY !== null && scrollY !== readingY) window.scrollTo(0, readingY);
   if (editor.dirty || session.unsettledSave()) schedule();
+  if (!field.readOnly) {
+    for (const entry of uploads.current()) {
+      if (uncertain(entry) && uploads.selected(entry) && uploads.pinned(entry)) void recover(entry, false);
+    }
+  }
   if (editor.draft.attachments.length) void uploads.validateRetained({ signal }).then(changed, failed);
 
   // The journal can replace queued typing while this visit owns the
   // editor. Before retiring it, put a strict write after the last edit.
   // Navigation never waits for the network or the autosave delay.
   async function keepReply() {
+    cancelSend();
+    if (heldWarning) return !signal.aborted;
     try {
       if (keepingFile()) {
         throw Error('Wait for the file to save on this device or remove it before leaving.');
@@ -490,5 +640,5 @@ export async function mountReply(host, options) {
       return false;
     }
   }
-  return Object.assign(keepReply, { target, journal, field, editor, host, save });
+  return Object.assign(keepReply, { target, journal, field, editor, host, save, failed });
 }

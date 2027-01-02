@@ -21,7 +21,17 @@ async function board(command) {
   return JSON.parse((await lines.next()).value);
 }
 
-function instrument({ ask }) {
+// Keep the app's CSP intact. The browser driver can otherwise compile
+// polling strings with eval, which is disabled on this page.
+async function until(page, predicate, value, { timeout = 6500 } = {}) {
+  const end = Date.now() + timeout;
+  while (!await page.evaluate(predicate, value)) {
+    if (Date.now() > end) throw Error('Condition not reached: ' + predicate);
+    await page.waitForTimeout(30);
+  }
+}
+
+function instrument({ ask, second }) {
   const fetch = window.fetch.bind(window);
   const now = () => Math.round(performance.now());
   let delay, until = 0, start, previous, missing, release, expected;
@@ -44,6 +54,8 @@ function instrument({ ask }) {
     data.panelWarning = null;
     data.rechecked = false;
     data.removed = null;
+    data.restored = false;
+    data.reconciled = false;
     data.count = null;
     previous = document.querySelector('#for-you-waiting').textContent.trim();
   };
@@ -63,23 +75,30 @@ function instrument({ ask }) {
       return Response.json({ error: { code: 'MISSED_TEST_READ' } });
     }
     const response = await fetch(url, options);
-    if (start && kind && ['message.send', 'message.edit', 'message.choose'].includes(kind)) {
+    if (start && kind && ['message.send', 'message.edit', 'message.choose', 'ask.snooze'].includes(kind)) {
       const receipt = await response.clone().json();
-      if (delay === 'receipt' && receipt.result?.answered_ask?.id === ask) {
+      if (delay === 'receipt' && (receipt.result?.answered_ask?.id === ask || kind === 'ask.snooze')) {
         delay = null;
         await pause();
       }
       data.commands.push({ kind, at: elapsed(), status: receipt.status, readsBefore: data.reads.length });
     }
-    if (delay === name && name || delay === 'scope' && name === 'for_you' && args.workspace_id && lane === 'foreground') {
+    const panel = delay === 'panel' && name === 'for_you' && args.window && lane === 'background';
+    if (panel || delay === name && name || delay === 'initial' && name === 'for_you' && args.window && !args.workspace_id && lane === 'foreground') {
       delay = null;
       const value = await response.json();
       data.older = value.count;
       // A pre-answer panel can have the same Ask with a different title.
       // A full-row equality check alone would restore the obsolete row.
-      if (name === 'for_you' && lane === 'background') {
+      if (name === 'for_you' && args.window) {
         const old = value.items?.find(item => item.wait?.message_id === ask);
         if (old) old.topic_title = data.changedTitle = 'Earlier title';
+        // A late read must not overwrite the surviving row either.
+        const survivor = value.items.find(item => item.wait?.message_id === second);
+        if (survivor) {
+          survivor.wait.text = 'Held panel marker';
+          survivor.wait.ask_context = { ...survivor.wait.ask_context, body: survivor.wait.text };
+        }
       }
       await pause();
       data.released = true;
@@ -111,12 +130,16 @@ function instrument({ ask }) {
       previous = count;
       if (count === '2') data.count ??= elapsed();
     }
-    if (!document.querySelector('#for-you-dialog article[data-message="' + ask + '"]')) data.removed ??= elapsed();
+    const row = document.querySelector('#for-you-dialog article[data-message="' + ask + '"]');
+    if (!row) data.removed ??= elapsed();
+    else if (data.removed != null) data.restored = true;
+    if (data.released && document.querySelector('#for-you-dialog article[data-message="' + second + '"]')
+        ?.parentElement.querySelector('.for-you-words')?.textContent === 'Held panel marker') data.reconciled = true;
   }).observe(document, { childList: true, subtree: true, characterData: true, attributes: true });
 }
 
 const begin = (page, block = false, words) => page.evaluate(args => window.begin(...args), [block, words]);
-const pauseOver = page => page.waitForFunction(() => elapsed() >= 10000, null, { timeout: 12000 });
+const pauseOver = page => until(page, () => elapsed() >= 10000, null, { timeout: 12000 });
 const settle = page => page.evaluate(() => new Promise(resolve =>
   requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
 const snapshot = page => page.evaluate(() => trial);
@@ -131,44 +154,93 @@ function checkOpening(log, command) {
   }
 }
 
-async function answer(page, { origin, ask, elsewhere }, scenario) {
-  const local = scenario === 'local', blocked = local || scenario === 'everywhere';
+async function later(page, row, scenario) {
+  const liveFirst = scenario === 'later-live-first';
+  const stale = scenario === 'later-local' || scenario === 'later-everywhere';
+  if (scenario === 'later-everywhere') {
+    await begin(page);
+    await page.evaluate(() => hold('panel'));
+    await board('tell');
+    await until(page, () => trial.held);
+    const passive = await snapshot(page);
+    assert.equal(passive.changedTitle, 'Earlier title');
+    assert.equal(passive.older, 3);
+    assert(passive.reads.length);
+    assert(passive.reads.every(r => r.lane === 'background'));
+  }
+  await row.getByRole('button', { name: 'Later', exact: true }).click();
+  if (liveFirst) await page.evaluate(() => hold('receipt'));
+  await begin(page, !liveFirst);
+  await page.getByRole('dialog', { name: 'Snooze until' }).getByRole('button', { name: /In 1 hour/ }).click();
+  if (liveFirst) {
+    await until(page, () => trial.held && trial.count != null);
+    assert.deepEqual((await snapshot(page)).commands, []);
+    await page.evaluate(() => resume());
+  }
+  await until(page, () => trial.commands.length && trial.removed != null);
+  if (!liveFirst) await pauseOver(page);
+  if (stale) {
+    await page.evaluate(() => resume());
+    await until(page, () => trial.released);
+    await page.locator('#for-you-dialog .for-you-content:not([aria-busy])').waitFor({ timeout: 15000 });
+    assert(!(await snapshot(page)).reconciled);
+    assert.equal(await page.locator('#for-you-dialog .for-you-waiting article[data-message]').count(), 2);
+  }
+  await settle(page);
+  const log = await snapshot(page);
+  assert.deepEqual(log.commands.map(r => [r.kind, r.status]), [['ask.snooze', 'committed']]);
+  assert.deepEqual(log.reads.filter(r => r.lane === 'foreground').map(r => [r.name, r.global]), [['for_you', true]]);
+  assert(!log.reads.slice(0, log.commands[0].readsBefore).some(r => r.lane === 'foreground'));
+  assert.deepEqual(log.counts, ['2']);
+  assert.equal(await row.count(), 0);
+  assert(!log.restored && !log.warnings);
+  if (!liveFirst) {
+    assert(log.reads.some(r => r.blocked));
+    assert(log.count != null && log.count < 1000 && log.removed < 1000);
+  }
+  return log;
+}
+
+async function answer(page, { origin, ask, elsewhere, preview }, scenario) {
+  const local = scenario === 'local' || scenario === 'later-local', blocked = local || scenario === 'everywhere';
   await page.goto(origin + '/clew/?topic=orchard&message=' + ask);
-  await page.waitForFunction(() => document.querySelector('#for-you-waiting').textContent.trim() === '3');
+  await until(page, () => document.querySelector('#for-you-waiting').textContent.trim() === '3');
   await page.locator('#reply[data-journal=ready] textarea').waitFor();
+  // Hold the initial global walk while the local Ask is already usable.
+  if (local || scenario === 'scope') {
+    await begin(page);
+    await page.evaluate(() => hold('initial'));
+  }
   await page.locator('#for-you').click();
   const panel = page.locator('#for-you-dialog');
-  const row = panel.locator('article[data-message="' + ask + '"]');
-  await row.waitFor();
-  if (scenario === 'scope') {
-    const filter = panel.getByRole('button', { name: /Made-up field notes/ });
-    await begin(page);
-    await page.evaluate(() => hold('scope'));
-    await filter.click();
-    await page.waitForFunction(() => trial.held);
+  const target = scenario === 'later-ready' ? preview : ask;
+  const row = panel.locator('article[data-message="' + target + '"]');
+  await row.waitFor({ state: 'attached' });
+  if (local || scenario === 'scope') {
+    await until(page, () => trial.held);
     const before = await snapshot(page);
-    assert.equal(before.reads.filter(r => r.name === 'for_you' && r.lane === 'foreground').length, 1);
-    // Only observe the new Tell. An opening echo could have refreshed
-    // the panel before the filter press and hidden a missing replay.
+    assert.equal(before.older, 3);
+    assert.equal(before.changedTitle, 'Earlier title');
+    assert.equal(before.reads.filter(r => r.name === 'for_you' && !r.global && r.lane === 'foreground').length, 2);
+    assert.equal(await panel.locator('.for-you-waiting article[data-message]').count(), 2);
+  } else await panel.locator('.for-you-content:not([aria-busy])').waitFor();
+  if (scenario === 'scope') {
+    // A Tell during the initial walk must queue exactly one passive replay.
     await begin(page, true);
     await board('tell');
-    await page.waitForFunction(() => trial.reads.some(r => r.name === 'changes' && r.blocked));
+    await until(page, () => trial.reads.some(r => r.name === 'changes' && r.blocked));
     assert(!(await snapshot(page)).reads.some(r => r.name === 'for_you' && !r.global));
     await page.evaluate(() => resume());
-    await panel.locator('article[data-message="' + elsewhere + '"]').waitFor({ state: 'detached' });
-    assert.equal(await filter.getAttribute('aria-pressed'), 'true');
-    await page.waitForFunction(() => trial.reads.some(r => r.name === 'for_you' && !r.global && r.blocked));
+    await panel.locator('article[data-message="' + elsewhere + '"]').waitFor({ state: 'attached' });
+    await until(page, () => trial.reads.some(r => r.name === 'for_you' && !r.global && r.blocked));
     const log = await snapshot(page);
     assert(!log.reads.some(r => r.name === 'for_you' && r.lane === 'foreground'));
     assert(!log.warnings);
     return log;
   }
-  if (local) {
-    const filter = panel.getByRole('button', { name: /Made-up field notes/ });
-    await filter.click();
-    await panel.locator('article[data-message="' + elsewhere + '"]').waitFor({ state: 'detached' });
-    assert.equal(await filter.getAttribute('aria-pressed'), 'true');
-  }
+  if (scenario === 'later-ready') await row.locator('..').locator('.for-you-line-button').click();
+  await row.waitFor();
+  if (scenario.startsWith('later-')) return later(page, row, scenario);
   const choice = scenario === 'choice';
   const field = row.getByRole('textbox', { name: 'Write a reply' });
   if (!choice) {
@@ -178,7 +250,7 @@ async function answer(page, { origin, ask, elsewhere }, scenario) {
   if (scenario === 'older-last') {
     await page.evaluate(() => hold('for_you'));
     await board('tell');
-    await page.waitForFunction(() => trial.held);
+    await until(page, () => trial.held);
     assert.equal((await snapshot(page)).older, 3);
     assert.equal((await snapshot(page)).changedTitle, 'Earlier title');
   }
@@ -188,20 +260,21 @@ async function answer(page, { origin, ask, elsewhere }, scenario) {
   else await field.press('Meta+Enter');
   if (scenario === 'live-first') {
     // Order both Live effects before releasing the response to the writer.
-    await page.waitForFunction(() => trial.held && trial.count != null &&
+    await until(page, () => trial.held && trial.count != null &&
       trial.reads.some(r => r.name === 'topic_opening' && r.lane === 'background'));
     assert.deepEqual((await snapshot(page)).commands, []);
     await page.evaluate(() => resume());
   }
-  await page.waitForFunction(() => trial.count != null && trial.removed != null && trial.commands.length);
-  if (scenario === 'older-last') {
+  await until(page, () => trial.count != null && trial.removed != null && trial.commands.length);
+  if (scenario === 'older-last' || local) {
     await page.evaluate(() => resume());
-    await page.waitForFunction(() => trial.released);
+    await until(page, () => trial.released);
   }
   if (blocked) await pauseOver(page);
   await settle(page);
   const log = await snapshot(page);
   assert.equal(await row.count(), 0);
+  assert(!log.restored && !log.reconciled);
   assert.equal((await page.locator('#for-you-waiting').textContent()).trim(), '2');
   assert.deepEqual(log.counts, ['2']);
   checkOpening(log, choice ? 'message.choose' : 'message.send');
@@ -228,7 +301,7 @@ async function topic(page, { origin, harbor }, scenario) {
     if (stale) await page.evaluate(() => hold('topic_opening'));
     if (scenario === 'retry') await page.evaluate(() => miss());
     const { arrival } = await board('arrive');
-    if (stale) await page.waitForFunction(() => trial.held);
+    if (stale) await until(page, () => trial.held);
     else {
       if (scenario === 'retry') {
         await page.locator('#retry').waitFor();
@@ -254,7 +327,7 @@ async function topic(page, { origin, harbor }, scenario) {
     const original = await ids();
     const fold = page.locator('#messages button.stack-run').first();
     await (await fold.isVisible() ? fold : page.locator('#earlier')).click();
-    await page.waitForFunction(count => document.querySelectorAll('#messages .message-card').length > count, original.length);
+    await until(page, count => document.querySelectorAll('#messages .message-card').length > count, original.length);
     older = (await ids()).find(id => !original.includes(id));
     assert(older);
   }
@@ -272,7 +345,7 @@ async function topic(page, { origin, harbor }, scenario) {
     if (history) await card(older).filter({ hasText: replacement }).waitFor({ state: 'attached' });
     if (stale) {
       await page.evaluate(() => resume());
-      await page.waitForFunction(() => trial.released);
+      await until(page, () => trial.released);
     }
     await settle(page);
     const log = await snapshot(page);
@@ -319,7 +392,8 @@ async function topic(page, { origin, harbor }, scenario) {
 
 let first = true;
 const scenarios = ['send', 'history', 'stale', 'passive', 'edit', 'retry',
-  'everywhere', 'local', 'choice', 'live-first', 'older-last', 'scope'];
+  'everywhere', 'local', 'choice', 'live-first', 'older-last', 'scope',
+  'later-everywhere', 'later-local', 'later-live-first', 'later-ready'];
 assert(cases.every(s => scenarios.includes(s)));
 try {
   for (const engine of [chromium, webkit]) {
@@ -337,7 +411,7 @@ try {
         page.on('pageerror', error => errors.push(error.message));
         page.setDefaultTimeout(5500);
         try {
-          await page.addInitScript(instrument, info);
+          await page.addInitScript(instrument, scenario === 'later-ready' ? { ask: info.preview } : info);
           const check = scenarios.indexOf(scenario) < 6 ? topic : answer;
           const result = await check(page, info, scenario);
           assert.deepEqual(errors, []);

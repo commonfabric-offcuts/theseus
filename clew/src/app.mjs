@@ -1,11 +1,17 @@
+import { warmPieces } from './pieces.mjs';
+import { latestPress, pieceFailed, reopen, takeReturn, watchPieces } from './recovery.mjs';
 import { offerPins } from './pins-load.mjs';
 import { afterPaint } from '../../web/after-paint.mjs';
 import { mountOutline } from './outline.mjs';
 import { checkedView, readFailure } from '../../web/freshness.mjs';
-import { ClewOpening, observeVisibility } from './opening.mjs';
+import { build, ClewOpening, observeVisibility } from './opening.mjs';
+import { sendClock, sentCard } from './send-timing.mjs';
+import { timingCall } from '../../web/action-timing.mjs';
+import { openingOfflineWords, openingReadOptions, openingRetries, openingTeamWords, openingTopicWords } from './opening-retry.mjs';
 import { readingOptions } from './reading-options.mjs';
 import { settingsPage } from './settings-load.mjs';
 import { connect } from './session.mjs';
+import { refreshQueue } from './refresh.mjs';
 import { waitingCount } from './waiting-count.mjs';
 import { reader, workingSet } from './reader.mjs';
 import { leaveFormattedText } from './format-visit.mjs';
@@ -22,10 +28,13 @@ import { mountCards } from './cards.mjs';
 import { mountReply, replyTarget } from './reply.mjs';
 import { pendingReturn } from './window-return.mjs';
 import { mountWriting, writingJournal, closeWriting } from './new-thread.mjs';
+import { teamAskWords } from './feed-ask.mjs';
+import { paintAskWords, showSuggested } from './ask.mjs';
 import { mountTeamCards } from './team-cards-load.mjs';
 import { refreshesContent } from '../../web/live.mjs';
 import { commandLetter, onMac, typingField } from '../../web/writing-input.mjs';
 import { inlineWords, parseBlocks } from '../../web/message-format.mjs';
+import { fullAppPath } from './full-app-links.mjs';
 
 function shownWords(blocks) {
   return blocks.map(block => {
@@ -45,7 +54,9 @@ const denied = error => ['authority', 'forbidden', 'reconnect'].includes(readFai
 const inspection = Symbol.for('theseus.topicWorkingSet');
 const life = new AbortController();
 const visibility = observeVisibility(document, window, life.signal);
-let cold = new URLSearchParams(location.search).get('topic') ? new ClewOpening('cold', visibility) : null;
+const entry = new URL(location.href);
+const handoff = fullAppPath(entry);
+let cold = !handoff && entry.searchParams.get('topic') ? new ClewOpening('cold', visibility) : null;
 let pins, knowledge, team, teamCards, visit, session, settings, outline, reload, keepReply, dismissMenus, visitURL, navigation = 0;
 
 let forYouWriterRetired = Promise.resolve();
@@ -73,9 +84,9 @@ function readWaitingCount(readClass = 'background') {
   if (countsStarted && !session.api.peopleChecking) void waiting.refresh(readClass);
 }
 
-function answeredForYou() {
+function answeredForYou(result, timing) {
   readWaitingCount('foreground');
-  return refreshSaved();
+  return refreshSaved(result, timing);
 }
 
 function offerForYou(workspace, signal) {
@@ -95,18 +106,21 @@ async function openForYou() {
   if (forYouButton.getAttribute('aria-busy') === 'true' || forYouButton.hidden ||
       session.api.peopleChecking || !visit) return;
   const { signal } = visit;
+  const requested = latestPress(signal, forYouButton);
   forYouButton.setAttribute('aria-busy', 'true');
   try {
     const module = await import('./for-you.mjs');
-    signal.throwIfAborted();
+    if (!requested()) return;
     forYou = await module.openForYou({
-      parent: page, opener: forYouButton, session, workspace: forYouWorkspace, visit: signal,
+      requested, parent: page, opener: forYouButton, session, workspace: forYouWorkspace, visit: signal,
       navigate: href => navigate(new URL(href, location.href).href), replyTo: writeForYouReply,
+      waitingRail: outline.waitingRail, showWaits: outline.showWaits,
       usable: () => !session.api.peopleChecking && !page.hidden,
       panelRead: waiting.panelRead, answered: answeredForYou, loaded: id => forYouMessages?.get(id),
+      snoozed: () => readWaitingCount('foreground'),
     });
   } catch {
-    if (!signal.aborted) status.textContent = 'Couldn’t open For you. Try again.';
+    if (requested()) pieceFailed('For you', signal);
   } finally {
     forYouButton.removeAttribute('aria-busy');
   }
@@ -147,7 +161,14 @@ async function writeForYouReply(host, item, signal, published, close, beforeSubm
     signal.throwIfAborted();
     const keep = await mountReply(host, { ...session, topicId: item.topic_id, signal, selection,
       messages: () => new Map([[target.id, target]]), journal: lease.journal,
-      refresh: result => result?.answered_ask?.id === target.id ? answeredForYou() : refreshSaved(),
+      refresh(result, timing) {
+        // For you can answer a different topic while the reader stays put.
+        if (item.topic_id !== page.dataset.topic) {
+          timingCall(timing, 'finish', 'incomplete', 'unknown');
+          timing = undefined;
+        }
+        return result?.answered_ask?.id === target.id ? answeredForYou(result, timing) : refreshSaved(result, timing);
+      },
       confirmed: published, close, beforeSubmit, commit: item.commit_seq });
     signal.throwIfAborted();
     signal.addEventListener('abort', release, { once: true });
@@ -225,7 +246,7 @@ function requestSearch(origin, button, { dialog, signal }) {
   }).catch(() => {
     if (search !== pending) return;
     cancel();
-    status.textContent = "Some results couldn't load";
+    pieceFailed('Search', signal);
     if (available()) button.focus({ preventScroll: true });
   });
 }
@@ -309,7 +330,7 @@ function expired() {
 }
 
 history.scrollRestoration = 'manual';
-async function open(timing, write, replyTo, searchTarget, transfer, closed) {
+async function open(timing, write, replyTo, searchTarget, transfer, closed, sent, renameTo) {
   if (life.signal.aborted) return;
   leave();
   const { api, bootstrap } = session;
@@ -322,14 +343,23 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed) {
     get('load-error').hidden = true;
     page.hidden = Boolean(api.peopleChecking);
   }
+  const returning = takeReturn(bootstrap);
+  if (returning?.writing) write = true;
+  const sidebar = returning?.piece.name === 'New topic' || returning?.piece.name === 'Menu' && returning.piece.topic
+    ? { piece: returning.piece, current: latestPress(signal) } : null;
+  watchPieces(page, session, signal, async () => {
+    if (teamCards?.canClose() === false || forYou && !await forYou.keep() || keepReply && !await keepReply()) return false;
+    rememberPlace?.();
+    return !signal.aborted && location.href === visitURL;
+  });
   const query = new URLSearchParams(location.search);
-  const topicId = query.get('topic'), messageId = query.get('message');
+  const topicId = query.get('topic'), messageId = query.get('message') || returning?.thread;
   const topicOnly = !!topicId && !messageId && history.state?.clewTopic === topicId;
   messages.setAttribute('aria-busy', 'true');
   status.textContent = '';
   const summary = !topicId && query.get('outcome');
   if (summary) page.dataset.summary = summary;
-  outline.select(topicId, summary);
+  outline.select(topicId, summary, sidebar);
   window.scrollTo(0, 0);
   const failed = error => {
     if (signal.aborted) return;
@@ -352,11 +382,23 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed) {
     if (topicId && !page.dataset.topic && !session.windowView && !api.signedOut &&
         readFailure(error).code === 'VIEW_TOO_LARGE') outline.show();
   };
+  let place;
   const threadRows = new WeakMap();
-  const menus = mountMenus(page, signal, session, { threadRows,
+  const menus = mountMenus(page, signal, session, { threadRows, topicPlace: outline.topicPlace,
+    async keepDraft() {
+      if (teamCards?.canClose() === false || forYou && !await forYou.keep()) return false;
+      if (signal.aborted || !topicWriter) return !signal.aborted;
+      if (room.keep && !await room.keep()) return false;
+      return !signal.aborted && topicWriter.flush();
+    },
     reply: id => navigate(new URL('/clew/?' + new URLSearchParams({ topic: topicId, message: id }),
       location.href).href + (session.windowView ? location.hash : ''), { replyTo: id }),
     refresh, list: outline.refresh, life: life.signal, navigate, closed, room: () => room,
+    renamePlace() {
+      const inset = get('held').firstElementChild.getBoundingClientRect().bottom;
+      const anchor = place?.visible(inset);
+      if (anchor) return draw => place.paint(draw, false, null, anchor);
+    },
   });
   dismissMenus = menus.dismiss;
   outline.bindMenus(menus, signal);
@@ -366,9 +408,13 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed) {
   if (!topicId) {
     offerForYou(summary || null, signal);
     menus.start();
+    if (returning && !sidebar) afterPaint(window, () => { if (!signal.aborted) void reopen(returning.piece, null, menus, signal); });
     if (!summary) return;
     const start = async () => {
-      const { mountSummary } = await import('./summary.mjs');
+      const { mountSummary } = await import('./summary.mjs').catch(error => {
+        pieceFailed('Summary', signal);
+        throw error;
+      });
       if (signal.aborted) return;
       reload = mountSummary(session, summary, signal, failed, outline.summaryCounts, notice.clear);
       return reload();
@@ -377,9 +423,9 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed) {
     reload = () => loading ??= start().catch(failed).finally(() => { loading = null; });
     return reload();
   }
-  const place = readingPlace(messages, bootstrap, topicId, signal, transfer?.place);
+  place = readingPlace(messages, bootstrap, topicId, signal, transfer?.place);
   rememberPlace = place.remember;
-  const selection = replyTarget(bootstrap, topicId, messageId || place.replyId);
+  const selection = replyTarget(bootstrap, topicId, returning && place.replyId || messageId || place.replyId);
   if (topicOnly) selection.id = null;
   let writer;
   if (!session.windowView) knowledge = knowledgePage(page, signal, session, {
@@ -388,22 +434,33 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed) {
   if (!session.windowView) team = teamPage(page, signal, session, {
     topicId, refresh, dismissMenus: menus.dismiss, mountPhoneNav, cancelPendingSearch,
     message: actor => writer?.message(actor), navigate: href => navigate(href),
+    restoreCards: returning?.piece.name === 'Team cards' && history.state?.clewTeam,
   });
   const paint = mountCards(messages, signal, { ...session, refresh, place, topicOnly, closed, threadRows,
+    checkHands: () => read(true).catch(failed),
     away: (topic, root) => session.windows?.away(topic, root) }, outline.refresh, {
     signal, refresh, refreshSaved, place, openReply: (id, done) => writer.answer(id, done),
+    revealMoved: id => fold.reveal(id),
+    confirmEdit: source => paging.confirmEdit(source),
   });
   const room = { ...session, topicId, refresh, refreshSaved, signal, place, more: menus.more,
+    quote: (item, excerpt) => writer?.quote(item, excerpt),
     messages: () => currentMessages, handoff: () => writer?.handoff(), get primary() { return writer?.primary(); } };
   const fold = mountFolds(messages, signal, room, topicId, place, menus, searchTarget);
   const paging = threadHistory({ fold, api, bootstrap, signal, topicId, messageId, topicOnly, place, host: messages, paint,
-    failed: error => { if (denied(error)) expired(); } });
+    refreshes: session.refreshes, failed: error => { if (denied(error)) expired(); } });
   room.paging = paging;
   let deferred, currentMessages;
   const read = reader({ prepare: paging.prepare, api, bootstrap, live: session.live, topicId, messageId,
     pinnedSource: item => pins?.watches(item),
     pinsChanged: session.windowView ? null : hits => pins?.refresh(hits),
-    selection, signal, changed, confirmed, preview(views, opening) {
+    selection, signal, changed, visible: () => !document.hidden, refreshes: session.refreshes, warn: notice.failed, confirmed, openingRetries: session.openingRetries,
+    waiting(value) {
+      if (signal.aborted) return;
+      notice.opening(value);
+      if (value) void outline.show();
+    },
+    preview(views, opening) {
       if (!page.hidden && !page.hasAttribute('data-new-thread')) paging.preview(views, opening);
     } });
   function changed(update) {
@@ -450,7 +507,8 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed) {
     offerForYou(views.topic.workspace_id, signal);
     teamCards = mountTeamCards(page, signal, session, {
       topicId, workspace: views.topic.workspace_id, dismissMenus: menus.dismiss, showForYou: openForYou,
-      cancelPendingSearch,
+      cancelPendingSearch, paintAskWords, showSuggested,
+      teamAskWords: row => teamAskWords(row, currentMessages, topicId, bootstrap.actor),
       openMessage(topic, message, asReply) {
         const url = new URL('/clew/', location.href);
         url.searchParams.set('topic', topic);
@@ -465,8 +523,14 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed) {
       // On reload restore only the top page. Otherwise a tab and Settings
       // each make the other inert, leaving the reading column blank.
       if (!history.state?.clewSettings) restoreTab();
-      menus.start();
-      if (!session.windowView) outline.show(views.topic.workspace_id);
+      if (closed?.result || session.windowView) menus.start();
+      if (renameTo && thread?.id === renameTo) menus.rename(renameTo);
+      const restore = returning && (!returning.thread || returning.thread === thread?.id);
+      if (!session.windowView) outline.show(views.topic.workspace_id, restore ? sidebar : null);
+      if (restore && !sidebar) {
+        if (returning.piece.name === 'Pinned' && pins) void pins.open(returning.piece.key, { focusTitle: true });
+        else void reopen(returning.piece, room, menus, signal);
+      }
     });
     signal.addEventListener('abort', cancel, { once: true });
     if (session.windows?.away(topicId, thread?.id)) {
@@ -504,15 +568,32 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed) {
         if (deferred) changed(deferred);
         deferred = null;
       },
-      published(id, target) {
-        if (signal.aborted || location.href !== visitURL) return;
+      published(id, target, clock) {
+        if (signal.aborted || location.href !== visitURL) return timingCall(clock, 'finish', 'incomplete', 'retired');
         const destination = new URL(visitURL);
         destination.searchParams.set('message', id);
-        void navigate(destination.href, { previous: target || priorThread });
+        void navigate(destination.href, { previous: target || priorThread, sent: clock && { id, timing: clock } });
       },
     });
     keepReply = async () => (!room.keep || await room.keep()) && writer.keep();
     session.windowView?.bind(room);
+    // A writer can recover through Retry after its initial promise failed.
+    // Queue the first hint only after a painted, writable thread exists.
+    if (thread?.messages.length && !session.windowView) {
+      const ready = new MutationObserver(schedule);
+      function schedule() {
+        if (reply.dataset.journal !== 'ready') return;
+        ready.disconnect();
+        const cancel = afterPaint(window, () => {
+          if (!signal.aborted && !page.hidden && reply.dataset.journal === 'ready' &&
+              messages.querySelector('.message-card')) void warmPieces(document, life.signal);
+        });
+        signal.addEventListener('abort', cancel, { once: true });
+      }
+      ready.observe(reply, { attributeFilter: ['data-journal'] });
+      signal.addEventListener('abort', () => ready.disconnect(), { once: true });
+      schedule();
+    }
     writer.ready.then(() => {
       if (replyTo && !signal.aborted) get('inline-writing-body')?.focus();
       timing?.report(session, signal, opening);
@@ -524,26 +605,32 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed) {
     notice.clear();
     status.textContent = write && !messages.childElementCount ? 'Nothing here yet' : '';
   }
-  reload = direct => (direct ? read.foreground() : read()).catch(failed);
-  await reload();
+  reload = (direct, receipt) => {
+    const loaded = direct ? read.foreground(receipt?.timing) : read();
+    return receipt ? loaded.then(() => sentCard(messages, receipt, room.messages), failed) : loaded.catch(failed);
+  };
+  await reload(Boolean(sent), sent);
 }
 
-function refreshSaved() {
-  return refresh(true);
+function refreshSaved(result, timing) {
+  const sent = timing && { id: result?.message_id, timing };
+  if (sent && (!page.dataset.topic || !reload)) timingCall(timing, 'finish', 'incomplete', 'unknown');
+  return refresh(true, sent);
 }
 
-function refresh(direct = false) {
+function refresh(direct = false, sent) {
   if (life.signal.aborted) return;
   void outline?.refresh();
   void teamCards?.update();
-  return reload?.(direct === true);
+  return reload?.(direct === true, sent);
 }
-async function navigate(href, { write = false, previous, replyTo, searchTarget, transfer, departed, closed } = {}) {
+async function navigate(href, { write = false, previous, replyTo, searchTarget, transfer, departed, closed, sent, renameTo } = {}) {
   const hasTopic = new URL(href ?? location.href).searchParams.get('topic');
   const timing = cold ?? (hasTopic ? new ClewOpening('switch', visibility) : null);
   cold = null;
   const step = ++navigation;
   if (teamCards?.canClose() === false || forYou && !await forYou.keep() || !departed && keepReply && !await keepReply()) {
+    timingCall(sent?.timing, 'finish', 'incomplete', 'cancelled');
     // Back and Forward have already changed the address. Keep it paired
     // with the visible draft if the device could not retain the writing.
     if (step === navigation && !life.signal.aborted) {
@@ -554,7 +641,7 @@ async function navigate(href, { write = false, previous, replyTo, searchTarget, 
     }
     return;
   }
-  if (life.signal.aborted || step !== navigation) return;
+  if (life.signal.aborted || step !== navigation) return timingCall(sent?.timing, 'finish', 'incomplete', 'retired');
   if (previous && history.state?.clewReply?.id !== previous) {
     // Keep the original URL and its reading position when the reply was
     // recorded. For an unpinned visit, Back still needs a destination.
@@ -566,7 +653,10 @@ async function navigate(href, { write = false, previous, replyTo, searchTarget, 
   }
   if (href && new URL(href).pathname === '/') return location.assign(href);
   if (href) history.pushState(closed ? { clewTopic: hasTopic } : null, '', href);
-  void open(timing, write, replyTo, searchTarget, transfer, closed).catch(error => { if (error?.name !== 'AbortError') expired(); });
+  void open(timing, write, replyTo, searchTarget, transfer, closed, sent, renameTo).catch(error => {
+    timingCall(sent?.timing, 'finish', 'incomplete', 'retired');
+    if (error?.name !== 'AbortError') expired();
+  });
 }
 
 window.addEventListener('pagehide', () => {
@@ -578,10 +668,10 @@ window.addEventListener('pageshow', event => { if (event.persisted) location.rel
 // the layout viewport. Only watch the geometry while there is a note.
 function connectionNote(note) {
   let tooLarge = false;
-  const failure = () => page.dataset.summary ? 'Couldn’t refresh this summary.' :
+  const failure = () => opening === 'offline' ? openingOfflineWords : opening ? openingTopicWords : page.dataset.summary ? 'Couldn’t refresh this summary.' :
     tooLarge ? 'This topic is too large to open. Choose another topic, or retry.' : 'Couldn’t refresh this topic.';
   const topics = get('topics-failure');
-  let watch, showing, waiting = false, topicFailed = false, listFailed = false;
+  let watch, showing, waiting = false, opening = false, topicFailed = false, listFailed = false;
   function place() {
     const viewport = window.visualViewport;
     const top = viewport?.offsetTop ?? 0;
@@ -610,11 +700,13 @@ function connectionNote(note) {
   function render(floating = Boolean(messages.querySelector('.message-card'))) {
     // The reader's Retry refreshes both reads. The list's own button only
     // retries the list. Leave the active control in place on repeated errors.
-    const button = topicFailed ? retry : listFailed ? topics : null;
-    const next = waiting ? 'reconnecting' : floating ? button : null;
-    retry.hidden = !topicFailed || (floating && waiting);
-    topics.hidden = !listFailed || (floating && (waiting || topicFailed));
-    if (!floating && topicFailed) status.textContent = failure();
+    const showRetry = opening || topicFailed;
+    const button = showRetry ? retry : listFailed ? topics : null;
+    const reconnect = waiting && opening !== 'offline';
+    const next = reconnect ? 'reconnecting' : floating ? button : null;
+    retry.hidden = !showRetry || (floating && reconnect);
+    topics.hidden = !listFailed || (floating && (reconnect || showRetry));
+    if (!floating && showRetry) status.textContent = failure();
     if (showing === next) {
       if (next === retry) note.firstChild.data = failure();
       return;
@@ -622,7 +714,7 @@ function connectionNote(note) {
     if (showing === retry) status.after(retry);
     if (showing === topics) title.before(topics);
     showing = next;
-    if (waiting) note.textContent = 'Reconnecting. What you write is kept.';
+    if (reconnect) note.textContent = 'Reconnecting. What you write is kept.';
     else if (next === retry) note.replaceChildren(failure(), retry);
     else if (next === topics) note.replaceChildren(topics);
     else {
@@ -647,6 +739,14 @@ function connectionNote(note) {
   }
   return {
     get topicFailed() { return topicFailed; },
+    get openingActive() { return opening; },
+    opening(value) {
+      if (opening === value) return;
+      opening = value;
+      page.toggleAttribute('data-opening-retry', Boolean(value));
+      if (!value && [openingTopicWords, openingOfflineWords].includes(status.textContent)) status.textContent = '';
+      render();
+    },
     failed(error) {
       tooLarge = readFailure(error).code === 'VIEW_TOO_LARGE';
       topicFailed = true;
@@ -654,8 +754,9 @@ function connectionNote(note) {
     },
     clear(hasMessages) {
       // A list failure can outlast a visit or precede its first paint.
-      if (!topicFailed && !listFailed) return;
-      topicFailed = false;
+      if (!topicFailed && !listFailed && !opening) return;
+      topicFailed = opening = false;
+      page.removeAttribute('data-opening-retry');
       render(hasMessages);
     },
     listFailed(value) {
@@ -671,7 +772,9 @@ function connectionNote(note) {
   };
 }
 const notice = connectionNote(get('connection-note'));
-connect({ timing: cold, token: document.querySelector('meta[name="aim-next-session"]').content,
+// Replace a pasted full-app address before Clew reads a topic or claims its draft.
+if (handoff) location.replace(handoff);
+else connect({ timing: cold, token: document.querySelector('meta[name="aim-next-session"]').content,
   reconnecting: notice.reconnecting,
   signal: life.signal, refresh, reading: () => page.dataset.summary ? refresh() : outline?.refresh(), expired, cover: hidden => {
     // The first paint or a live arrival can land while People is checking
@@ -692,6 +795,11 @@ connect({ timing: cold, token: document.querySelector('meta[name="aim-next-sessi
 }).then(async result => {
   if (life.signal.aborted) return;
   session = result;
+  session.openingRetries = openingRetries(document, life.signal);
+  session.openingReadOptions = openingReadOptions;
+  session.openingTeamWords = openingTeamWords;
+  session.refreshes = refreshQueue(session.api);
+  session.sendClock = sendClock(session, life.signal, build);
   session.readingOptions = readingOptions(window, session.bootstrap);
   const { signal } = life;
   if (location.hash.startsWith('#thread-window=')) {
@@ -710,7 +818,7 @@ connect({ timing: cold, token: document.querySelector('meta[name="aim-next-sessi
     return true;
   }, notice.listFailed);
   page.addEventListener('click', event => {
-    const link = event.target.closest('#outcome-name[href], #summary a[href], #latest a[href], #people a[data-person], #outline a[data-topic-id], #messages a.message-link, .message-answered-in a, #threads a[data-thread-id], #topic-list a[data-thread-id], #all-threads a[data-thread-id]');
+    const link = event.target.closest('#outcome-name[href], #summary a[href], #latest a[href], #people a[data-person], #outline a[data-topic-id], #messages a.message-link, .message-answered-in a, #threads a[data-thread-id], #next-for-you a[data-thread-id], #topic-list a[data-thread-id], #all-threads a[data-thread-id]');
     if (!link || event.defaultPrevented || event.button || event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return;
     if (link.origin !== location.origin || link.pathname !== '/clew/' &&
         !((link.dataset.person || link.closest('#summary')) && link.pathname === '/') || link.target || link.hasAttribute('download')) return;
@@ -738,7 +846,11 @@ connect({ timing: cold, token: document.querySelector('meta[name="aim-next-sessi
       list.dispatchEvent(new Event('restore'));
     } else void navigate();
   }, { signal });
-  retry.addEventListener('click', refreshSaved, { signal });
+  retry.addEventListener('click', () => {
+    const opening = notice.openingActive;
+    void refreshSaved();
+    if (opening) void outline.retryOpening();
+  }, { signal });
   // One opener in reading order, beside the brand or between the phone controls.
   const narrow = matchMedia('(max-width: 1199px)');
   const positionSearch = () => {
@@ -772,7 +884,7 @@ connect({ timing: cold, token: document.querySelector('meta[name="aim-next-sessi
       else closeSearch();
     }
   }, { signal, capture: true });
-  mountKeys(page, signal, { navigate, reveal: outline.reveal });
+  mountKeys(page, signal, { navigate, reveal: outline.reveal, topicFolder: outline.topicFolder });
   forYouButton.addEventListener('click', openForYou, { signal });
   const off = session.live?.listen(event => {
     const arrivalsChanged = event.attention && forYouArrivals(event.attention, event.seq);

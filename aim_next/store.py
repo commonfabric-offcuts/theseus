@@ -768,6 +768,7 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, People, PeopleAdmin, Outs
         db = None
         fence = None
         hold = WriteHold()
+        authority_checked = False
         try:
             if envelope.get("instance_id") != self.instance_id:
                 raise Refusal("INSTANCE_MISMATCH", "Command belongs to another instance")
@@ -792,6 +793,7 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, People, PeopleAdmin, Outs
             identity = self._actor(db, actor)
             if envelope["expected"]["authority"] != {"authority_id": fence.record["authority_id"], "authority_epoch": fence.record["epoch"]}:
                 raise AuthorityError("AUTHORITY_CHANGED", "This act belongs to another authority epoch; reconcile it without changing its captured binding")
+            authority_checked = True
             self._outside_command_scope(db, actor, envelope)
             if kind in PEOPLE_COMMANDS:
                 self._require_people_operator(db, actor)
@@ -929,7 +931,9 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, People, PeopleAdmin, Outs
                 db.close()
             if fence is not None:
                 fence.close()
-            hold.publish(self.path, 'command')
+            # A stale binding must leave even the new authority’s telemetry untouched.
+            if authority_checked:
+                hold.publish(self.path, 'command')
 
         # Only a fresh commit reaches here. Replays return the saved receipt
         # above, and both the writer connection and its authority fence are closed.
@@ -1073,38 +1077,17 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, People, PeopleAdmin, Outs
             message_edit.reading.reset(token)
         answer, pairs = message_edit.handed(db, current, answer)
         removal.refuse_unsent_projection(db, removal.content_ids(answer, pairs, args))
-        media_removal.project(db, answer)
+        # Topic openings already projected media before fitting the page.
+        if handler != self._view_topic_opening:
+            media_removal.project(db, answer)
         if handler == self._view_workspace_opening and len(_json(answer).encode("utf-8")) > LIMITS["summary_utf8_bytes"]:
             raise Refusal("VIEW_TOO_LARGE", "The outcome opening cannot fit in the bounded response")
-        opening = handler == self._view_topic_opening
-        if opening or handler == self._view_topic_dossiers:
-            counts = (answer["feed"] if opening else answer)["counts"]
-            # The optional projection uses only space left by the existing
-            # cards and editor, including final attachment annotations.
-            optional = [(counts, "waiting_roots", counts.pop("waiting_roots"))]
-            if opening:
-                optional.extend((answer, key, answer.pop(key)) for key in ("marks", "pipeline_row") if key in answer)
-            reply = answer.pop("reply_editor", None) if opening else None
-            limit = LIMITS["summary_utf8_bytes"]
+        if handler == self._view_topic_dossiers:
+            counts = answer["counts"]
+            waiting = counts.pop("waiting_roots")
             size = len(_json(answer).encode("utf-8"))
-            if opening and size > limit:
-                answer["editor"] = None
-                size = len(_json(answer).encode("utf-8"))
-                if size > limit:
-                    raise Refusal("VIEW_TOO_LARGE", "The topic opening cannot fit in the bounded response")
-            for target, key, value in optional:
-                # Both objects already have fields. Replace the braces with one comma.
-                field_bytes = len(_json({key: value}).encode("utf-8")) - 1
-                if size + field_bytes <= limit:
-                    target[key] = value
-                    size += field_bytes
-                else:
-                    reply = None
-            # Only spare bytes after every existing field, including media annotations.
-            if reply is not None and answer["editor"] is not None:
-                field_bytes = len(_json({"reply_editor": reply}).encode("utf-8")) - 1
-                if size + field_bytes <= limit:
-                    answer["reply_editor"] = reply
+            if size + len(_json({"waiting_roots": waiting}).encode("utf-8")) - 1 <= LIMITS["summary_utf8_bytes"]:
+                counts["waiting_roots"] = waiting
         # Empty image/attachment projections have no words marker. Their final
         # content identities cross this same boundary, including raw media.
         if current.agent and marks:
@@ -1802,11 +1785,7 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, People, PeopleAdmin, Outs
         listed_items = placed_items + ([conversation_item] if conversation_item is not None else [])
         if move_context is None:
             coming_up.attach(self, db, actor, listed_items, rail.timers)
-        maximum = LIMITS["topic_list_title_chars"]
-        for item in listed_items:
-            if len(item["title"]) > maximum:
-                item["title"] = item["title"][:maximum - 1] + "…"
-                item["title_truncated"] = True
+        self._limit_topic_titles(listed_items)
         if move_context is not None:
             answer.update(move_context)
         first_root = root and after is None
@@ -1823,6 +1802,14 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, People, PeopleAdmin, Outs
         if first_root:
             answer.update(self._folder_tree(db, workspace_id, available))
         return answer
+
+    @staticmethod
+    def _limit_topic_titles(listed_items):
+        maximum = LIMITS["topic_list_title_chars"]
+        for item in listed_items:
+            if len(item["title"]) > maximum:
+                item["title"] = item["title"][:maximum - 1] + "…"
+                item["title_truncated"] = True
 
     def _fit_topic_page(self, answer, room):
         """Keep the title and ordering readable when new placement metadata fills a broker frame."""

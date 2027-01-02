@@ -70,6 +70,10 @@ def register(verb):
     result.add_argument("reply_message_id")
     result.add_argument("outcome", choices=("done", "failed"))
 
+    refresh_done = verb("refresh-done")
+    refresh_done.add_argument("request_id")
+    refresh_done.add_argument("--operation")
+
     cover = verb("cover")
     choice = cover.add_mutually_exclusive_group(required=True)
     choice.add_argument("message", nargs="?")
@@ -351,6 +355,11 @@ class CoverVerbs:
                                      {"day_cover_revision": expected}, operation=self.operation_of())
         root = selection["message_id"] or "no visible day dossier"
         self.out.plain(f"{root} (revision {selection['revision']})")
+
+    def do_refresh_done(self):
+        result = self.command("refresh.complete", {"request_id": self.options.request_id}, {},
+                              operation=self.operation_of())
+        self.out.plain("Already up to date: " + result["message_id"])
 
     def do_cover(self):
         options = self.options

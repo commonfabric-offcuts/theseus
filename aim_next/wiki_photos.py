@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from . import image_dimensions
 from .contract import LIMITS, Refusal, _bounded_page, _page_size
 from .delivery import _now_ms
 from .file_tags import FILE_AVAILABLE
@@ -128,9 +129,12 @@ class WikiPhotos:
             (note_id, revision),
         ).fetchone()
         if changed:
-            page_id = note_id[len(NOTES_PREFIX):] if note_id.startswith(NOTES_PREFIX) else None
-            for page in db.execute(CHANGED_NOTE_PAGES, (note_id, page_id, note_id)).fetchall():
-                self._signal_wiki_page(db, page["id"], page["workspace_id"])
+            self._signal_wiki_note_pages(db, note_id)
+
+    def _signal_wiki_note_pages(self, db, note_id):
+        page_id = note_id[len(NOTES_PREFIX):] if note_id.startswith(NOTES_PREFIX) else None
+        for page in db.execute(CHANGED_NOTE_PAGES, (note_id, page_id, note_id)).fetchall():
+            self._signal_wiki_page(db, page["id"], page["workspace_id"])
 
     def _wiki_photo_attachment(self, row):
         attachment = self._media_descriptor(row)
@@ -191,4 +195,9 @@ class WikiPhotos:
 
         keys = {row["id"]: [row["sort_revision"], row["id"]] if row["sort_revision"] else row["id"]
                 for row in rows}
-        return _bounded_page(answer, rows, limit, photo, lambda item: keys[item["attachment"]["id"]])
+        items = [photo(row) for row in rows]
+        visible = items[:limit]
+        if answer.get("hero"):
+            visible.append(answer["hero"])
+        image_dimensions.measure_page(db, visible)
+        return _bounded_page(answer, items, limit, dict, lambda item: keys[item["attachment"]["id"]])

@@ -1,3 +1,4 @@
+import { pieceFailed } from './recovery.mjs';
 import { openWindow } from './popup.mjs';
 import { pngPicture, shownSize } from '../../web/card-picture-layout.mjs';
 import { reserveScroll } from './reading-place.mjs';
@@ -50,12 +51,7 @@ export function bindPicture(frame, item, attachment, read, signal, bootstrap) {
       if (!request.signal.aborted) viewPicture(frame, ref, inOrder(frame), bootstrap, openWindow, event.detail === 0);
     } catch {
       if (request.signal.aborted) return;
-      const note = doc.createElement('span');
-      note.className = 'picture-error';
-      note.setAttribute('role', 'alert');
-      note.textContent = 'Couldn’t open picture. Try again';
-      frame.querySelector('.picture-error')?.remove();
-      frame.append(note);
+      pieceFailed('Picture', signal, { id: item.id, picture: attachment.id, reader: !!frame.closest('.room') });
     } finally {
       request.abort();
       if (pending === request) pending = null;
@@ -71,8 +67,9 @@ export async function decodedPicture(doc, url, blob) {
 }
 
 export function sizeFrame(frame, width, height) {
-  frame.style.width = Math.min(360, width, 420 * width / height) + 'px';
-  frame.style.aspectRatio = width + ' / ' + height;
+  frame.style.setProperty('--picture-width', Math.min(600, width, 420 * width / height) + 'px');
+  frame.style.setProperty('--picture-ratio', width + ' / ' + height);
+  frame.classList.add('picture-sized');
 }
 
 // A visible selection tells us exactly where the reader is, even when
@@ -125,6 +122,14 @@ export function showPicture(frame, file, picture, place) {
   const doc = frame.ownerDocument, image = doc.createElement('img');
   image.alt = file.name;
   image.src = picture.url;
+  const slot = frame.querySelector('.picture-slot');
+  // A stored size already reserved this part of the reading surface.
+  // The browser can decode a different orientation or screen scale.
+  // Fit that image inside the reserved frame without moving the caption.
+  if (frame.classList.contains('picture-sized')) {
+    slot.replaceChildren(image);
+    return;
+  }
   // The reading-place observer anchors a whole message. Also protect
   // words below an unsized picture *within* that same long message.
   const room = frame.closest('.room');
@@ -135,8 +140,7 @@ export function showPicture(frame, file, picture, place) {
   const before = open && (scrolled || line) && frame.getBoundingClientRect();
   if (line && before.height && !room) holdCaption(frame, line);
   sizeFrame(frame, picture.width, picture.height);
-  image.style.width = frame.style.width;
-  frame.replaceChildren(image);
+  slot.replaceChildren(image);
   // Keep the reading line below a picture near the top of the view.
   // A picture farther down must not drag the preceding words upward.
   if (!before?.height || (!line && before.top >= win.innerHeight / 3)) return;
