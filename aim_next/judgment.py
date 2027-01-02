@@ -20,6 +20,8 @@ DEPLOY_TOOL = ("tools/deploy.py", "tools/backup_retention.py", "tools/release_ch
                "tools/browser_parts.py", "tools/release_speed.py", "tools/release_speed_native.mjs", "tools/release_speed_fixture.py",
                "tools/release_speed_probe.mjs",
                "tools/release_speed_seed.py",
+               "tools/landing/node_suite_check.sh", "tools/landing/node_worker.py",
+               "tools/landing/node_worker_receipts.py", "tools/landing/node_worker_host.py",
                "tools/landing/carry_ordinary.sh", "tools/landing/startup_archive_carry.py",
                "tools/landing/land.py", "tools/landing/release_group.py", "tools/landing/verify_published_release.py",
                "tools/landing/realdata_proof.py", "tools/landing/rehearsal_checks.py", "tools/landing/scale_rehearsal.py",
