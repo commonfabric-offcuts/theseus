@@ -23,20 +23,32 @@ export function mountThreadRename(page, signal, { api, bootstrap }, current, fin
 
   function close(restore = false) {
     if (!editor) return;
-    const { form, from, returnFocus, resize, restorePlace } = editor;
+    const { form, from, startY, returnFocus, resize, restorePlace } = editor;
     const draw = () => {
       resize?.disconnect();
       form.remove();
       delete page.dataset.threadRenaming;
     };
     editor = null;
-    if (restore && restorePlace) restorePlace(draw);
+    const win = doc.defaultView;
+    // An inline edit can stay open while the reader scrolls. In that case
+    // let the usual reading anchor follow them. A held title deliberately
+    // jumped to the editor, so it always returns to the original line.
+    const scrolled = !from && win.scrollY !== startY;
+    if (restore && restorePlace && !scrolled) restorePlace(draw);
     else draw();
     if (restore) {
-      const win = doc.defaultView;
       if (from && !restorePlace) win.scrollTo({ ...from, behavior: 'instant' });
-      const focus = () => (returnFocus?.isConnected ? returnFocus : title).focus({ preventScroll: true });
-      if (from) win.requestAnimationFrame(() => { if (current() && !editor) focus(); });
+      const focus = () => {
+        let target = returnFocus?.isConnected ? returnFocus : title;
+        // Scrolling can replace the inline control with its held counterpart.
+        if (scrolled && win.getComputedStyle(target).visibility === 'hidden') {
+          if (target.id === 'thread-more') target = doc.getElementById(page.hasAttribute('data-thread-window') ? 'window-actions' : 'held-more');
+          if (target === title) target = heldTitle.parentElement;
+        }
+        target.focus({ preventScroll: true });
+      };
+      if (from || scrolled) win.requestAnimationFrame(() => { if (current() && !editor) focus(); });
       else focus();
     }
   }
@@ -146,8 +158,11 @@ export function mountThreadRename(page, signal, { api, bootstrap }, current, fin
     const latest = visibleName(id);
     if (!latest) return;
     const win = doc.defaultView;
-    const from = win.getComputedStyle(title).visibility === 'hidden' ? { left: win.scrollX, top: win.scrollY } : null;
-    const restorePlace = from && renamePlace?.();
+    const startY = win.scrollY;
+    const from = win.getComputedStyle(title).visibility === 'hidden' ? { left: win.scrollX, top: startY } : null;
+    // Opening thread details moves the messages without a scroll event.
+    // Capture their current position even when the inline title is visible.
+    const restorePlace = renamePlace?.();
     const form = doc.createElement('form');
     form.className = 'thread-rename';
     const input = doc.createElement('textarea');
@@ -169,7 +184,7 @@ export function mountThreadRename(page, signal, { api, bootstrap }, current, fin
     buttons.append(save, cancel);
     form.append(input, notice, buttons);
     const state = editor = { id, revision: latest.revision, requiredRevision: latest.revision,
-      form, input, save, cancel, notice, from, returnFocus, restorePlace };
+      form, input, save, cancel, notice, from, startY, returnFocus, restorePlace };
     update();
     form.addEventListener('submit', event => event.preventDefault());
     // A completed gesture belongs to the revision and label visible when
