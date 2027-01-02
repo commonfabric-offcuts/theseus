@@ -21,11 +21,11 @@ class RecentDoneCase(StackCase):
         self.assertNotIn("error", result, result)
         return result["feed"]
 
-    def mark(self, root, stamp=NOW, **options):
+    def mark(self, root, stamp=NOW, *, actor="owner", **options):
         seq, = self.sql("SELECT seq FROM messages WHERE id=?", (root,))[0]
         with patch("aim_next.stacks._now_ms", return_value=stamp):
             return self.committed(self.command("stack.aside", dict(through=seq, **(options or {"done": True})),
-                                               {"message_id": root}, {"aside_revision": 0}, op="mark-" + root))
+                                               {"message_id": root}, {"aside_revision": 0}, actor=actor, op="mark-" + root))
 
     def test_only_current_dated_done_roots_for_this_reader(self):
         newest, older, opened, trashed, kept, starred, returned, legacy = [self.post() for _ in range(8)]
@@ -54,6 +54,21 @@ class RecentDoneCase(StackCase):
         self.committed(self.star(starred, False, 1))
         self.assertEqual(self.feed()["done_recent"][0]["message_id"], starred)
 
+    def test_only_visible_words_record_exposure_on_open(self):
+        self.post("Topic start")
+        done = self.post("Done words", actor="owner")
+        visible = self.post("Visible words", actor="owner")
+        self.mark(done, actor="agent-a")
+        for _ in range(2):
+            feed = self.feed(actor="agent-a")
+            self.assertEqual([mark["message_id"] for mark in feed["done_recent"]], [done])
+            self.assertIn(visible, [item["id"] for item in feed["items"]])
+            self.assertNotIn("Done words", _json(feed))
+            self.assertEqual(self.sql("SELECT message_id FROM message_first_exposures "
+                                      "WHERE message_id IN (?,?) AND by='agent-a'", (done, visible)), [(visible,)])
+            self.assertEqual(self.sql("SELECT message_id FROM message_exposures "
+                                      "WHERE message_id IN (?,?) AND actor_id='agent-a'", (done, visible)), [(visible,)])
+
     def test_warm_list_expires_at_the_boundary_without_scanning_or_aliasing(self):
         root = self.post()
         self.mark(root, NOW - DAY)
@@ -68,6 +83,14 @@ class RecentDoneCase(StackCase):
             expired = self.feed(NOW + 1)
             self.assertEqual(expired["done_recent"], [])
             self.assertEqual(expired["counts"]["done"], 1)
+
+    def test_clock_rollback_cannot_show_a_future_mark_or_cache_its_absence(self):
+        root = self.post()
+        self.mark(root)
+        self.assertEqual(self.feed(NOW - 1)["done_recent"], [])
+        self.assertEqual(self.feed()["done_recent"][0]["message_id"], root)
+        self.assertEqual(self.feed(NOW - 1)["done_recent"], [])
+        self.assertEqual(self.feed()["done_recent"][0]["message_id"], root)
 
     def test_recent_marks_never_displace_a_saved_draft_or_sparse_replies(self):
         for i in range(12):
@@ -124,7 +147,7 @@ class RecentDoneCase(StackCase):
             self.assertEqual(first["counts"]["done"], 102)
             self.assertEqual([row["message_id"] for row in first["done_recent"]],
                              ["root-%d" % i for i in range(100)])
-            self.assertIs(first["done_recent_more"], True)
+            self.assertIs(first.get("done_recent_more"), True)
             self.assertIs(self.feed(NOW + DAY - 100)["done_recent_more"], True)
             exact = self.feed(NOW + DAY - 99)
             self.assertEqual(exact["done_recent"], first["done_recent"])

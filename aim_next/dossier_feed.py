@@ -241,11 +241,16 @@ def _page_placements(db, actor, topic, rows, count_trashed, context, *, batch_si
     # rest, retaining display order and bounding memory on long histories.
     while batch := list(islice(rows, batch_size)):
         pending, placements = {}, []
-        for row in batch:
+        # SQLite produces one JSON array per aside. Decode the bounded
+        # batch together, keeping nulls so even trashed rows stay aligned.
+        encoded = ",".join(row["aside"] or "null" for row in batch)
+        for row, aside in zip(batch, json.loads("[" + encoded + "]")):
             if count_trashed and row["trashed"]:
                 placements.append((row, None, None))
                 continue
-            aside = json.loads(row["aside"]) if row["aside"] is not None else (None, False, False, False, None, 0, None, None)
+            if aside is None:
+                placements.append((row, (), False))
+                continue
             archived = _archived(db, actor, topic, row["id"], aside[0], context, pending=pending)
             placements.append((row, aside, archived))
         returned = _returned_roots(db, actor, pending, context)
@@ -446,10 +451,10 @@ def page_roots(db, actor, topic, limit=0, before=None, through=None, window=None
     if cache_key is not None:
         cached = _get_front_page(cache_key)
         if (cached is not None and (collect_open is None or cached[3] is not None)
-                and (not cached[4] or cached[4][0][0] > now)):
+                and (not cached[4] or cached[4][0][0] > now) and cached[6] <= now):
             if cache_pass is not None:
                 cache_pass.front = "hit"
-            open_rows, listed_rows, counts, open_ids, sleeping, marks = cached
+            open_rows, listed_rows, counts, open_ids, sleeping, marks, _ = cached
             if collect_done is not None:
                 _recent_done(collect_done, marks, now)
             if collect_snoozed is not None:
@@ -479,15 +484,15 @@ def page_roots(db, actor, topic, limit=0, before=None, through=None, window=None
         if aside is None:
             trashed += 1
             continue
-        boundary, keep, choice_done, done, until, revision, done_ms, operation = aside
         if in_feed:
             open_count += 1
             if open_ids is not None and (collect_open is not None or len(open_ids) <= _FRONT_PAGE_ROOT_LIMIT):
                 open_ids.append(row["id"])
-        elif until is not None:
-            sleeping.append((until, row["id"], revision))
-            continue
         else:
+            _, keep, choice_done, done, until, revision, done_ms, operation = aside
+            if until is not None:
+                sleeping.append((until, row["id"], revision))
+                continue
             kept = bool(keep)
             # Only a closing Ask choice overrides a star. Manual Done still
             # counts when the dossier actually reaches the archive shelf.
@@ -499,7 +504,12 @@ def page_roots(db, actor, topic, limit=0, before=None, through=None, window=None
                 archived += 1
                 if done:
                     done_count += 1
-                    if marks is not None and done_ms is not None and cutoff <= done_ms <= now:
+                    if marks is not None and done_ms is not None and cutoff <= done_ms:
+                        if done_ms > now:
+                            # A backward clock step can make a saved mark
+                            # future-dated. Do not cache its absence.
+                            cache_key = None
+                            continue
                         mark = (done_ms, row["seq"], row["id"], operation)
                         if len(marks) <= _RECENT_LIMIT:
                             heappush(marks, mark)
@@ -513,6 +523,8 @@ def page_roots(db, actor, topic, limit=0, before=None, through=None, window=None
             if len(listed_rows) <= OPEN_LIST_SIZE:
                 listed_rows.append((row, not in_feed))
         if not in_feed and not include_kept:
+            continue
+        if window is None and (not limit or len(selected) > limit):
             continue
         position = key(row)
         if (limit and len(selected) <= limit and (before is None or position < before)
@@ -549,7 +561,8 @@ def page_roots(db, actor, topic, limit=0, before=None, through=None, window=None
             _recent_done(collect_done, marks, now)
     if cache_key is not None:
         roster = tuple(open_ids) if len(open_ids) <= _FRONT_PAGE_ROOT_LIMIT else None
-        _keep_front_page(cache_key, (tuple(open_rows), tuple(listed_rows), dict(counts), roster, tuple(sleeping), tuple(marks)))
+        _keep_front_page(cache_key, (tuple(open_rows), tuple(listed_rows), dict(counts), roster,
+                                     tuple(sleeping), tuple(marks), now))
     return selected, counts, gaps
 
 
