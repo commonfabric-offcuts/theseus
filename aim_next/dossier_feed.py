@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from collections import OrderedDict
-from heapq import nsmallest
+from heapq import heappush, heappushpop, nsmallest
 from itertools import islice, zip_longest
 from threading import Lock
 
@@ -39,6 +39,8 @@ _FRONT_PAGES = OrderedDict()
 _FRONT_PAGES_LOCK = Lock()
 _FRONT_PAGE_LIMIT = 64
 _FRONT_PAGE_ROOT_LIMIT = 2048
+_RECENT_LIMIT = 100
+_RECENT_MS = 25 * 60 * 60 * 1000
 NOTICE_OPENING = ("m.private_to IS NULL AND m.intent IS NOT 'ask' AND r.kind IS NULL AND "
                   "EXISTS (SELECT 1 FROM actors a WHERE a.id=m.author_id AND a.kind='agent')")
 _EFFECTIVE_PARENT = ("coalesce(nullif((SELECT json_extract(a.value,'$.into') FROM message_acts a"
@@ -243,7 +245,7 @@ def _page_placements(db, actor, topic, rows, count_trashed, context, *, batch_si
             if count_trashed and row["trashed"]:
                 placements.append((row, None, None))
                 continue
-            aside = json.loads(row["aside"]) if row["aside"] is not None else (None, False, False, False, None, 0)
+            aside = json.loads(row["aside"]) if row["aside"] is not None else (None, False, False, False, None, 0, None, None)
             archived = _archived(db, actor, topic, row["id"], aside[0], context, pending=pending)
             placements.append((row, aside, archived))
         returned = _returned_roots(db, actor, pending, context)
@@ -358,7 +360,8 @@ def _topic_root_rows(db, actor, topic, member=None, *, recipient=None, count_tra
         " (SELECT CASE WHEN json_extract(a.value,'$.until_ms')<=:now THEN NULL ELSE "
         " json_array(json_extract(a.value,'$.through'),json_type(a.value,'$.keep')='true',"
         " json_type(a.value,'$.done.ask_id')='text',json_extract(a.value,'$.done') IS NOT NULL,"
-        " json_extract(a.value,'$.until_ms'),a.revision) END FROM message_acts a"
+        " json_extract(a.value,'$.until_ms'),a.revision,json_extract(a.value,'$.done_ms'),"
+        " json_extract(a.value,'$.done.operation_id')) END FROM message_acts a"
         "  WHERE a.message_id=m.id AND a.kind='aside' AND a.owner=:actor ORDER BY a.revision DESC LIMIT 1) AS aside" +
         (", " + trash + " AS trashed" if count_trashed else "") +
         " FROM " + source +
@@ -416,8 +419,24 @@ def addressed_open_roots(db, actor, topic, recipient):
     return _open_roots(db, actor, topic, _topic_root_rows(db, actor, topic, recipient=recipient))
 
 
+def _recent_done(feed, marks, now):
+    # A page can outlive a local day without any content change. Its extra
+    # mark determines whether the list is still incomplete at read time.
+    recent = feed["done_recent"] = []
+    for stamp, _, root, operation in marks:
+        if stamp < now - _RECENT_MS:
+            break
+        if len(recent) == _RECENT_LIMIT:
+            feed["done_recent_more"] = True
+            break
+        item = {"message_id": root, "done_ms": stamp}
+        if operation is not None:
+            item["operation_id"] = operation
+        recent.append(item)
+
+
 def page_roots(db, actor, topic, limit=0, before=None, through=None, window=None, *, include_kept=False, context=None,
-               binding=None, collect_open=None, collect_snoozed=None, cache_pass=None):
+               binding=None, collect_open=None, collect_snoozed=None, collect_done=None, cache_pass=None):
     """Enumerate only this topic's visible roots, previewing at most one page."""
     cache_key = None
     now = _now_ms()
@@ -430,7 +449,9 @@ def page_roots(db, actor, topic, limit=0, before=None, through=None, window=None
                 and (not cached[4] or cached[4][0][0] > now)):
             if cache_pass is not None:
                 cache_pass.front = "hit"
-            open_rows, listed_rows, counts, open_ids, sleeping = cached
+            open_rows, listed_rows, counts, open_ids, sleeping, marks = cached
+            if collect_done is not None:
+                _recent_done(collect_done, marks, now)
             if collect_snoozed is not None:
                 collect_snoozed.extend(sleeping)
             if collect_open is not None:
@@ -448,6 +469,9 @@ def page_roots(db, actor, topic, limit=0, before=None, through=None, window=None
     selected = []
     open_count = archived = done_count = kept_count = trashed = 0
     open_rows, listed_rows, sleeping = [], [], []
+    # A list or counts read can warm the same page before topic_opening.
+    marks = [] if cache_key is not None or collect_done is not None else None
+    cutoff = now - _RECENT_MS
     open_ids = collect_open if collect_open is not None else ([] if cache_key is not None else None)
     stars = None
     gaps, anchor, gap = [], None, None
@@ -455,7 +479,7 @@ def page_roots(db, actor, topic, limit=0, before=None, through=None, window=None
         if aside is None:
             trashed += 1
             continue
-        boundary, keep, choice_done, done, until, revision = aside
+        boundary, keep, choice_done, done, until, revision, done_ms, operation = aside
         if in_feed:
             open_count += 1
             if open_ids is not None and (collect_open is not None or len(open_ids) <= _FRONT_PAGE_ROOT_LIMIT):
@@ -475,6 +499,12 @@ def page_roots(db, actor, topic, limit=0, before=None, through=None, window=None
                 archived += 1
                 if done:
                     done_count += 1
+                    if marks is not None and done_ms is not None and cutoff <= done_ms <= now:
+                        mark = (done_ms, row["seq"], row["id"], operation)
+                        if len(marks) <= _RECENT_LIMIT:
+                            heappush(marks, mark)
+                        else:
+                            heappushpop(marks, mark)
                 continue
             kept_count += 1
         if cache_key is not None:
@@ -513,9 +543,13 @@ def page_roots(db, actor, topic, limit=0, before=None, through=None, window=None
     sleeping.sort()
     if collect_snoozed is not None:
         collect_snoozed.extend(sleeping)
+    if marks is not None:
+        marks.sort(reverse=True)
+        if collect_done is not None:
+            _recent_done(collect_done, marks, now)
     if cache_key is not None:
         roster = tuple(open_ids) if len(open_ids) <= _FRONT_PAGE_ROOT_LIMIT else None
-        _keep_front_page(cache_key, (tuple(open_rows), tuple(listed_rows), dict(counts), roster, tuple(sleeping)))
+        _keep_front_page(cache_key, (tuple(open_rows), tuple(listed_rows), dict(counts), roster, tuple(sleeping), tuple(marks)))
     return selected, counts, gaps
 
 

@@ -1,0 +1,115 @@
+from __future__ import annotations
+
+"""The opening's recent completions follow this reader's Done shelf."""
+
+import sqlite3
+from unittest.mock import patch
+
+from aim_next import dossier_feed
+from aim_next.contract import LIMITS, _json
+from test_stacks import StackCase
+
+
+NOW = 1_800_000_000_000
+DAY = 25 * 60 * 60 * 1000
+
+
+class RecentDoneCase(StackCase):
+    def feed(self, now=NOW, actor="owner"):
+        with patch.object(dossier_feed, "_now_ms", return_value=now):
+            result = self.store.view(actor, "topic_opening", {"topic_id": "t1"})
+        self.assertNotIn("error", result, result)
+        return result["feed"]
+
+    def mark(self, root, stamp=NOW, **options):
+        seq, = self.sql("SELECT seq FROM messages WHERE id=?", (root,))[0]
+        with patch("aim_next.stacks._now_ms", return_value=stamp):
+            return self.committed(self.command("stack.aside", dict(through=seq, **(options or {"done": True})),
+                                               {"message_id": root}, {"aside_revision": 0}, op="mark-" + root))
+
+    def test_only_current_dated_done_roots_for_this_reader(self):
+        newest, older, opened, trashed, kept, starred, returned, legacy = [self.post() for _ in range(8)]
+        self.mark(newest)
+        self.mark(older, NOW - 1)
+        self.mark(opened)
+        self.committed(self.command("stack.aside", {"through": None}, {"message_id": opened}, {"aside_revision": 1}))
+        self.mark(trashed)
+        self.committed(self.command("stack.trash", {"trashed": True}, {"message_id": trashed}, {"trash_revision": 0}))
+        self.mark(kept, keep=True)
+        self.committed(self.star(starred))
+        self.mark(starred)
+        self.mark(returned)
+        self.post("Back in the feed", reply_to=returned, addressees=["owner"], intent="tell")
+        self.mark(legacy)
+        self.sql("UPDATE message_acts SET value=json_remove(value,'$.done_ms') "
+                 "WHERE kind='aside' AND message_id=?", (legacy,))
+        feed = self.feed()
+        self.assertEqual(feed["counts"]["done"], 3)
+        self.assertEqual(feed["done_recent"], [
+            {"message_id": newest, "done_ms": NOW, "operation_id": "mark-" + newest},
+            {"message_id": older, "done_ms": NOW - 1, "operation_id": "mark-" + older}])
+        self.assertNotIn("done_recent_more", feed)
+        self.assertEqual(self.feed(actor="agent-a")["done_recent"], [])
+        self.assertEqual(self.feed()["done_recent"], feed["done_recent"])
+        self.committed(self.star(starred, False, 1))
+        self.assertEqual(self.feed()["done_recent"][0]["message_id"], starred)
+
+    def test_warm_list_expires_at_the_boundary_without_scanning_or_aliasing(self):
+        root = self.post()
+        self.mark(root, NOW - DAY)
+        args = {"topic_id": "t1"}
+        with patch.object(dossier_feed, "_now_ms", return_value=NOW):
+            self.assertEqual(self.store.view("owner", "topic_open_dossiers", args)["counts"]["done"], 1)
+        with patch.object(dossier_feed, "_topic_root_rows", side_effect=AssertionError("read the saved page")):
+            first, = self.feed()["done_recent"]
+            self.assertEqual(first["message_id"], root)
+            first["operation_id"] = "edited by caller"
+            self.assertEqual(self.feed()["done_recent"][0]["operation_id"], "mark-" + root)
+            expired = self.feed(NOW + 1)
+            self.assertEqual(expired["done_recent"], [])
+            self.assertEqual(expired["counts"]["done"], 1)
+
+    def test_tight_opening_keeps_a_prefix_and_reports_the_omission(self):
+        for i in range(8):
+            self.mark(self.post(), NOW - i)
+        args = {"topic_id": "t1"}
+        with patch.object(dossier_feed, "_now_ms", return_value=NOW):
+            page = self.store.view("owner", "topic_opening", args)
+            feed = page["feed"]
+            marks = feed["done_recent"]
+            for name in ("reply_editor", "marks", "pipeline_row"):
+                page.pop(name, None)
+            page["editor"] = None
+            feed["counts"].pop("waiting_roots", None)
+            feed.update(done_recent=marks[:3], done_recent_more=True)
+            with patch.dict(LIMITS, summary_utf8_bytes=len(_json(page).encode())):
+                limited = self.feed()
+            self.assertEqual(limited["done_recent"], marks[:3])
+            self.assertIs(limited["done_recent_more"], True)
+            self.assertEqual(self.feed()["done_recent"], marks)
+
+    def test_newest_hundred_and_last_hidden_completion_expire_independently(self):
+        # Put the oldest completions on the newest roots. A scan that
+        # stops after the first hundred would miss the latest marks.
+        with sqlite3.connect(self.path) as db:
+            for i in range(102):
+                mid = "root-%d" % i
+                seq = db.execute("INSERT INTO messages(id,topic_id,author_id,body,attachments,quotes,addressees,"
+                                 "operation_id,sent_ms) VALUES (?,'t1','owner','Done','[]','[]','[]',?,?)",
+                                 (mid, "post-" + mid, NOW - DAY - 1000)).lastrowid
+                db.execute("INSERT INTO message_acts(kind,message_id,topic_id,seq,owner,actor_id,value,at_ms,revision) "
+                           "VALUES ('aside',?,'t1',?,'owner','owner',json_object('through',?,'done_ms',?,"
+                           "'done',json_object('manual',json('true'),'operation_id',?)),?,1)",
+                           (mid, seq, seq, NOW - i, "mark-" + mid, NOW - i))
+        with patch.object(dossier_feed, "_topic_root_rows", wraps=dossier_feed._topic_root_rows) as scan:
+            first = self.feed()
+            self.assertEqual(first["counts"]["done"], 102)
+            self.assertEqual([row["message_id"] for row in first["done_recent"]],
+                             ["root-%d" % i for i in range(100)])
+            self.assertIs(first["done_recent_more"], True)
+            self.assertIs(self.feed(NOW + DAY - 100)["done_recent_more"], True)
+            exact = self.feed(NOW + DAY - 99)
+            self.assertEqual(exact["done_recent"], first["done_recent"])
+            self.assertNotIn("done_recent_more", exact)
+            self.assertEqual(self.feed(NOW + DAY)["done_recent"], first["done_recent"][:1])
+            self.assertEqual(scan.call_count, 1)

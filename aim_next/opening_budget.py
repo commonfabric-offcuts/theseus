@@ -103,6 +103,18 @@ class OpeningPage:
                     row["acts"].pop("cover_ref")
                     row["acts"]["cover"] = row["stack_position"]["cover"]
             size = _size(answer)
+        # Never refuse an otherwise readable root because of the new dots.
+        # Keep the newest prefix and tell the client its count is partial.
+        if size > limit and feed.get("done_recent"):
+            recent = feed["done_recent"]
+            feed["done_recent_more"] = True
+            size = _size(answer)
+            while recent and size > limit:
+                size -= _size(recent.pop()) + bool(recent)
+        if size > limit and "done_recent" in feed:
+            feed.pop("done_recent")
+            feed.pop("done_recent_more", None)
+            size = _size(answer)
         logging.getLogger(__name__).warning("topic_opening trimmed threads=%d bytes=%s remaining=%d limit=%d",
                                             before - len(dossiers), _json(parts), size, limit)
         if size > limit:
