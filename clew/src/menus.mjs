@@ -6,10 +6,12 @@ import { managesTopic, topicFieldFences } from '../../web/topic-state.mjs';
 import { readFailure } from '../../web/freshness.mjs';
 import { topicMenuItems } from '../../web/topic-menu-items.mjs';
 import { dossierMenuRoute, menuRouteHash } from '../../web/menu-route.mjs';
+import { sentenceLight } from './sentence-light.mjs';
 import { messageBar } from './message-bar.mjs';
 import { presentMenu } from './menu.mjs';
 import { menuActions } from './menu-actions.mjs';
 import { closeThread, threadWindows } from './thread-window.mjs';
+import { mountThreadRename } from './thread-rename.mjs';
 export { windowView } from './thread-window.mjs';
 
 const option = (key, text, shortcut) => ({ key, text, shortcut });
@@ -50,15 +52,18 @@ function choices(item, card, root, actor, inReader) {
   const state = filed(item);
   const filing = state ? [option('reopen', state.label)] :
     [option('mark-done', 'Mark done', '⇧⌘→'), option('aside', 'Archive', '⌃⌘→')];
-  return [
-    [option('rename', 'Rename'), option('cover', 'Refresh the cover')],
-    [{ ...option('pin', 'Pin'), disabled: true }, row('Open in', ...where)],
+  const more = [
+    [option('cover', 'Refresh the cover'), file],
     [(item.stack_position?.can_move || item.dossier?.can_move) && !item.whisper && row('Move to', option('Move dossier to a new topic', 'New topic…'), option('Move to topic…', 'Another…')),
       row('Join', option('join-up', 'Above'), option('join-down', 'Below')),
       row('Move', option('move-up', 'Up'), option('move-down', 'Down'))],
-    [link, file],
-    [...filing, option('close-thread', 'Close', '⌘→')],
     [option('trash', 'Move to Trash', '⌘⌫')],
+  ];
+  return [
+    [...filing, option('close-thread', 'Close', '⌘→')],
+    [option('rename', 'Rename'), { ...option('pin', 'Pin'), disabled: true }],
+    [where.length === 1 ? option('tab', 'Open in a tab') : { text: 'Open in', submenu: [where] }, link],
+    [{ text: 'More', submenu: more }],
   ];
 }
 
@@ -92,7 +97,7 @@ export function checkedOpener(answer, topic, row) {
       (row.aside == null || item.stack_position.aside_revision === row.aside)) return item;
 }
 
-export function mountMenus(page, signal, session, { reply, refresh, list, room, life, navigate, closed, threadRows, explain, request }) {
+export function mountMenus(page, signal, session, { reply, refresh, list, room, life, navigate, renamePlace, closed, threadRows, explain, request }) {
   const { api, bootstrap } = session;
   const doc = page.ownerDocument, win = doc.defaultView;
   const current = () => !signal.aborted && !api.peopleChecking && !page.hidden;
@@ -102,6 +107,14 @@ export function mountMenus(page, signal, session, { reply, refresh, list, room, 
     if (tools) tools.tell(text);
     else doc.getElementById('reader-status').textContent = text;
   };
+  const rename = mountThreadRename(page, signal, session, current, id => {
+    const item = messages?.get(id);
+    const position = item?.stack_position;
+    const revision = position?.name_revision ?? item?.acts?.name_revision;
+    if (hasMessageActions(item) && !item.whisper && item.topic_id === page.dataset.topic &&
+        (!position?.root_id || position.root_id === id) && Number.isSafeInteger(revision) && revision >= 0 &&
+        threadId(doc.getElementById('thread-title')) === id) return { revision };
+  }, () => refresh(true), renamePlace);
   let removeNotice;
   const actions = menuActions(session, signal, current, tell, refresh, list, undo => {
     removeNotice?.();
@@ -199,6 +212,7 @@ export function mountMenus(page, signal, session, { reply, refresh, list, room, 
       return hasMessageActions(item) && item.topic_id === page.dataset.topic ? item : null;
     },
   });
+  const { clear: clearLight, point } = sentenceLight(page, signal, room, () => current() && !menu?.open && !sheet?.open && !bar.open);
   function file(root, anchor, valid = () => current() && sameMessage(root, messages?.get(root.id))) {
     if (!root || sheet?.open) return;
     filing = valid;
@@ -218,7 +232,11 @@ export function mountMenus(page, signal, session, { reply, refresh, list, room, 
     const node = event.target;
     const rail = node.closest(rails), card = readerCard ?? node.closest('.message-card');
     if (card && !key && !dialog) bar.show(card);
-    const anchor = dialog ? event.currentTarget : rail ?? card?.querySelector('.message-actions') ?? card;
+    // The title's expanded state belongs to the cover, even when a
+    // context-menu gesture starts on the title words.
+    const titleMenu = !key && rail?.matches('.thread-title-button') && doc.getElementById(
+      rail.id === 'thread-title' ? 'thread-more' : session.windowView ? 'window-actions' : 'held-more');
+    const anchor = dialog ? event.currentTarget : titleMenu || rail || card?.querySelector('.message-actions') || card;
     if (!anchor || anchor.closest('[hidden]')) return;
     const topic = topics.find(t => t.id === rail?.dataset.topicId);
     let fresh, pinned;
@@ -276,12 +294,20 @@ export function mountMenus(page, signal, session, { reply, refresh, list, room, 
       if (choice === 'reader') return tools.openReader(card);
       if (choice === 'wiki') return file(root, anchor, fetched ? valid : undefined);
       const address = new URLSearchParams({ topic: item.topic_id, message: id });
+      if (choice === 'rename') {
+        if (threadId(doc.getElementById('thread-title')) === id && doc.getElementById('all-threads').hidden) {
+          return rename.begin(id, anchor);
+        }
+        const url = new URL('/clew/?' + address, win.location.href);
+        if (session.windowView) url.hash = win.location.hash;
+        return navigate(url.href, { renameTo: id });
+      }
       if (choice === 'window') {
         session.windows ??= threadWindows(session, life, navigate);
         void session.windows.open(item, room(), dialog || page, current, tell);
       } else if (choice === 'tab') {
         win.open('/clew/?' + address, '_blank', 'noopener');
-      } else if (['rename', 'Start a new dossier', 'Start a topic from this', 'Move dossier to a new topic',
+      } else if (['Start a new dossier', 'Start a topic from this', 'Move dossier to a new topic',
         'Move to topic…', 'join-up', 'join-down', 'move-up', 'move-down', 'trash'].includes(choice)) {
         // The full editor owns quote selection, destinations and the confirmed
         // neighbour order. A sparse opening cannot safely infer an adjacent thread.
@@ -300,10 +326,10 @@ export function mountMenus(page, signal, session, { reply, refresh, list, room, 
     event.preventDefault();
     menu?.close();
     const shown = menu = presentMenu({ anchor, label: topic ? 'Topic' : card ? card.getAttribute('aria-label') : 'Thread',
-      excerpt: rail?.id === 'held-more' || rail?.id === 'window-actions' ? doc.getElementById('thread-title').textContent :
+      excerpt: rail?.matches('.thread-title-button, #thread-more, #held-more, #window-actions') ? doc.getElementById('thread-title').textContent :
         rail?.matches('a') ? rail.firstElementChild.textContent : rail?.textContent ?? item.body?.slice(0, 120),
       current: valid, groups, choose,
-      restoreTo: event.type === 'keydown' ? node : anchor, closed: () => { menu = null; },
+      restoreTo: event.type === 'keydown' || titleMenu ? rail ?? node : anchor, closed: () => { menu = null; },
       point: event.type === 'contextmenu' ? { x: event.clientX, y: event.clientY } : null });
     // Reserve the rows immediately. Only a matching fresh projection may
     // enable a write. Never reopen a menu after Escape or navigation.
@@ -346,6 +372,7 @@ export function mountMenus(page, signal, session, { reply, refresh, list, room, 
     if (sheet?.open && !filing()) sheet.close();
   }
   function dismiss() {
+    clearLight();
     bar.hide();
     removeNotice?.();
     menu?.close();
@@ -354,12 +381,12 @@ export function mountMenus(page, signal, session, { reply, refresh, list, room, 
   signal.addEventListener('abort', dismiss, { once: true });
   doc.addEventListener('visibilitychange', () => { if (doc.hidden) dismiss(); }, { signal });
   return {
-    dismiss, invoke: open, finish,
+    dismiss, invoke: open, finish, rename: rename.begin,
     more(event, card) { open(event, null, card); },
-    light: bar.show,
+    light: bar.show, point,
     controls: bar.update,
     get open() { return menu?.open || sheet?.open || bar.open; },
     topics(rows) { topics = rows; check(); },
-    messages(rows, handlers) { messages = rows; tools = handlers; check(); },
+    messages(rows, handlers) { messages = rows; tools = handlers; check(); rename.update(); },
   };
 }

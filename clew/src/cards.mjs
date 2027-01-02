@@ -202,6 +202,7 @@ function paintRow(entry, item, reader, nameOf, gap, session, onExpanded, handler
     words.replaceWith(entry.words);
   }
   if (item.removal || item.withheld) {
+    card.classList.remove('with-table');
     entry.words.textContent = item.withheld ? 'Message unavailable' : item.removal.kind === 'retracted'
       ? (own ? 'You' : nameOf(writer)) + ' took a message back' : 'Message removed';
   } else {
@@ -337,7 +338,7 @@ export function mountCards(host, signal, session, onRead, handlers) {
     const names = new Map(views.participants.map(person => [actorId(person), actorName(person)]));
     const nameOf = id => names.get(id) || nameForId(id);
     const thread = choose(views, target, nameOf);
-    cover(thread, views.topic.title, nameOf);
+    cover(thread, views.topic.title, nameOf, views.threadSizes);
     const items = thread?.messages ?? [];
     const visible = new Set(items.map(item => item.id));
     for (const [id, entry] of cards) if (!visible.has(id)) {

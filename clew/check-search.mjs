@@ -1,3 +1,4 @@
+import { beforePreload } from './check-cold.mjs';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
@@ -18,6 +19,7 @@ async function run(browser, data, width) {
   const { origin, own, peer, star, later, other, instance } = data;
   const phone = width === 390, engine = browser.browserType().name();
   const page = await browser.newPage({ viewport: { width, height: phone ? 844 : 900 }, hasTouch: phone, colorScheme: 'dark' });
+  await beforePreload(page);
   page.setDefaultTimeout(8000);
   const viewNames = new Set(['jump_today', 'stars', 'search']);
   const loaded = [], errors = [], sourceReads = [];

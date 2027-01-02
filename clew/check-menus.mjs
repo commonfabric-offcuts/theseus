@@ -1,5 +1,6 @@
 // Native menu and keyboard checks against a disposable board. The optional checkout
 // lets the same driver demonstrate the missing behavior on its parent.
+import { beforePreload } from './check-cold.mjs';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
@@ -19,6 +20,7 @@ async function check(browser, origin, width) {
   const phone = width === 390;
   const page = await browser.newPage({ colorScheme: 'dark', deviceScaleFactor: 2, hasTouch: phone,
     viewport: { width, height: phone ? 844 : 900 } });
+  await beforePreload(page);
   page.setDefaultTimeout(6000);
   const errors = [], reads = [], catalogs = [], writes = [];
   const roomAssets = [];
@@ -273,6 +275,9 @@ async function check(browser, origin, width) {
     assert.notEqual(secondRoot, root);
     await focus(thread);
     await press('Shift+F10');
+    const moreThread = menu.getByRole('menuitem', { name: 'More', exact: true });
+    if (phone) await moreThread.tap();
+    else await moreThread.click();
     await choose('wiki');
     await page.getByRole('dialog', { name: 'File to wiki' }).waitFor();
     await press('Escape');

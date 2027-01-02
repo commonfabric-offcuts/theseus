@@ -33,14 +33,16 @@
 .pins-details { min-width: 0; overflow-wrap: anywhere; }
 .pins-details img { display: block; max-width: 100%; height: auto; border-radius: 4px; }
 .pins-details .html-frame { width: 100%; border: 0; }
-.pins-details .md-table-wrap { overflow-x: auto; }
+.pins-details .md-table-wrap { overflow-x: auto; margin-block: 8px 12px; }
 .pins-details .md-table { border-spacing: 0; width: 100%; }
 .pins-details .md-table th, .pins-details .md-table td {
   padding: 8px 10px 8px 0;
   border-block-end: 1px solid var(--hair);
   text-align: start;
-  font-weight: inherit;
+  overflow-wrap: normal;
+  vertical-align: top;
 }
+.pins-details .md-table th { font-weight: 650; color: var(--ink); }
 .pin-words p:first-child { margin-block-start: 0; }
 .pin-words + .pin-words { margin-block-start: 1rem; }
 .pins-actions { justify-content: flex-start; flex-wrap: wrap; font-size: 14px; }
@@ -48,6 +50,7 @@
 .show-pins { overflow: hidden; }
 .show-pins #pins-rail [data-pins=large] { visibility: hidden; }
 .show-pins #topic-connector { z-index: 3; }
+#pins-topic-title:focus { outline: none; }
 .show-pins #clew > [inert]:not(#pins-gallery),
 .show-pins :is(#topic-title, #topic-path, #thread-line) { visibility: hidden; }
 .show-pins #clew > .held-header { background: transparent; pointer-events: none; }
@@ -87,7 +90,8 @@
   margin-block-start: 16px;
 }
 .pins-grid .pins-card { min-width: 0; }
-.pins-grid .pins-piece-name { font-size: 22px; white-space: normal; overflow-wrap: anywhere; }
+.pins-grid .pins-card.with-table { grid-column: 1 / -1; }
+.pins-grid .pins-piece-name { font-size: 22px; white-space: normal; overflow-wrap: anywhere; overflow: visible; }
 .pins-picker { display: grid; gap: 4px; max-height: 35vh; overflow: auto; }
 .pins-picker button { border-bottom: 1px solid var(--hair); }
 

@@ -3,7 +3,8 @@ import { checkedView } from '../../web/freshness.mjs';
 import { inlineWords } from '../../web/message-format.mjs';
 import { pinUpdateButton } from '../../web/cover-refresh.mjs';
 import { pinContent, pinTarget } from './pin-content.mjs';
-import { pinKey, pinHeading, syncPins } from './pins-load.mjs';
+import { pinAttempt, pinKey, pinHeading, syncPins } from './pins-load.mjs';
+import { markTableCells } from './tables.mjs';
 
 // Counts, waits and unread badges aren't part of a Clew pin's body.
 // Core supplies an edit time for messages and a revision for Notebook
@@ -36,7 +37,7 @@ export function loadStyle(doc) {
 }
 
 export function mountPins({ page, entry, tabs, signal, session, topicId, workspaceId, place, current,
-  navigate, load, mountPhoneNav, close, searchSignal }) {
+  navigate, confirmed, mountPhoneNav, close, searchSignal }) {
   const doc = page.ownerDocument, { api, bootstrap } = session;
   const desktop = doc.defaultView.matchMedia('(min-width: 1200px) and (min-height: 640px)');
   const make = (tag, cls, words) => {
@@ -198,6 +199,7 @@ export function mountPins({ page, entry, tabs, signal, session, topicId, workspa
       pending = null;
       releaseBody();
       details.replaceChildren();
+      node.classList.remove('with-table');
       details.hidden = true;
       title.setAttribute('aria-expanded', 'false');
       // Collapsing cancels the body, but the new summary is confirmed.
@@ -263,11 +265,13 @@ export function mountPins({ page, entry, tabs, signal, session, topicId, workspa
         version = piece.version;
         hasFiles = piece.hasFiles;
         updateHeading();
+        if (piece.fullTitle) title.textContent = piece.fullTitle;
         dispose = piece.dispose;
         const focused = details.contains(doc.activeElement);
         details.replaceChildren(...piece.nodes);
         handOffLinks(details);
         if (focused) title.focus({ preventScroll: true });
+        node.classList.toggle('with-table', markTableCells(details));
         if (details.querySelector('iframe.html-frame')) {
           details.dataset.loadingFrame = '';
           details.prepend(feedback);
@@ -395,6 +399,7 @@ export function mountPins({ page, entry, tabs, signal, session, topicId, workspa
     button.disabled = true;
     attempts.set(key, request);
     try {
+      const order = pinAttempt(request);
       const receipt = await api.command(request, { signal, whileBusy: live });
       if (receipt?.operation_id !== request.operation_id || receipt.instance_id !== request.instance_id ||
           receipt.kind !== request.kind || !receipt.recorded) throw Error('The pin change is unconfirmed. Press again to check it.');
@@ -404,7 +409,7 @@ export function mountPins({ page, entry, tabs, signal, session, topicId, workspa
         .some(([field, value]) => receipt.result?.[field] !== value)) throw Error('The pin change was refused.');
       if (!pinned && besidePin === pinKey(pin)) clearSide(host.hidden);
       if (pinned && addList.contains(button)) closeAdd();
-      await load();
+      confirmed(pin, pinned, order);
       if (!host.hidden) add.focus({ preventScroll: true });
     } catch (error) {
       if (live()) explain(error, feedback);
@@ -438,14 +443,16 @@ export function mountPins({ page, entry, tabs, signal, session, topicId, workspa
       for (const item of answer.items) {
         if (item.topic_id !== topicId || item.withheld || item.whisper || item.removal || item.withdrawal || item.acts?.trashed) continue;
         const label = inlineWords(item.body || '').trim().split('\n')[0].slice(0, 90) || 'Message';
-        offer({ kind: 'message', id: item.id }, label);
+        const root_id = item.stack_position?.root_id;
+        offer({ kind: 'message', id: item.id, root_id, title: label, sent_ms: item.sent_ms, edited_ms: item.edited_ms }, label);
         if (item.stack_position?.root_id === item.id && item.stack_position.cover) {
-          offer({ kind: 'cover', id: item.id }, 'Cover · ' + (item.stack_position.name?.text || label));
+          offer({ kind: 'cover', id: item.id, root_id, title: item.stack_position.name?.text || label }, 'Cover · ' + (item.stack_position.name?.text || label));
         }
         for (const file of item.attachments ?? []) {
           if (file.removal) continue;
           const kind = file.inline && file.content_type?.startsWith('image/') ? 'picture' : 'file';
-          offer({ kind, id: item.id, attachment_id: file.id }, file.name);
+          offer({ kind, id: item.id, root_id, attachment_id: file.id, title: file.name, attachment: file,
+            source_ref: { kind: 'message', id: item.id } }, file.name);
         }
       }
       const scopes = [{ kind: 'topic', id: topicId }, { kind: 'workspace', id: workspaceId }];
@@ -457,7 +464,8 @@ export function mountPins({ page, entry, tabs, signal, session, topicId, workspa
         for (const item of result.value.items ?? []) {
           const scope = scopes[index];
           if (item.draft || item.withheld || item.owner_scope?.kind !== scope.kind || item.owner_scope.id !== scope.id) continue;
-          offer({ kind: 'page', id: item.id }, item.title || 'Untitled page');
+          offer({ kind: 'page', id: item.id, title: item.title, scope_kind: scope.kind, scope_id: scope.id,
+            revision: item.revision }, item.title || 'Untitled page');
         }
       }
       if (!addList.childNodes.length) tell('No other recent pieces to pin.', addList);
@@ -470,7 +478,7 @@ export function mountPins({ page, entry, tabs, signal, session, topicId, workspa
     title.textContent = doc.getElementById('topic-title').textContent;
     summary.textContent = holder.querySelector('.topic-summary').textContent;
   }
-  function show(cached) {
+  function show(cached, { focusTitle = false } = {}) {
     updateTopic();
     title.id = 'pins-topic-title';
     // Reserve the exact height of the tabs while the feed remains mounted.
@@ -487,7 +495,11 @@ export function mountPins({ page, entry, tabs, signal, session, topicId, workspa
     doc.documentElement.classList.add('show-pins');
     host.hidden = false;
     host.scrollTop = 0;
-    feed.focus({ preventScroll: true });
+    // Reload restores a page. Keep the focus ring off the inactive Feed tab.
+    if (focusTitle) {
+      title.tabIndex = -1;
+      title.focus({ preventScroll: true });
+    } else feed.focus({ preventScroll: true });
     if (cached) update(cached, new Set(['reopen']));
     else {
       add.disabled = true;

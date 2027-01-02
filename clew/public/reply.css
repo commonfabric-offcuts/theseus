@@ -98,7 +98,7 @@
   background: transparent;
 }
 #all-threads #new-thread { margin-inline-end: -8px; }
-#clew[data-new-thread] :is(#close-thread, #topic-list) { display: none; }
+#clew[data-new-thread] :is(#close-thread, #thread-more, #topic-list) { display: none; }
 #new-thread:enabled:hover { color: white; }
 #writing-thread {
   flex: none;
@@ -139,6 +139,26 @@
   }
 }
 
+/* Keep the shortcut and the waiting label in the same space. Use the
+   answer control’s 150 ms delay and rotation only when motion is welcome. */
+.reply-actions [data-send] { flex: none; inline-size: 8em; white-space: nowrap; }
+.reply-actions [data-send][aria-busy] { cursor: progress; }
+@media (prefers-reduced-motion: no-preference) {
+  .reply-actions [data-send][aria-busy]::before {
+    content: '';
+    display: inline-block;
+    box-sizing: border-box;
+    width: 13px;
+    height: 13px;
+    border-radius: 50%;
+    border: 2px solid color-mix(in srgb, currentColor 30%, transparent);
+    border-block-start-color: currentColor;
+    margin-right: .35em;
+    vertical-align: -2px;
+    animation: reply-spin .8s linear 150ms infinite backwards;
+  }
+}
+@keyframes reply-spin { from { transform: rotate(0); } to { transform: rotate(1turn); } }
 /* Completion stays in the writing layout. Never position a menu over text. */
 .mention-pick {
   display: flex;

@@ -418,11 +418,11 @@ function readLane(limit, defer) {
 // occupy one active place and two waiters.
 const foregroundRead = readLane(4, true);
 const backgroundRead = readLane(3, false);
-const BACKGROUND_TRANSPORT_MS = 20_000;
+const BOUNDED_READ_TRANSPORT_MS = 20_000;
 
-function boundBackgroundTransport(send, callerSignal) {
+function boundReadTransport(send, callerSignal) {
   if (callerSignal?.aborted) return Promise.reject(readReason(callerSignal));
-  const deadline = new Deadline(BACKGROUND_TRANSPORT_MS, 'Updates are taking longer than usual.');
+  const deadline = new Deadline(BOUNDED_READ_TRANSPORT_MS, 'Updates are taking longer than usual.');
   const signal = callerSignal ? AbortSignal.any([callerSignal, deadline.signal]) : deadline.signal;
   return deadline.bound(send(signal));
 }
@@ -552,7 +552,8 @@ export class Api {
     const read = path === '/api/view' || path === '/api/bootstrap';
     const foreground = read && options?.readClass !== 'background';
     // Existing background reads can confirm HTTP recovery if the socket alone fails.
-    const connectionManaged = path === '/api/command' || path === '/api/view' && foreground;
+    const singleRead = path === '/api/view' && options?.singleRead;
+    const connectionManaged = path === '/api/command' || path === '/api/view' && foreground && !singleRead;
     // A held receipt has a bounded read per connection. Its owner waits
     // between connections, outside that read's deadline.
     const heldReceipt = foreground && data?.name === 'operation' && options?.heldReceipt;
@@ -581,8 +582,9 @@ export class Api {
           if (read && !foreground && options?.whileBusy && !options.whileBusy())
             throw new DOMException('The read was cancelled.', 'AbortError');
           this.rememberPeopleRead(reading);
-          return read && !foreground
-            ? boundBackgroundTransport(signal => this.attempt(path, data, { ...options, signal }, observation), signal)
+          return read && (!foreground || singleRead)
+            ? boundReadTransport(scope => this.attempt(path, data, { ...options, signal: scope }, observation),
+                signal)
             : this.attempt(path, data, options, observation);
         };
         return foreground ? foregroundRead(job, options?.signal) : job();
@@ -632,7 +634,7 @@ export class Api {
       return answer === PEOPLE_CHECKING ? send(reading, replay) : answer;
     };
     // A background projection with its own retry timer owns busy replies too.
-    const retryBusyRead = !foreground && options?.retryBusy === false ? send
+    const retryBusyRead = singleRead || !foreground && options?.retryBusy === false ? send
       : reading => this.retryBusy(() => send(reading), options?.signal, options?.timing, {
         read: true, current: options?.whileBusy, bounded: options?.retryBusy === 'opening', observation,
       });
@@ -839,7 +841,7 @@ export class Api {
     const opening = options?.retryBusy === 'opening';
     if (opening && whileBusy && !whileBusy()) return Promise.reject(readReason(signal));
     // Only opening reads can share a bounded retry across distinct owners.
-    const read = (timing && !observingTeam) || (whileBusy && !opening) || options?.retryBusy === false || options?.readTurn || batch || deadlineSignals.has(signal) || signal?.aborted || this.signedOut
+    const read = (timing && !observingTeam) || (whileBusy && !opening) || options?.singleRead || options?.retryBusy === false || options?.readTurn || batch || deadlineSignals.has(signal) || signal?.aborted || this.signedOut
       ? this.request('/api/view', data, options)
       : this.shareView(data, readClass, signal, openingTrigger, timing, opening ? { current: whileBusy } : null, options?.readCause, openingRetry);
     if (name === 'operation' && this.commandChecks) return read.then(answer => {

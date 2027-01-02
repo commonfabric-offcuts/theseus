@@ -204,6 +204,15 @@ Done, Archived and Trash expand in the desktop column or below the days on
 the phone. Opening a group requests its rows, then resolves missing dates
 from the visible root messages. These dates describe the original post.
 
+Double-click a desktop thread title or choose Rename in its menu to edit the
+title in place. The field wraps up to four lines. Return saves a nonempty
+title and Escape cancels. On phones, use the menu and the Save or Cancel
+buttons. If the title changes elsewhere, the editor shows the current title
+alongside the typed words and offers Save mine. If the current title cannot
+be read, Check again retries the read and keeps the typed words. A confirmed
+save updates the heading immediately. Editing from the held title returns
+to the same reading position when the editor closes.
+
 ## Closing a thread
 
 The chevron, Close and Command-Right leave the thread in its list and return
@@ -244,7 +253,11 @@ to expand it. Text wraps and grows from two lines, including restored text.
 Enter inserts a line break and Command-Enter sends. Paste images or pick files.
 Pictures appear above their names while uploading and when a draft reopens.
 Each selection has its own preview and Remove button, even for identical names.
-Use Check confirmation and Continue upload to recover interrupted attachments.
+Send or Command-Enter while pictures upload queues one send in the open
+writer, even for a picture alone. Edits, changes to recipients or pictures,
+and leaving the writer cancel it. An interrupted upload is checked when the
+draft reopens. Try again continues an unconfirmed upload only after checking
+the original operation. Reopening or retrying never sends the message.
 Close or Escape keeps the draft. Check send looks up an interrupted submission.
 
 If this browser cannot open its draft store, the box shows a notice and
@@ -375,6 +388,16 @@ Code and tables reset the extra word spacing used for prose.
 
 ## Check in a disposable checkout
 
+The Node suite checks each JavaScript module under `clew/src/` and follows
+its imports into `web/`, including the lazy Team cards. It reports unbound
+names by file, line and column. Qualify ambiguous globals such as `window.focus()`
+so a missing local helper cannot silently call the browser.
+
+The test imports a checked-in, test-only parser. No install is needed to
+run the tests. To update the parser, install the pinned packages as in Build,
+run `node tools/web-bundle/build-clew-parser.mjs`, and commit the result.
+Use `node tools/web-bundle/build-clew-parser.mjs --check` to verify the bytes.
+
 Use the normal machine admission tool for checks. From the checkout root, run
 
 ```sh
@@ -384,12 +407,15 @@ node clew/check-webkit-reload.mjs
 node clew/check-for-you.mjs "$FIXTURE" "$SCRATCH"
 node clew/check-for-you-paging.mjs "$FIXTURE" "$SCRATCH"
 node clew/check-reply.mjs "$FIXTURE" "$SCRATCH"
+node clew/check-picture-recovery.mjs "$FIXTURE" "$SCRATCH"
+node clew/check-queued-send.mjs "$FIXTURE" "$SCRATCH"
 node clew/check-fold-reply.mjs "$FIXTURE" "$SCRATCH"
 node clew/check-reply-drafts.mjs "$FIXTURE" "$SCRATCH"
 node clew/check-short-reply.mjs "$SCRATCH"
 node clew/check-draft-retry.mjs "$SCRATCH"
 node clew/check-new-thread.mjs "$FIXTURE" "$SCRATCH"
 node clew/check-keys.mjs "$FIXTURE" "$SCRATCH"
+node clew/check-thread-rename.mjs "$FIXTURE" "$SCRATCH"
 node clew/check-settings.mjs "$FIXTURE" "$SCRATCH"
 node clew/check-topics.mjs "$FIXTURE" "$SCRATCH"
 node clew/check-hover.mjs "$FIXTURE" "$SCRATCH"
@@ -500,6 +526,20 @@ Set `CLEW_CAPTURE_DIR` to an existing directory to check the shared column
 styles and capture all three widths. Set `CLEW_PASTE_CAPTURES` to an existing
 directory for picture previews at those widths and 320px. The reduced viewport represents
 keyboard space. Hardware keyboard tests and speed comparisons run separately.
+
+The queued Send check holds uploads in each writing surface and checks
+the first button change, cancellation, retry and a lost receipt on reload.
+Set `CLEW_PICTURES` for the 390 and 1280 px waiting and recovery states.
+On a combined build with mention choices, set `CLEW_ROSTER=1` for both
+completion orders and a changed and restored name.
+
+The picture recovery check uses a second page to hold the writer’s Web Lock
+while a reply reloads. It compares the selected image with the frozen and
+published references, including after refusal and retry. Other cases lose
+the local bytes, the draft reference, or the upload receipt. A thread opened
+in a separate window must respect the same lock. The clipboard events use
+synthetic files and text. Set `CLEW_PICTURES` to an existing directory for
+390 and 1440 px previews.
 
 The new-thread check exercises separate reply and topic drafts, the picture
 preview, refusal, delayed confirmation, Back and Forward, a lost receipt
@@ -791,6 +831,13 @@ Run `node clew/check-pins.mjs "$FIXTURE" "$TMPDIR" "$CHECKOUT"` using the
 loopback helper and browser settings below. The check exercises both
 browsers at 390, 1280 and 1728 px. Set `CLEW_CONTROL=1` with the previous
 checkout to reproduce the modal and missing home and read-only summaries.
+
+Run `node clew/check-tables.mjs "$FIXTURE" "$TMPDIR" "$CHECKOUT"` for
+message and pinned tables in Chromium and WebKit at 390, 1280 and 1728 px.
+The disposable board includes long code and prose beside a compact table,
+a four-column table and a word wider than the reply box. The check covers
+fold counts, focus, selection, Reader, menus, pinned edits, quoted tables,
+quote-only pins and side scrolling. Set `CLEW_PICTURES` to a directory for screenshots.
 
 Clew asks for pin hits on the private change cursor. Topic reloads also
 invalidate the summary because they can skip the rest of the window.

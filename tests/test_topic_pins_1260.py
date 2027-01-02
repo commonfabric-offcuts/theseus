@@ -38,6 +38,39 @@ class TopicPinsCase(reader_fixture.ReaderCase):
         self.assertEqual([p["id"] for p in self.pins()], [second, first])
         self.rejected(self.set_pin(first, actor="agent-a"), "FORBIDDEN")
 
+    def test_pin_changes_reach_only_the_acting_readers_topic_window(self):
+        reader = "other-reader"
+        self.participation(reader, True)
+        mid = self.post("Only the reader's other tabs should refresh")
+        before = self.public_state()
+
+        def checkpoint(actor):
+            scope = {"kind": "actor", "id": actor}
+            return self.store.view(actor, "changes", {"scope": scope})["checkpoint"]
+
+        def window(cursor):
+            query = {"scope": cursor["scope"], "cursor": cursor, "pin_topic": "t1", "include_wakes": True}
+            page = self.store.view(cursor["actor_id"], "changes", {"windows": [query]})["windows"][0]
+            self.assertNotIn("wakes", page)
+            return page["items"]
+
+        other = checkpoint("owner")
+        for pinned, changed in ((True, True), (True, False), (False, True), (False, False)):
+            with self.subTest(pinned=pinned, changed=changed):
+                cursor = checkpoint(reader)
+                result = self.committed(self.set_pin(mid, pinned=pinned, actor=reader))
+                self.assertEqual(result["changed"], changed)
+                self.assertEqual(window(other), [])
+                self.assertEqual([(i["resource_kind"], i["resource_id"], i["pin_hit"]) for i in window(cursor)],
+                                 [("topic_pins", "t1", True)] if changed else [])
+                query = {"scope": cursor["scope"], "cursor": cursor, "pin_topic": "t2"}
+                self.assertEqual([i["pin_hit"] for i in self.store.view(reader, "changes", query)["items"]],
+                                 [False] if changed else [])
+        # No additional signals in a public scope or another reader's queue.
+        self.assertEqual(self.sql("SELECT scope_kind,scope_id FROM changes WHERE seq>?", (other["after_seq"],)),
+                         [("actor", reader), ("actor", reader)])
+        self.assertEqual(self.public_state(), before)
+
     def test_opening_card_cover_and_dossier_keep_independent_identities(self):
         root = self.post("Meet near the trailhead", actor="agent-a")
         self.committed(self.command("stack.name", {"name": "Saturday hike"}, target={"message_id": root},

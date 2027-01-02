@@ -1,5 +1,6 @@
+import { pieceFailed } from './recovery.mjs';
 import { glyph } from '../../web/glyphs.mjs';
-import { emojiKey } from '../../web/emoji-catalog.mjs';
+import { emojiKey, loadEmojiCatalog } from '../../web/emoji-catalog.mjs';
 import { mayReact } from '../../web/emoji-reactions.mjs';
 import { openEmojiPicker, refreshEmojiPicker } from '../../web/emoji-picker.mjs';
 import { suggestedEmoji } from '../../web/emoji-suggestions.mjs';
@@ -114,7 +115,8 @@ export function messageBar(page, signal, { api, bootstrap }, { current, actions,
     if (button === buttons.reply) return reply(item.id);
     if (button === buttons.pin) return pin(item);
     if (button === buttons.thumb) return react(pick, '👍', !on(item));
-    if (button === buttons.react) openEmojiPicker(button, {
+    if (button !== buttons.react) return;
+    openEmojiPicker(button, {
       suggest: () => suggestedEmoji(owner),
       state() {
         const row = valid(pick);
@@ -126,6 +128,13 @@ export function messageBar(page, signal, { api, bootstrap }, { current, actions,
         return { selected, saving: !row || pending.has(item.id) ? new Set([item.id]) : new Set() };
       },
       choose: (emoji, value) => { if (pick === target) void react(pick, emoji, value); },
+    });
+    // The shared picker and this observer use the same catalog request.
+    void loadEmojiCatalog().catch(() => {
+      if (!picker() || target !== pick) return;
+      // Retire the picker and its outside-press shield before exposing Reload.
+      openEmojiPicker(buttons.react, {});
+      pieceFailed('Reactions', signal, { id: item.id });
     });
   }
   function build() {

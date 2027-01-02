@@ -8,6 +8,7 @@ from hashlib import sha256
 
 from .contract import READABLE, Refusal, _bounded_page, _identifier, _json, _page_size
 from .delivery import _now_ms
+from .cover_refresh import shown_refresh
 from .dossier_attachment_titles import IMAGE_TYPES
 from .file_tags import FILE_AVAILABLE, FILE_CARRIER_VISIBLE
 from .message_edit import edited, revision, words
@@ -187,6 +188,30 @@ def _attachments(db, actor, pins, *, keep_held=False):
     return attachments, pictures
 
 
+def _attach_pin_refreshes(db, pins):
+    targets = [
+        (pin, (pin["id"], "message_refresh") if pin["kind"] == "message" else (pin["root_id"], "cover_refresh"))
+        for pin in pins if pin["kind"] in MESSAGE_KINDS and not pin.get("moved")
+    ]
+    refreshes = _pin_refreshes(db, {key for _, key in targets})
+    for pin, key in targets:
+        pin.update(refreshes.get(key, {}))
+
+
+def _pin_refreshes(db, targets):
+    # The pin and its current root have already been admitted. Read one latest
+    # act per target and preserve its revision even when timed words expire.
+    if not targets:
+        return {}
+    rows = db.execute(
+        "SELECT a.message_id,a.kind,a.value,a.revision FROM json_each(?) wanted CROSS JOIN message_acts a "
+        "ON a.id=(SELECT b.id FROM message_acts b WHERE b.message_id=json_extract(wanted.value,'$[0]') "
+        "AND b.kind=json_extract(wanted.value,'$[1]') AND b.owner='' ORDER BY b.revision DESC LIMIT 1)",
+        (_json(sorted(targets)),))
+    return {(mid, kind): {"refresh": shown_refresh(json.loads(value)), "refresh_revision": rev}
+            for mid, kind, value, rev in rows}
+
+
 def _picture_updates(db, ids):
     """Only the update controls for already admitted local images. Never fetch message bodies."""
     if not ids:
@@ -200,7 +225,7 @@ def _picture_updates(db, ids):
         "AND b.kind='message_refresh' AND b.owner='') "
         "WHERE " + NOT_RUN_NOTICE.format(m="m"), (_json(sorted(ids)),))
     return {mid: dict(id=mid, author_id=author, author_kind="agent", revision=rev,
-                      acts=dict(message_refresh=json.loads(value), message_refresh_revision=act_rev) if value else {})
+                      acts=dict(message_refresh=shown_refresh(json.loads(value)), message_refresh_revision=act_rev) if value else {})
             for mid, author, rev, act_rev, value in rows}
 
 
@@ -289,12 +314,16 @@ def _affected_pins(store, db, actor, topic, rows, pins):
     Only the requesting reader's deliveries, marks and readable acts can match.
     An ordinary changes reader pays nothing for this projection.
     """
+    hits = {}
     groups, deliveries, acts, sessions = {}, {}, {}, set()
     for row in rows:
         kind, ident, seq = row["resource_kind"], row["resource_id"], row["seq"]
         if not ident:
             continue
-        if kind == "delivery":
+        if kind == "topic_pins":
+            # Removing the last pin leaves no saved target to match.
+            hits[seq] = ident == topic
+        elif kind == "delivery":
             deliveries[seq] = ident
         elif kind == "acts" and ident == topic:
             acts[seq] = row["version"]
@@ -333,7 +362,7 @@ def _affected_pins(store, db, actor, topic, rows, pins):
             """, {"acts": _json(acts), "actor": actor, "topic": topic}):
             groups.setdefault(seq, set()).add(mid)
     ids = {mid for group in groups.values() for mid in group if mid is not None}
-    hits = dict.fromkeys(groups, False)
+    hits.update((seq, False) for seq in groups)
     if not ids:
         return hits
     try:
@@ -554,6 +583,8 @@ class TopicPins:
             changed = len(kept) != len(pins)
             if changed:
                 _save_pins(db, key, kept)
+        if changed:
+            self._change(db, "actor", actor, "topic_pins", topic["id"], self._commit_seq(db) + 1)
         return dict(target, kind=kind, pinned=pinned, changed=changed), []
 
     def _view_rail_pins(self, db, actor, args):
@@ -605,6 +636,7 @@ class TopicPins:
                 root = item["root_id"]
                 item.update(unread[item["topic_id"]][root])
         _pin_waits((item for item in page[:limit] if item["kind"] == "dossier"), waits, counts)
+        _attach_pin_refreshes(db, page[:limit])
         return _bounded_page(dict(instance_id=self.instance_id, total=len(rows)), page, limit,
                              lambda item: item, lambda item: [stamp, start + page.index(item) + 1])
 
@@ -722,6 +754,7 @@ class TopicPins:
                 if not row["removal"] and not row["withdrawn"]:
                     summary.update(sent_ms=row["sent_ms"], edited_ms=row["edited_ms"])
             answer["pins"].append(summary)
+        _attach_pin_refreshes(db, answer["pins"])
         dossiers = [pin for pin in answer["pins"] if pin["kind"] == "dossier" and not pin.get("moved")]
         if dossiers:
             wait_counts = {}

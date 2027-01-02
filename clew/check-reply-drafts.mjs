@@ -7,6 +7,7 @@ import { createRequire } from 'node:module';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { watchPage } from './check-page-errors.mjs';
+import { paste } from './check-paste.mjs';
 
 const [fixture, scratch] = process.argv.slice(2);
 const { AIM_CHROME, AIM_PLAYWRIGHT_CORE, CLEW_PICTURES } = process.env;
@@ -111,7 +112,7 @@ async function run(browser, width, surface, scenario) {
       await page.bringToFront();
       const sent = wait('message.send');
       await press(root.locator('[data-send]'));
-      await sent;
+      return sent;
     };
     async function reload(interrupt = false) {
       // Wait for the commit's refresh to settle, even if the document
@@ -217,6 +218,11 @@ async function run(browser, width, surface, scenario) {
       assert.equal(await b.field.isEditable(), false);
       assert.equal(await b.field.inputValue(), second);
       assert.match(await b.root.getByRole('status').textContent(), /session changed/);
+      assert((await paste(b.field, 'text')).native);
+      assert.doesNotMatch(await b.root.textContent(), /picture wasn’t added/);
+      assert.equal((await paste(b.field)).native, false);
+      assert.match(await b.root.getByRole('status').textContent(), /The picture wasn’t added\..*session changed/);
+      assert.equal(await b.root.locator('.reply-files img').count(), 0);
       const saved = b.wait('draft.save');
       await press(resume);
       await saved;
@@ -245,12 +251,21 @@ async function run(browser, width, surface, scenario) {
       await b.field.press('End');
       await b.page.keyboard.type(' More');
       await b.root.getByText(/Couldn’t check the saved draft/).waitFor();
+      assert.equal((await paste(b.field)).pictures, 1);
+      await b.root.getByText('orchard.png · Ready').waitFor();
+      assert.equal(await b.root.locator('.reply-files img').count(), 1);
       blocked = null;
       const saved = b.wait('draft.save');
       await b.reload();
       await checkText(b, second + ' More');
+      await b.root.getByText('orchard.png · Ready').waitFor();
       await saved;
-      await b.send();
+      const receipt = await b.send();
+      const frozen = submitted(b).map(r => r.args.visible_reply.attachments.map(ref => ref.id));
+      const images = b.page.locator('.message-card[data-id="' + receipt.result.message_id + '"] [data-picture]');
+      await images.first().waitFor({ state: 'attached' });
+      assert.equal(await images.count(), 1);
+      assert.deepEqual(frozen, [[await images.first().getAttribute('data-picture')]]);
     } else if (scenario === 'keep') {
       await a.save(first);
       await b.fill(second);
@@ -468,8 +483,10 @@ try {
       await run(browser, 390, 'for-you', 'keep');
       await run(browser, 1440, 'reader', 'keep');
       await run(browser, 1440, 'reply', 'duplicate');
-      await run(browser, 390, 'new-thread', 'session');
-      await run(browser, 390, 'new-thread', 'conflict');
+      for (const width of [390, 1440]) {
+        await run(browser, width, 'new-thread', 'session');
+        await run(browser, width, 'new-thread', 'conflict');
+      }
       await run(browser, 1440, 'reply', 'interrupted');
       for (const width of [1440, 390]) {
         await run(browser, width, 'new-thread', 'occupied');

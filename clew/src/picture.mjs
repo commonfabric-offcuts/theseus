@@ -1,3 +1,4 @@
+import { pieceFailed } from './recovery.mjs';
 import { openWindow } from './popup.mjs';
 import { pngPicture, shownSize } from '../../web/card-picture-layout.mjs';
 import { reserveScroll } from './reading-place.mjs';
@@ -50,12 +51,7 @@ export function bindPicture(frame, item, attachment, read, signal, bootstrap) {
       if (!request.signal.aborted) viewPicture(frame, ref, inOrder(frame), bootstrap, openWindow, event.detail === 0);
     } catch {
       if (request.signal.aborted) return;
-      const note = doc.createElement('span');
-      note.className = 'picture-error';
-      note.setAttribute('role', 'alert');
-      note.textContent = 'Couldn’t open picture. Try again';
-      frame.querySelector('.picture-error')?.remove();
-      frame.append(note);
+      pieceFailed('Picture', signal, { id: item.id, picture: attachment.id, reader: !!frame.closest('.room') });
     } finally {
       request.abort();
       if (pending === request) pending = null;

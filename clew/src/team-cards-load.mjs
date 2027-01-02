@@ -1,3 +1,4 @@
+import { pieceFailed } from './recovery.mjs';
 import { fullAppPath } from './full-app-links.mjs';
 import { checkedView } from '../../web/freshness.mjs';
 
@@ -102,6 +103,7 @@ export function mountTeamCards(page, signal, session, actions) {
       if (!scope.aborted) view = opened;
     } catch {
       if (scope.aborted) return;
+      pieceFailed('Team cards', scope);
       status.textContent = 'Couldn’t open Team cards.';
       const retry = doc.createElement('button');
       retry.type = 'button';
