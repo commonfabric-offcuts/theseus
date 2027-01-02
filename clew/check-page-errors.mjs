@@ -43,7 +43,9 @@ export function watchPage(page, now = () => performance.now()) {
   // the same timestamp. An unmarked replacement supersedes a marked one.
   let replacing;
   page.on('framenavigated', frame => {
-    if (replacing && frame === page.mainFrame()) {
+    // A history update can fire this event while the outgoing page is
+    // still waiting for the replacement document's response headers.
+    if (replacing?.status != null && frame === page.mainFrame()) {
       replacing.commit = now();
       replacing = undefined;
     }

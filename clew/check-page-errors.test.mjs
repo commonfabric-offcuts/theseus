@@ -88,6 +88,26 @@ test('request and main-frame commit bound the exemption even in one clock tick',
   assert.equal(visits.trace().ignored.length, 1);
 });
 
+test('a history event before replacement headers cannot commit the new document', async () => {
+  const { page, visits, request, respond, tick, error } = fixture();
+  page.reload = () => {
+    const document = request(page.url(), 'document');
+    page.emit('framenavigated', page.mainFrame()); // Outgoing page changed its history.
+    error();
+    tick(5);
+    const response = respond(document, 200);
+    error(); // Headers alone do not commit the replacement.
+    page.emit('framenavigated', page.mainFrame());
+    error();
+    return response;
+  };
+  await visits.reload();
+  const trace = visits.trace();
+  assert.equal(trace.navigations[0].commit, 5);
+  assert.equal(trace.ignored.length, 2);
+  assert.equal(trace.failures.length, 1);
+});
+
 test('unmarked, failed, same-document and superseded navigations give no exemption', async () => {
   for (const which of ['unmarked', 'failed', 'uncommitted', 'same document', 'superseded', 'child']) {
     const { page, visits, request, respond, error, replace } = fixture();
