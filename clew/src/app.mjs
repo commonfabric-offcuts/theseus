@@ -435,7 +435,7 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed, sent
     message: actor => writer?.message(actor), navigate: href => navigate(href),
     restoreCards: returning?.piece.name === 'Team cards' && history.state?.clewTeam,
   });
-  const paint = mountCards(messages, signal, { ...session, refresh, place, topicOnly, closed, threadRows,
+  const paint = mountCards(messages, signal, { ...session, refresh, place, loadMenus, topicOnly, closed, threadRows,
     away: (topic, root) => session.windows?.away(topic, root) }, outline.refresh, {
     signal, refresh, refreshSaved, place, openReply: (id, done) => writer.answer(id, done),
     revealMoved: id => fold.reveal(id),

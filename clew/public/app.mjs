@@ -17126,7 +17126,7 @@ function coverPosition(doc, signal, place, surface, held, name, title, info, act
   }
   function outside(event) {
     if (!title.contains(event.target)) firstClick = undefined;
-    if (info.hidden && !drop.hidden && !held.contains(event.target) && !event.target.closest('.clew-ask-later')) close();
+    if (info.hidden && !drop.hidden && !held.contains(event.target) && !event.target.closest('.clew-ask-later, .cover-schedule-picker')) close();
   }
   listen(doc, 'click', outside);
   listen(doc, 'focusin', outside);
@@ -17294,7 +17294,7 @@ function draw(surface, content, cover, credit, request, selected, remember) {
   paint();
 }
 
-function mountCover(doc, signal, { api, bootstrap, refresh, place }) {
+function mountCover(doc, signal, { api, bootstrap, refresh, place, loadMenus }) {
   const surface = doc.getElementById('thread-cover');
   const info = doc.getElementById('thread-info');
   const held = doc.getElementById('held'), title = doc.getElementById('thread-title');
@@ -17318,7 +17318,7 @@ function mountCover(doc, signal, { api, bootstrap, refresh, place }) {
     count.textContent = (Number.isFinite(total) ? Math.max(total, items.length) : items.length + (total === Infinity ? '+' : '')) +
       (latest > 0 ? ', last one ' + spokenTime(latest, 'at') : '');
   }, observe);
-  let active, selected, key;
+  let active, selected, key, runs;
   configureCoverRefresh(() => ({ api, bootstrap, changed: () => { if (!signal.aborted) refresh(); } }));
   const header = doc.querySelector('#clew > header');
   const titleRow = doc.getElementById('thread-head');
@@ -17401,6 +17401,7 @@ function mountCover(doc, signal, { api, bootstrap, refresh, place }) {
     held.hidden = surface.hidden = true;
     position.describe();
     topic.textContent = name.firstChild.textContent = '';
+    runs?.abort();
     surface.replaceChildren();
   };
   signal.addEventListener('abort', () => {
@@ -17412,7 +17413,8 @@ function mountCover(doc, signal, { api, bootstrap, refresh, place }) {
     header.parentElement.style.removeProperty('--held-top');
     topics.onclick = null;
   }, { once: true });
-  return (thread, topicTitle, nameOf, sizes) => {
+  return (thread, view, nameOf, sizes) => {
+    const topicTitle = view.title;
     if (!thread) return clear();
     if (active !== thread.id) {
       clear();
@@ -17426,8 +17428,12 @@ function mountCover(doc, signal, { api, bootstrap, refresh, place }) {
     if (name.firstChild.textContent !== thread.title) name.firstChild.textContent = thread.title;
     const cover = thread.cover;
     const credit = cover?.by && nameOf(cover.by);
+    const actions = cover?.actions?.length;
+    const privateRoot = actions && !!thread.messages[0]?.whisper;
+    const access = actions && [view.id, view.reader_may_say, view.archived, view.replaced_by, privateRoot, api.peopleChecking,
+      cover.actions.map(action => nameOf(action.owner))];
     const nextKey = cover && JSON.stringify([cover.revision, cover.refresh_revision, cover.refresh, credit, cover.at_ms,
-      cover.stands, cover.birth, cover.sections]);
+      cover.stands, cover.birth, cover.sections, cover.actions, access]);
     if (nextKey === key) return position.describe();
     key = nextKey;
     // Only restore a control from this cover. A live edit must never
@@ -17435,17 +17441,32 @@ function mountCover(doc, signal, { api, bootstrap, refresh, place }) {
     const focus = surface.contains(doc.activeElement) ? doc.activeElement : null;
     const viewport = surface.closest('#cover-side, #cover-content');
     const scroll = viewport.scrollTop;
+    runs?.abort();
     surface.replaceChildren();
     surface.hidden = true;
     if (!cover) return position.describe();
     const content = coverContent(cover);
-    if (!content.kind && !content.done && !content.stands && !content.now && !content.next && !content.tabs.length) {
+    if (!actions && !content.kind && !content.done && !content.stands && !content.now && !content.next && !content.tabs.length) {
       position.describe();
       return;
     }
     const request = refreshRequest(doc, { type: 'cover', id: cover.root_id ?? active, revision: cover.revision,
       refresh: cover.refresh, refresh_revision: cover.refresh_revision });
     draw(surface, content, cover, credit, request, selected, key => { selected = key; });
+    if (actions) {
+      const host = doc.createElement('div');
+      host.className = 'cover-runs';
+      surface.querySelector('.cover-bar').before(host);
+      runs = new AbortController();
+      const { signal: lifetime } = runs;
+      const current = () => !lifetime.aborted && surface.contains(host);
+      const update = () => { if (!signal.aborted) refresh(); };
+      void loadMenus().then(({ drawRuns }) => {
+        if (current()) drawRuns(host, cover, { api, bootstrap, nameOf, signal: lifetime, current, refresh: update,
+          rootId: cover.root_id ?? thread.id, topic: view, topicId: view.id, viewer: bootstrap.actor,
+          privateRoot });
+      }, () => { if (current()) host.textContent = 'Cover actions unavailable. Reload to try again.'; });
+    }
     surface.hidden = false;
     viewport.scrollTop = scroll;
     if (focus) {
@@ -18423,7 +18444,7 @@ function mountCards(host, signal, session, onRead, handlers) {
     const names = new Map(views.participants.map(person => [actorId(person), actorName(person)]));
     const nameOf = id => names.get(id) || nameForId(id);
     const thread = choose(views, target, nameOf);
-    cover(thread, views.topic.title, nameOf, views.threadSizes);
+    cover(thread, views.topic, nameOf, views.threadSizes);
     const items = thread?.messages ?? [];
     const visible = new Set(items.map(item => item.id));
     for (const [id, entry] of cards) if (!visible.has(id)) {
@@ -23108,7 +23129,7 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed, sent
     message: actor => writer?.message(actor), navigate: href => navigate(href),
     restoreCards: returning?.piece.name === 'Team cards' && history.state?.clewTeam,
   });
-  const paint = mountCards(messages, signal, { ...session, refresh, place, topicOnly, closed, threadRows,
+  const paint = mountCards(messages, signal, { ...session, refresh, place, loadMenus, topicOnly, closed, threadRows,
     away: (topic, root) => session.windows?.away(topic, root) }, outline.refresh, {
     signal, refresh, refreshSaved, place, openReply: (id, done) => writer.answer(id, done),
     revealMoved: id => fold.reveal(id),
@@ -23573,4 +23594,4 @@ else connect({ timing: cold, token: document.querySelector('meta[name="aim-next-
   navigate(undefined, { transfer: session.windowView?.ticket });
 }).catch(expired);
 
-export { hasMessageActions as $, pinUpdateButton as A, glyph as B, tableSourceSpan as C, drawnText as D, drawnRevision as E, passageSpans as F, drawnDisplayRules as G, rangeOf as H, listItemSourceSpan as I, sourcePosition as J, copyDrawnPassage as K, attemptOf as L, mayReact as M, reactionChips as N, label as O, pieceFailed as P, rails as Q, reactionsOf as R, thumbed as S, orderOf as T, arrangeItems as U, moved as V, toSave as W, same$1 as X, rememberReturn as Y, openWindow as Z, pendingReturn as _, askWords as a, threadId as a0, pagedThreads as a1, readFailure as a2, menuRouteHash as a3, dossierMenuRoute as a4, dayStart as a5, nextDayStart as a6, spokenTime as a7, imageTypes as a8, fileAttachmentType as a9, cells as aA, paintEdges as aB, inheritSourceSpan as aC, markSourceDecoration as aD, caretPosition as aE, rejectedPaste as aF, WRITING_FIELDS as aG, RecoveryJournal as aH, imageBarrier as aI, editorKey as aJ, restoreEditor as aK, Editor as aL, EditorSession as aM, Uploads as aN, WaitingWrites as aO, isBusy as aP, SharedReadTiming as aQ, unconfirmed as aR, timingCall as aS, pngPicture as aT, shownSize as aU, fileSize as aV, fileGlyph as aW, afterPaint as aX, RuntimeAuthority as aY, actorId as aZ, nameForId as a_, fileDigest as aa, shownTime as ab, writtenLink as ac, actorName as ad, mountMentions as ae, messagePreview as af, watchDays as ag, initials as ah, faceTone as ai, actorChoice as aj, drawWords as ak, quoteText as al, mountReply as am, fenceOpen as an, fenceEnd as ao, opaquePersonId as ap, paintActorChoice as aq, appendOutside as ar, markSeatEnded as as, sourceSpan as at, atomicLinkSpan as au, inlineSpanAt as av, listIndentColumns as aw, hasBlockMarker as ax, parseBlocks as ay, caretRangeOf as az, mountAsk as b, listLineParts as c, checkedView as d, editMark as e, formatWords as f, routeHref as g, linkNode as h, inlineWords as i, literalTextAt as j, mayAskForUpdate as k, laterMenu as l, messageDetails as m, editCaption as n, markTableCells as o, handOffLinks as p, quoteLinePrefix as q, reloader as r, formatNodes as s, timeNode as t, literalHTMLNodes as u, sliceFormattedText as v, pinKey as w, syncPins as x, pinAttempt as y, pinHeading as z };
+export { pendingReturn as $, pinUpdateButton as A, glyph as B, clock$1 as C, tableSourceSpan as D, drawnText as E, drawnRevision as F, passageSpans as G, drawnDisplayRules as H, rangeOf as I, listItemSourceSpan as J, sourcePosition as K, copyDrawnPassage as L, attemptOf as M, mayReact as N, reactionChips as O, label as P, pieceFailed as Q, rails as R, reactionsOf as S, thumbed as T, orderOf as U, arrangeItems as V, moved as W, toSave as X, same$1 as Y, rememberReturn as Z, openWindow as _, askWords as a, nameForId as a$, shownTime as a0, hasMessageActions as a1, threadId as a2, pagedThreads as a3, readFailure as a4, menuRouteHash as a5, dossierMenuRoute as a6, dayStart as a7, nextDayStart as a8, spokenTime as a9, caretRangeOf as aA, cells as aB, paintEdges as aC, inheritSourceSpan as aD, markSourceDecoration as aE, caretPosition as aF, rejectedPaste as aG, WRITING_FIELDS as aH, RecoveryJournal as aI, imageBarrier as aJ, editorKey as aK, restoreEditor as aL, Editor as aM, EditorSession as aN, Uploads as aO, WaitingWrites as aP, isBusy as aQ, SharedReadTiming as aR, unconfirmed as aS, timingCall as aT, pngPicture as aU, shownSize as aV, fileSize as aW, fileGlyph as aX, afterPaint as aY, RuntimeAuthority as aZ, actorId as a_, imageTypes as aa, fileAttachmentType as ab, fileDigest as ac, writtenLink as ad, actorName as ae, mountMentions as af, messagePreview as ag, watchDays as ah, initials as ai, faceTone as aj, actorChoice as ak, drawWords as al, quoteText as am, mountReply as an, fenceOpen as ao, fenceEnd as ap, opaquePersonId as aq, paintActorChoice as ar, appendOutside as as, markSeatEnded as at, sourceSpan as au, atomicLinkSpan as av, inlineSpanAt as aw, listIndentColumns as ax, hasBlockMarker as ay, parseBlocks as az, mountAsk as b, listLineParts as c, checkedView as d, editMark as e, formatWords as f, routeHref as g, linkNode as h, inlineWords as i, literalTextAt as j, mayAskForUpdate as k, laterMenu as l, messageDetails as m, editCaption as n, markTableCells as o, handOffLinks as p, quoteLinePrefix as q, reloader as r, formatNodes as s, timeNode as t, literalHTMLNodes as u, sliceFormattedText as v, pinKey as w, syncPins as x, pinAttempt as y, pinHeading as z };
