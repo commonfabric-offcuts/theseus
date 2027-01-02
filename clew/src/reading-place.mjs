@@ -29,6 +29,7 @@ export function readingPlace(host, bootstrap, topic, signal, incoming) {
   const resume = saved?.scope === scope && typeof saved.id === 'string' && Number.isFinite(saved.top) ? saved : null;
   const bottom = doc.getElementById('reading-space'), adjust = doc.getElementById('reading-adjust');
   const cover = doc.getElementById('thread-cover'), held = doc.getElementById('held');
+  const page = doc.getElementById('clew');
   const questions = doc.getElementById('thread-asks'), home = doc.getElementById('cover-home');
   let anchor, pinned, timer, queued, restoredY, restoring = false;
   // When reading a cover, save the page offset instead of making the
@@ -137,7 +138,8 @@ export function readingPlace(host, bootstrap, topic, signal, incoming) {
     });
   }
   function resized() {
-    if (queued || !anchor || signal.aborted) return;
+    // Changing the title editor's height must not scroll the field under a held header.
+    if (queued || !anchor || signal.aborted || page?.hasAttribute('data-thread-renaming')) return;
     if (anchor === pinned && !heldLine()) return;
     const words = row(anchor.id);
     if (words && Math.abs(words.getBoundingClientRect().top - anchor.top) > .01) restore(anchor);
@@ -176,7 +178,7 @@ export function readingPlace(host, bootstrap, topic, signal, incoming) {
     },
     paint(render, initial = false, target = null, pin = undefined) {
       const draft = initial ? null : writing();
-      const place = initial ? resume : pin === undefined ? readingLine() : pin;
+      const place = initial ? resume : pin === undefined && !page?.hasAttribute('data-thread-renaming') ? readingLine() : pin;
       restoring = true;
       try {
         const result = render();

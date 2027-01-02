@@ -133,6 +133,7 @@ COMMANDS = {
     "message.edit": "_command_message_edit",
     "message.design": "_command_message_design",
     "message.refresh": "_command_message_refresh",
+    "refresh.complete": "_command_refresh_complete",
     "message.edit_open": "_command_message_edit_open", "message.edit_draft": "_command_message_edit_draft",
     "message.edit_close": "_command_message_edit_close",
     "topic.read_through": "_command_topic_read_through",
@@ -339,6 +340,7 @@ REQUIRED_EXPECTED = {"release_card.update": "message_revision", "current_rule.up
                      "stack.place": "place_revision", "stack.level": "level_revision", "stack.name": "name_revision", "stack.join": "join_revision",
                      "stack.trash": "trash_revision", "stack.tag": "tag_revision",
                      "stack.move": "move_revision", "stack.cover": "cover_revision", "stack.cover_refresh": "cover_revision"}
+EXPECTED["refresh.complete"] = set()
 EXPECTED["workspace.delegation_set"] = set()
 EXPECTED["workspace.hosted_seat_refresh_delegate_set"] = set()
 EXPECTED["pipeline.clock_record"] = {"clock_revision"}

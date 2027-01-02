@@ -7,6 +7,7 @@ import { checkedView, readFailure } from '../../web/freshness.mjs';
 import { build, ClewOpening, observeVisibility } from './opening.mjs';
 import { sendClock, sentCard } from './send-timing.mjs';
 import { timingCall } from '../../web/action-timing.mjs';
+import { openingOfflineWords, openingReadOptions, openingRetries, openingTeamWords, openingTopicWords } from './opening-retry.mjs';
 import { readingOptions } from './reading-options.mjs';
 import { settingsPage } from './settings-load.mjs';
 import { connect } from './session.mjs';
@@ -328,7 +329,7 @@ function expired() {
 }
 
 history.scrollRestoration = 'manual';
-async function open(timing, write, replyTo, searchTarget, transfer, closed, sent) {
+async function open(timing, write, replyTo, searchTarget, transfer, closed, sent, renameTo) {
   if (life.signal.aborted) return;
   leave();
   const { api, bootstrap } = session;
@@ -380,6 +381,7 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed, sent
     if (topicId && !page.dataset.topic && !session.windowView && !api.signedOut &&
         readFailure(error).code === 'VIEW_TOO_LARGE') outline.show();
   };
+  let place;
   const threadRows = new WeakMap();
   const menus = mountMenus(page, signal, session, { threadRows, topicPlace: outline.topicPlace,
     async keepDraft() {
@@ -391,6 +393,11 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed, sent
     reply: id => navigate(new URL('/clew/?' + new URLSearchParams({ topic: topicId, message: id }),
       location.href).href + (session.windowView ? location.hash : ''), { replyTo: id }),
     refresh, list: outline.refresh, life: life.signal, navigate, closed, room: () => room,
+    renamePlace() {
+      const inset = get('held').firstElementChild.getBoundingClientRect().bottom;
+      const anchor = place?.visible(inset);
+      if (anchor) return draw => place.paint(draw, false, null, anchor);
+    },
   });
   dismissMenus = menus.dismiss;
   outline.bindMenus(menus, signal);
@@ -415,7 +422,7 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed, sent
     reload = () => loading ??= start().catch(failed).finally(() => { loading = null; });
     return reload();
   }
-  const place = readingPlace(messages, bootstrap, topicId, signal, transfer?.place);
+  place = readingPlace(messages, bootstrap, topicId, signal, transfer?.place);
   rememberPlace = place.remember;
   const selection = replyTarget(bootstrap, topicId, returning && place.replyId || messageId || place.replyId);
   if (topicOnly) selection.id = null;
@@ -446,7 +453,13 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed, sent
     remembered: topicOnly ? [] : [place.resume?.id, place.replyId],
     pinnedSource: item => pins?.watches(item),
     pinsChanged: session.windowView ? null : hits => pins?.refresh(hits),
-    selection, signal, changed, refreshes: session.refreshes, warn: notice.failed, confirmed, preview(views, opening) {
+    selection, signal, changed, refreshes: session.refreshes, warn: notice.failed, confirmed, openingRetries: session.openingRetries,
+    waiting(value) {
+      if (signal.aborted) return;
+      notice.opening(value);
+      if (value) void outline.show();
+    },
+    preview(views, opening) {
       if (!page.hidden && !page.hasAttribute('data-new-thread')) paging.preview(views, opening);
     } });
   function changed(update) {
@@ -510,6 +523,7 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed, sent
       // each make the other inert, leaving the reading column blank.
       if (!history.state?.clewSettings) restoreTab();
       if (closed?.result || session.windowView) menus.start();
+      if (renameTo && thread?.id === renameTo) menus.rename(renameTo);
       const restore = returning && (!returning.thread || returning.thread === thread?.id);
       if (!session.windowView) outline.show(views.topic.workspace_id, restore ? sidebar : null);
       if (restore && !sidebar) {
@@ -609,7 +623,7 @@ function refresh(direct = false, sent) {
   void teamCards?.update();
   return reload?.(direct === true, sent);
 }
-async function navigate(href, { write = false, previous, replyTo, searchTarget, transfer, departed, closed, sent } = {}) {
+async function navigate(href, { write = false, previous, replyTo, searchTarget, transfer, departed, closed, sent, renameTo } = {}) {
   const hasTopic = new URL(href ?? location.href).searchParams.get('topic');
   const timing = cold ?? (hasTopic ? new ClewOpening('switch', visibility) : null);
   cold = null;
@@ -638,7 +652,7 @@ async function navigate(href, { write = false, previous, replyTo, searchTarget, 
   }
   if (href && new URL(href).pathname === '/') return location.assign(href);
   if (href) history.pushState(closed ? { clewTopic: hasTopic } : null, '', href);
-  void open(timing, write, replyTo, searchTarget, transfer, closed, sent).catch(error => {
+  void open(timing, write, replyTo, searchTarget, transfer, closed, sent, renameTo).catch(error => {
     timingCall(sent?.timing, 'finish', 'incomplete', 'retired');
     if (error?.name !== 'AbortError') expired();
   });
@@ -653,10 +667,10 @@ window.addEventListener('pageshow', event => { if (event.persisted) location.rel
 // the layout viewport. Only watch the geometry while there is a note.
 function connectionNote(note) {
   let tooLarge = false;
-  const failure = () => page.dataset.summary ? 'Couldn’t refresh this summary.' :
+  const failure = () => opening === 'offline' ? openingOfflineWords : opening ? openingTopicWords : page.dataset.summary ? 'Couldn’t refresh this summary.' :
     tooLarge ? 'This topic is too large to open. Choose another topic, or retry.' : 'Couldn’t refresh this topic.';
   const topics = get('topics-failure');
-  let watch, showing, waiting = false, topicFailed = false, listFailed = false;
+  let watch, showing, waiting = false, opening = false, topicFailed = false, listFailed = false;
   function place() {
     const viewport = window.visualViewport;
     const top = viewport?.offsetTop ?? 0;
@@ -685,11 +699,13 @@ function connectionNote(note) {
   function render(floating = Boolean(messages.querySelector('.message-card'))) {
     // The reader's Retry refreshes both reads. The list's own button only
     // retries the list. Leave the active control in place on repeated errors.
-    const button = topicFailed ? retry : listFailed ? topics : null;
-    const next = waiting ? 'reconnecting' : floating ? button : null;
-    retry.hidden = !topicFailed || (floating && waiting);
-    topics.hidden = !listFailed || (floating && (waiting || topicFailed));
-    if (!floating && topicFailed) status.textContent = failure();
+    const showRetry = opening || topicFailed;
+    const button = showRetry ? retry : listFailed ? topics : null;
+    const reconnect = waiting && opening !== 'offline';
+    const next = reconnect ? 'reconnecting' : floating ? button : null;
+    retry.hidden = !showRetry || (floating && reconnect);
+    topics.hidden = !listFailed || (floating && (reconnect || showRetry));
+    if (!floating && showRetry) status.textContent = failure();
     if (showing === next) {
       if (next === retry) note.firstChild.data = failure();
       return;
@@ -697,7 +713,7 @@ function connectionNote(note) {
     if (showing === retry) status.after(retry);
     if (showing === topics) title.before(topics);
     showing = next;
-    if (waiting) note.textContent = 'Reconnecting. What you write is kept.';
+    if (reconnect) note.textContent = 'Reconnecting. What you write is kept.';
     else if (next === retry) note.replaceChildren(failure(), retry);
     else if (next === topics) note.replaceChildren(topics);
     else {
@@ -722,6 +738,14 @@ function connectionNote(note) {
   }
   return {
     get topicFailed() { return topicFailed; },
+    get openingActive() { return opening; },
+    opening(value) {
+      if (opening === value) return;
+      opening = value;
+      page.toggleAttribute('data-opening-retry', Boolean(value));
+      if (!value && [openingTopicWords, openingOfflineWords].includes(status.textContent)) status.textContent = '';
+      render();
+    },
     failed(error) {
       tooLarge = readFailure(error).code === 'VIEW_TOO_LARGE';
       topicFailed = true;
@@ -729,8 +753,9 @@ function connectionNote(note) {
     },
     clear(hasMessages) {
       // A list failure can outlast a visit or precede its first paint.
-      if (!topicFailed && !listFailed) return;
-      topicFailed = false;
+      if (!topicFailed && !listFailed && !opening) return;
+      topicFailed = opening = false;
+      page.removeAttribute('data-opening-retry');
       render(hasMessages);
     },
     listFailed(value) {
@@ -769,6 +794,9 @@ else connect({ timing: cold, token: document.querySelector('meta[name="aim-next-
 }).then(async result => {
   if (life.signal.aborted) return;
   session = result;
+  session.openingRetries = openingRetries(document, life.signal);
+  session.openingReadOptions = openingReadOptions;
+  session.openingTeamWords = openingTeamWords;
   session.refreshes = refreshQueue(session.api);
   session.sendClock = sendClock(session, life.signal, build);
   session.readingOptions = readingOptions(window, session.bootstrap);
@@ -817,7 +845,11 @@ else connect({ timing: cold, token: document.querySelector('meta[name="aim-next-
       list.dispatchEvent(new Event('restore'));
     } else void navigate();
   }, { signal });
-  retry.addEventListener('click', refreshSaved, { signal });
+  retry.addEventListener('click', () => {
+    const opening = notice.openingActive;
+    void refreshSaved();
+    if (opening) void outline.retryOpening();
+  }, { signal });
   // One opener in reading order, beside the brand or between the phone controls.
   const narrow = matchMedia('(max-width: 1199px)');
   const positionSearch = () => {

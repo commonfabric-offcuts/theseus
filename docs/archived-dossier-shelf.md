@@ -35,6 +35,15 @@ values, including null, are invalid. The filter applies before the page
 budget. Reuse the same fold with the returned cursor. The cursor
 and `remaining` refer only to that selection.
 
+A new Done mark records the completion time in Unix milliseconds as
+`done_ms` beside `done` on the personal aside. The confirmed `stack.aside`
+result includes both fields. Archive rows, message acts and stack positions
+expose them as `aside_done_ms` and `aside_done`. A later acknowledgement
+can advance the archive boundary without changing the completion time.
+Repeats and acknowledgements keep older undated marks undated. The time
+field is absent for those marks because the latest act may be a later
+acknowledgement. Bring back followed by Mark done starts a new completion.
+
 Read Archive candidates through the existing reader-act index. In topics and Conversations,
 dossiers with one of the reader's stars are kept in the Dock, leaving
 the Archived page and its remaining count. The dossier menu’s Mark done
