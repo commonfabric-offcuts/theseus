@@ -87,7 +87,34 @@ class ThreadHands(Hands, test_stacks.StackCase):
 
     def test_agent_only_ask_has_no_human_author_in_this_thread(self):
         ask = self.post("Can we ship?", addressees=["owner"], intent="ask")
-        self.state(ask, "none", None, None)
+        sent, = self.sql("SELECT sent_ms FROM messages WHERE id=?", (ask,))[0]
+        self.state(ask, "yours", "ask", ask, who="agent-a", agent_count=1, since=sent, sign=None)
+        self.through(ask)
+        self.state(ask, "yours", "ask", ask)
+        reply = self.post("Yes, ship it.", actor="owner", reply_to=ask)
+        self.state(ask, "theirs", None, reply)
+
+    def test_only_an_open_ask_for_me_changes_a_thread_i_never_wrote_in(self):
+        self.participation("other-reader", True)
+        root = self.post("A report", addressees=["owner"], intent="tell")
+        self.state(root, "none", None, None)
+        self.through(root)
+        self.state(root, "none", None, None)
+        self.post("Ready?", reply_to=root, addressees=["other-reader"], intent="ask")
+        self.state(root, "none", None, None)
+        ask = self.post("Can you check?", reply_to=root, addressees=["owner"], intent="ask")
+        self.state(root, "yours", "ask", ask)
+        self.committed(self.command("message.withdraw", target={"message_id": ask}, actor="agent-a"))
+        self.state(root, "none", None, None)
+
+    def test_joined_asks_keep_the_oldest_open_question_for_a_new_reader(self):
+        self.participation("other-reader", True)
+        first = self.post("Which date?", actor="other-reader", addressees=["owner"], intent="ask")
+        second = self.post("Which time?", addressees=["owner"], intent="ask")
+        self.committed(self.join(first, second))
+        self.state(second, "yours", "ask", first, who=None, agent_count=0)
+        self.committed(self.command("message.withdraw", target={"message_id": first}, actor="other-reader"))
+        self.state(second, "yours", "ask", second, who="agent-a", agent_count=1)
 
     def test_open_ask_beats_an_unread_answer_and_a_quiet_thread(self):
         mine = self.post(actor="owner")
