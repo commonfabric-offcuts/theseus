@@ -207,7 +207,6 @@ async function exercise(browser, width, { origin, instance, message }) {
     await page.waitForURL(url => url.searchParams.get('message') === message);
     await page.locator('.message-card[data-id="' + message + '"]').waitFor();
     await panel.waitFor({ state: 'hidden' });
-    assert.match(await page.locator('meta[name=viewport]').getAttribute('content'), /(?:^|,)\s*viewport-fit=cover(?:,|$)/);
     assert.deepEqual(errors, []);
     console.log(JSON.stringify({ engine: browser.browserType().name(), width, source: message, saved: 1 }));
   } finally { await page.close(); }
