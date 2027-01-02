@@ -114,6 +114,7 @@ async function openForYou() {
     forYou = await module.openForYou({
       requested, parent: page, opener: forYouButton, session, workspace: forYouWorkspace, visit: signal,
       navigate: href => navigate(new URL(href, location.href).href), replyTo: writeForYouReply,
+      waitingRail: outline.waitingRail, showWaits: outline.showWaits,
       usable: () => !session.api.peopleChecking && !page.hidden,
       panelRead: waiting.panelRead, answered: answeredForYou, loaded: id => forYouMessages?.get(id),
       snoozed: () => readWaitingCount('foreground'),
@@ -436,6 +437,7 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed, sent
     restoreCards: returning?.piece.name === 'Team cards' && history.state?.clewTeam,
   });
   const paint = mountCards(messages, signal, { ...session, refresh, place, topicOnly, closed, threadRows,
+    checkHands: () => read(true).catch(failed),
     away: (topic, root) => session.windows?.away(topic, root) }, outline.refresh, {
     signal, refresh, refreshSaved, place, openReply: (id, done) => writer.answer(id, done),
     revealMoved: id => fold.reveal(id),
@@ -452,7 +454,7 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed, sent
   const read = reader({ prepare: paging.prepare, api, bootstrap, live: session.live, topicId, messageId,
     pinnedSource: item => pins?.watches(item),
     pinsChanged: session.windowView ? null : hits => pins?.refresh(hits),
-    selection, signal, changed, refreshes: session.refreshes, warn: notice.failed, confirmed, openingRetries: session.openingRetries,
+    selection, signal, changed, visible: () => !document.hidden, refreshes: session.refreshes, warn: notice.failed, confirmed, openingRetries: session.openingRetries,
     waiting(value) {
       if (signal.aborted) return;
       notice.opening(value);
@@ -816,7 +818,7 @@ else connect({ timing: cold, token: document.querySelector('meta[name="aim-next-
     return true;
   }, notice.listFailed);
   page.addEventListener('click', event => {
-    const link = event.target.closest('#outcome-name[href], #summary a[href], #latest a[href], #people a[data-person], #outline a[data-topic-id], #messages a.message-link, .message-answered-in a, #threads a[data-thread-id], #topic-list a[data-thread-id], #all-threads a[data-thread-id]');
+    const link = event.target.closest('#outcome-name[href], #summary a[href], #latest a[href], #people a[data-person], #outline a[data-topic-id], #messages a.message-link, .message-answered-in a, #threads a[data-thread-id], #next-for-you a[data-thread-id], #topic-list a[data-thread-id], #all-threads a[data-thread-id]');
     if (!link || event.defaultPrevented || event.button || event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return;
     if (link.origin !== location.origin || link.pathname !== '/clew/' &&
         !((link.dataset.person || link.closest('#summary')) && link.pathname === '/') || link.target || link.hasAttribute('download')) return;

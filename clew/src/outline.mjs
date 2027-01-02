@@ -446,6 +446,7 @@ export function mountOutline(session, signal, openTopic, expired, listFailed) {
       const row = choices.find(item => links.get(key(item)) === link);
       if (row) return { workspace: row.workspace_id, parentFolder: row.parentFolder, pages: list.loaded(row.parentFolder) };
     },
+    waitingRail: directory.waitingRail, showWaits: directory.showWaits,
     summaryCounts(id, collect) {
       summary = collect ? { id, collect } : null;
       paintCounts();

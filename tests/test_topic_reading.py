@@ -218,6 +218,17 @@ class TopicReadingCase(fixtures.ReaderCase):
         self.post("I'll answer", actor="other-reader", reply_to=asked)
         self.assertIs(self.awaiting()[asked], False, "a person's reply ends it too")
 
+        # Only an incoming join connects these posts. Its earlier revision survives a split.
+        root = self.post("Who can help?", actor="owner")
+        other = self.post("I can help", actor="other-reader")
+        self.assertIs(self.awaiting()[root], True)
+        self.committed(self.command("stack.join", {"into": root}, target={"message_id": other},
+                                    expected={"join_revision": 0}))
+        self.assertIs(self.awaiting()[root], False)
+        self.committed(self.command("stack.join", {"into": None}, target={"message_id": other},
+                                    expected={"join_revision": 1}))
+        self.assertIs(self.awaiting()[root], True)
+
     def test_a_reply_to_it_in_another_stack_a_message_naming_the_reader_and_an_agents_thumbs_up_each_end_the_wait(self):
         # Item 475's words, "until the first reply from anyone else" (warp's ruling, codex #5267): an answer that is not
         # inside the message's dossier is a reply from someone else too.

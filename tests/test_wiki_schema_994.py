@@ -273,5 +273,13 @@ class WikiSchemaCase(ReaderCase):
         knowledge = [sql for sql in reads if any(name in sql for name in
                      ("knowledge_facts", "knowledge_wiki", "knowledge_pages", "page_links", "wiki_reads",
                       "message_data_subjects"))]
-        self.assertTrue(knowledge)
-        self.assertTrue(all(" AS data_subjects" in sql for sql in knowledge), knowledge)
+        # Each feed read can also probe for eligible delivery groups. The
+        # probe is indexed and asks only about existence, never wiki contents.
+        probe = ("SELECT EXISTS (SELECT 1 FROM delivery_groups INDEXED BY eligible_groups "
+                 "WHERE recipient_id='agent-a' AND active=1 AND pending_count>0) AND "
+                 "(EXISTS (SELECT 1 FROM knowledge_wikis INDEXED BY knowledge_wiki_topic "
+                 "WHERE topic_id='t1' AND state='current') OR EXISTS (SELECT 1 FROM message_data_subjects s "
+                 "INDEXED BY message_data_subject_ref WHERE s.workspace_id='w1' AND s.kind='file'))")
+        feeds = [sql for sql in knowledge if " AS data_subjects" in sql]
+        self.assertTrue(feeds)
+        self.assertEqual([sql for sql in knowledge if sql not in feeds], [probe] * len(feeds))

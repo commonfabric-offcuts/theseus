@@ -16,7 +16,7 @@ from .file_tags import FILE_AVAILABLE, visible_file_carrier
 from .invite import name_key
 from .knowledge import RECALL_READABLE, SOURCE_LIMIT
 from .knowledge_pages import wiki_record_key
-from .message_edit import mark, plain, withheld
+from .message_edit import mark, plain, withheld, words as message_words
 from .notebook_cards import searchable_cards
 from .outcome_end import ENDED
 from .search_index import CURRENT_MESSAGE
@@ -350,7 +350,7 @@ SELECT m.seq AS id,'message' AS source,m.id AS source_id,'dossier' AS kind,
        'topic' AS scope_kind,m.topic_id AS scope_id,'tag' AS field,'' AS ref,
        {RESULT_COLUMNS},
        CASE WHEN {CURRENT_MESSAGE}
-            THEN substr(coalesce(edited.body,m.body),1,{MAX_EXCERPT_CHARACTERS})
+            THEN {message_words(chars=MAX_EXCERPT_CHARACTERS, plain=True)}
             ELSE '' END AS marked
 FROM json_each(:placed) p {PLACE_ONLY_FROM}
 """

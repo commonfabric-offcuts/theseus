@@ -3618,6 +3618,7 @@ function mountOutcomes({ api, bootstrap, live, openingReadOptions, openingRetrie
   const retry = get$2('retry-outcomes'), name = get$2('outcome-name');
   const buttons = new Map();
   const limit = Math.min(50, bootstrap.limits.page_max);
+  let panelCounts, railChanged, countVersion = 0;
   let rows, selected, stamp, controller, opening, firstPass, firstFailure, version = 0;
   let needList = false, needCounts = false, needPeople = false, members;
   const begin = () => {
@@ -3651,7 +3652,8 @@ function mountOutcomes({ api, bootstrap, live, openingReadOptions, openingRetrie
         button.append(document.createElement('span'), document.createElement('small'));
         buttons.set(row.id, button);
       }
-      const number = waiting$1(row);
+      // A complete snapshot also covers outcomes whose names arrived late.
+      const number = panelCounts?.counts.get(row.id) ?? (panelCounts?.complete ? 0 : waiting$1(row));
       text$4(button.firstChild, initials$1(row.title));
       text$4(button.lastChild, number > 0 ? String(number) : '');
       button.title = row.title;
@@ -3718,7 +3720,7 @@ function mountOutcomes({ api, bootstrap, live, openingReadOptions, openingRetrie
   }
   const load = reloader(async () => {
     if (signal.aborted || !rows && firstFailure && opening) return;
-    const current = version;
+    const current = version, prior = countVersion;
     const full = !rows || needList;
     const badges = needCounts;
     needList = needCounts = false;
@@ -3737,10 +3739,12 @@ function mountOutcomes({ api, bootstrap, live, openingReadOptions, openingRetrie
           }
         }) : await directoryPage(pending);
         if (current !== version) return;
+        if (prior === countVersion) panelCounts = null;
         firstFailure = null;
         rows = arrangeItems(items, order);
         stamp = observed;
         paint();
+        railChanged?.();
       } else if (badges) {
         const updates = new Map();
         for (let i = 0; i < rows.length; i += limit) {
@@ -3752,6 +3756,7 @@ function mountOutcomes({ api, bootstrap, live, openingReadOptions, openingRetrie
         }
         if (current !== version) return;
         // Following again removes the field from the next counts response.
+        if (prior === countVersion) panelCounts = null;
         rows = rows.map(({ uncovered_waiting, ...row }) => ({ ...row, ...updates.get(row.id) }));
         paint();
       }
@@ -3800,6 +3805,7 @@ function mountOutcomes({ api, bootstrap, live, openingReadOptions, openingRetrie
     void load();
   }, { signal });
   function clear() {
+    panelCounts = null;
     version++;
     controller?.abort();
     controller = rows = members = selected = stamp = opening = firstPass = firstFailure = null;
@@ -3812,6 +3818,22 @@ function mountOutcomes({ api, bootstrap, live, openingReadOptions, openingRetrie
   signal.addEventListener('abort', clear, { once: true });
   return {
     clear, select,
+    waitingRail(changed, lifetime) {
+      if (changed) {
+        railChanged = changed;
+        lifetime.addEventListener('abort', () => {
+          if (railChanged === changed) railChanged = null;
+        }, { once: true });
+      }
+      return new Map(rows?.map(row => [row.id, row.title]));
+    },
+    showWaits(counts, complete) {
+      // An older directory read can still provide names and order, but
+      // must not put back a badge the reader just cleared in For you.
+      countVersion++;
+      panelCounts = { counts, complete };
+      paint();
+    },
     async first() {
       await load();
       if (!rows && firstFailure) throw firstFailure;
@@ -5033,6 +5055,7 @@ function mountOutline(session, signal, openTopic, expired, listFailed) {
       const row = choices.find(item => links.get(key(item)) === link);
       if (row) return { workspace: row.workspace_id, parentFolder: row.parentFolder, pages: list.loaded(row.parentFolder) };
     },
+    waitingRail: directory.waitingRail, showWaits: directory.showWaits,
     summaryCounts(id, collect) {
       summary = collect ? { id, collect } : null;
       paintCounts();
@@ -7624,6 +7647,147 @@ function waitingCount(signal, read, paint) {
     };
   }
   return { refresh, panelRead };
+}
+
+// Core chooses the owner from the complete thread. Sparse cards, delivery,
+// unread counts and elapsed time alone cannot establish a pickup.
+function handOf(row) {
+  const { hands, reason, message_id: message, who, agent_count: count, sign, since } = row;
+  if (hands === 'none' && message === null && who === null && count === 0 && reason === null && sign === null) return { hands };
+  if (!message || typeof message !== 'string' || !Number.isSafeInteger(since)) return;
+  const named = typeof who === 'string' && who.trim() && Number.isSafeInteger(count) && count > 0;
+  const unnamed = who === null && count === 0;
+  if (hands === 'theirs' && reason === null) {
+    if (unnamed && sign === 'received') return { hands, message, since };
+    if (named && ['ack', 'thumb', 'turn'].includes(sign)) return { hands, message, since, who, count };
+  }
+  if (hands === 'answered' && reason === null && !sign && named) return { hands };
+  if (hands === 'yours') {
+    if (reason === 'no_answer' && sign === 'no_answer_yet') return { hands, reason };
+    if (!sign && (reason === 'ask' && (named || unnamed) || reason === 'unread_answer' && named))
+      return { hands, reason, who };
+  }
+}
+
+function handoff$1(hand, nameOf) {
+  if (hand?.hands !== 'theirs' || !hand.who) return '';
+  return nameOf(hand.who) + ' has it' + (hand.count > 1 ? ' +' + (hand.count - 1) : '');
+}
+
+function stateLine(hand, nameOf) {
+  if (hand.hands === 'theirs') return handoff$1(hand, nameOf) || 'Sent';
+  if (hand.reason === 'ask') return hand.who ? nameOf(hand.who) + ' asks you' : 'Asks you';
+  if (hand.reason === 'unread_answer') return nameOf(hand.who) + ' answered';
+  if (hand.reason === 'no_answer') return 'No answer yet';
+  return '';
+}
+
+function byHands(rows) {
+  const buckets = { yours: [], theirs: [], answered: [], none: [] };
+  for (const row of rows) {
+    if (!row.hand) return null;
+    buckets[row.hand.hands].push(row);
+  }
+  return [
+    { group: 'In your hands', items: buckets.yours },
+    { group: 'In their hands', items: buckets.theirs },
+    { group: 'Answered', items: buckets.answered },
+    { group: 'Other threads', items: buckets.none },
+  ].filter(group => group.items.length);
+}
+
+function nextForYou(rows, active) {
+  if (!active) return;
+  let first, found = false;
+  for (const row of rows) {
+    if (row.id === active) found = row.hand.hands === 'yours';
+    else if (row.hand.hands === 'yours') {
+      first ??= row;
+      if (found) return row;
+    }
+  }
+  return first;
+}
+
+// A deadline is a reason to read, never itself evidence that a turn ended.
+// Agent acknowledgements and hosted turns can be private to the agent.
+// Check for those on a short backoff while a send still has no holder.
+function nextHandCheck(rows, now) {
+  let delay = Infinity;
+  for (const { hand } of rows) {
+    if (hand?.hands !== 'theirs') continue;
+    const elapsed = now - hand.since;
+    const left = 20 * 60_000 - elapsed;
+    delay = Math.min(delay, left > 0 ? left + 100 : 60_000);
+    if (!hand.who) {
+      const check = [15_000, 60_000, 180_000, 600_000].find(ms => ms > elapsed);
+      if (check) delay = Math.min(delay, check - elapsed);
+    }
+  }
+  return Number.isFinite(delay) ? Math.min(delay, 20 * 60_000) : Infinity;
+}
+
+// Never announce an empty queue while older pages are still unknown.
+function clearHands(rows) {
+  let theirs = 0, answered = 0;
+  for (const row of rows) {
+    if (!row.hand || row.hand.hands === 'yours' || row.waiting) return;
+    if (row.hand.hands === 'theirs') theirs++;
+    if (row.hand.hands === 'answered') answered++;
+  }
+  const count = theirs || answered;
+  const word = ['', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine'][count] || count;
+  if (theirs) return theirs === 1 ? 'One thread is with someone.' : word + ' threads are with someone.';
+  if (answered) return answered === 1 ? 'One thread has been answered.' : word + ' threads have been answered.';
+  return '';
+}
+
+// Keep the current slots until the reader leaves. Use only fresh data,
+// including new arrivals, which get their normal places on release.
+function heldGroups(groups, all) {
+  const remaining = new Map(all);
+  const result = [], arrivals = { group: 'Additional threads', items: [] };
+  for (const { group, items } of groups) {
+    // An earlier arrival may itself now be under the pointer.
+    const rows = group === arrivals.group ? arrivals.items : [];
+    for (const { id } of items) if (remaining.delete(id)) rows.push(all.get(id));
+    if (rows.length && group !== arrivals.group) result.push({ group, items: rows });
+  }
+  for (const row of remaining.values()) arrivals.items.push(row);
+  if (arrivals.items.length) result.push(arrivals);
+  return result;
+}
+
+// One timer per visit. The serialized reader reports errors through its
+// existing handler. A stale or failed read may never call paint again.
+function watchHands(doc, signal, check) {
+  const win = doc.defaultView;
+  let timer, pending = false, running = false;
+  function cancel() {
+    win.clearTimeout(timer);
+    timer = undefined;
+  }
+  async function run() {
+    cancel();
+    if (signal.aborted || doc.hidden || running || !pending) return;
+    running = true;
+    try { await check(); }
+    finally {
+      running = false;
+      if (pending && timer === undefined && !signal.aborted && !doc.hidden)
+        timer = win.setTimeout(run, 60_000);
+    }
+  }
+  doc.addEventListener('visibilitychange', () => {
+    if (doc.hidden) cancel();
+    else if (timer === undefined) void run();
+  }, { signal });
+  signal.addEventListener('abort', cancel, { once: true });
+  return delay => {
+    cancel();
+    pending = Number.isFinite(delay);
+    if (pending && !doc.hidden) timer = win.setTimeout(run, delay);
+  };
 }
 
 // The red New line in a topic ("New above"): just below the oldest message
@@ -12099,6 +12263,7 @@ function admitOpening(bootstrap, topicId, opening) {
   // A sparse preview can prove a lower bound without reading old replies.
   views.threadSizes = new Map((page.dossiers ?? []).map(row => [row.root_id,
     row.message_cursor == null ? 0 : (row.reply_total ?? Infinity) + 1]));
+  views.threadHands = new Map((page.dossiers ?? []).map(row => [row.root_id, handOf(row)]));
   views.threadCounts = page.counts;
   views.threadCursor = page.next_cursor;
   views.newest = page.newest_seq;
@@ -12164,8 +12329,8 @@ function followOpening(api, bootstrap, live, topicId, options, pinsChanged, pinn
 // Each save or Retry starts a new set of reads for this visit. Keep the
 // last confirmed snapshot, but retire the old reads and their queued pass.
 function reader({ api, bootstrap, live, topicId, messageId, selection, signal: visit,
-  changed, prepare, preview, pinsChanged, pinnedSource, refreshes = refreshQueue(api), warn, confirmed, openingRetries, waiting, read = readTopicOpening }) {
-  let state;
+  changed, prepare, preview, pinsChanged, pinnedSource, refreshes = refreshQueue(api), warn, confirmed, openingRetries, waiting, visible = () => true, read = readTopicOpening }) {
+  let state, requested = 0, confirmedHands = 0;
   async function update(owner, direct, timing) {
     const { signal, passiveOwner } = owner;
     if (signal.aborted) return;
@@ -12176,7 +12341,11 @@ function reader({ api, bootstrap, live, topicId, messageId, selection, signal: v
     const options = initial || direct ? { signal, readClass: 'foreground',
       ...(initial && openingRetries && openingReadOptions) } : passiveOwner.options;
     if (timing) options.timing = timing;
-    if (state && !direct) {
+    // A quiet deadline can pass without a commit. A hidden, failed or
+    // stale pass leaves this request due for the next visible refresh.
+    const ticket = requested;
+    const timed = ticket !== confirmedHands && visible();
+    if (state && !direct && !timed) {
       const follow = followOpening(api, bootstrap, live, topicId, options, pinsChanged, pinnedSource);
       const cursors = await follow(state);
       if (signal.aborted) return;
@@ -12209,7 +12378,7 @@ function reader({ api, bootstrap, live, topicId, messageId, selection, signal: v
     // right edge. Invalidate after the new snapshot, even on a resync.
     if (!initial) pinsChanged?.(new Set(['reload']));
     if (state && opening.commit < state.commit) return;
-    if (state && opening.commit === state.commit) {
+    if (state && !timed && opening.commit === state.commit) {
       // An ordinary read's baselines can predate a delivery already
       // reflected in its feed. Retire them even when no repaint is due.
       state.cursors = [opening.checkpoint, opening.actorCheckpoint];
@@ -12237,8 +12406,9 @@ function reader({ api, bootstrap, live, topicId, messageId, selection, signal: v
           !views.messages.has(pinned)) throw invalidOpening('This message is unavailable.');
     }
     if (prepare) await prepare(views, initial, options);
-    if (signal.aborted || state && opening.commit <= state.commit) return;
+    if (signal.aborted || state && (opening.commit < state.commit || !timed && opening.commit === state.commit)) return;
     changed({ views, opening, initial });
+    if (timed) confirmedHands = ticket;
     state = { commit: opening.commit, version: views.topic.version, ids: views.messages,
       cursors: [opening.checkpoint, opening.actorCheckpoint] };
   }
@@ -12284,7 +12454,10 @@ function reader({ api, bootstrap, live, topicId, messageId, selection, signal: v
     return owner;
   }
   let current = start();
-  const refresh = () => current.passive();
+  const refresh = (timed = false) => {
+    if (timed) requested++;
+    return current.passive();
+  };
   refresh.foreground = timing => {
     const pending = !state && current.opening?.retry();
     if (pending) return pending;
@@ -15413,6 +15586,24 @@ function showAsk(entry, item, ask, session, handlers) {
   };
 }
 
+const graphemes = new Intl.Segmenter('en', { granularity: 'grapheme' });
+const tones = ['sa', 'th', 't', 'r', 'b', 'y'];
+
+function initials(name) {
+  const parts = name.trim().split(/\s+/);
+  const first = word => graphemes.segment(word).containing(0)?.segment ?? '';
+  const start = first(parts[0]);
+  const pair = start + first(parts.length > 1 ? parts.at(-1) : parts[0].slice(start.length));
+  return pair.toUpperCase() || '?';
+}
+
+// Keep the same face on a rename and when the participant list changes.
+function faceTone(id) {
+  let value = 2166136261;
+  for (const char of id) value = Math.imul(value ^ char.codePointAt(0), 16777619);
+  return tones[(value >>> 0) % tones.length];
+}
+
 // Share one request, including a close and reopen before the first response.
 let loading;
 function loadOverview() {
@@ -15669,7 +15860,48 @@ function threadList(doc, signal, session, preview) {
   const page = doc.getElementById('clew');
   const nav = doc.getElementById('threads'), current = doc.getElementById('current-thread');
   const opened = new Map(), pages = new Map(), nodes = new Map();
-  let views, items, active, counts, more;
+  const next = doc.getElementById('next-for-you');
+  const clear = doc.querySelectorAll('.hands-clear');
+  let views, items, active, counts, more, nameOf, grouped, layout, pointer, keyboard, navigating;
+  const schedule = watchHands(doc, signal, session.checkHands);
+  let deferred = false;
+  function rowAt(target) {
+    return target?.closest?.('[data-thread-id], #current-thread');
+  }
+  // Keep both pointer and keyboard targets still across live refreshes.
+  // On exit paint the newest model, never a queued intermediate update.
+  function release() {
+    if (deferred) queueMicrotask(paint);
+  }
+  // Tab moves focus after keydown. Pane shortcuts move it synchronously.
+  // A restored selection and the focus left by tapping a link are not holds.
+  doc.addEventListener('keydown', event => {
+    navigating = /^(Tab|ArrowUp|ArrowDown|ArrowRight|ArrowLeft|Home|End)$/.test(event.key);
+  }, { signal, capture: true });
+  doc.addEventListener('keyup', () => { navigating = false; }, { signal, capture: true });
+  doc.addEventListener('pointerdown', event => {
+    navigating = false;
+    keyboard = null;
+    if (event.pointerType !== 'mouse') pointer = null;
+    release();
+  }, { signal, capture: true });
+  for (const host of [nav, days, openRows, next]) {
+    host.addEventListener('pointerover', event => {
+      if (event.pointerType === 'mouse') pointer = rowAt(event.target);
+    }, { signal });
+    host.addEventListener('pointerout', event => {
+      if (event.pointerType !== 'mouse' || rowAt(event.relatedTarget) === pointer) return;
+      pointer = null;
+      release();
+    }, { signal });
+    host.addEventListener('focusin', event => {
+      if (navigating) keyboard = rowAt(event.target);
+    }, { signal });
+    host.addEventListener('focusout', () => {
+      keyboard = null;
+      release();
+    }, { signal });
+  }
   let pins = new Map();
   // Late summaries update only the affected marks, never the row order,
   // keyboard focus or paging cursors. Newly opened folds use the same map.
@@ -15689,6 +15921,38 @@ function threadList(doc, signal, session, preview) {
     if (!nodes.has(key)) nodes.set(key, doc.createElement(tag));
     return nodes.get(key);
   }
+  // Bold can wrap a title above a held link. Measure before painting
+  // any changes. Preserve the row height even when old facts disappear
+  // and keep a one-line title from pushing its state out of the row.
+  const fixed = new Set();
+  function holdHeights(held, refilling) {
+    if (!held.length && !refilling) {
+      for (const node of fixed) {
+        node.style.minHeight = node.style.maxHeight = '';
+        node.style.overflow = '';
+        node.firstChild.style.webkitLineClamp = '';
+        node.removeAttribute('data-held');
+      }
+      fixed.clear();
+      return;
+    }
+    const heights = [];
+    for (const host of [nav, openRows, days]) {
+      if (!refilling && !held.some(row => row.parentNode === host)) continue;
+      for (const node of host.children) {
+        if (fixed.has(node) || !session.threadRows.has(node)) continue;
+        const { height, lineHeight } = doc.defaultView.getComputedStyle(node);
+        if (parseFloat(height)) heights.push([node, height,
+          node.firstChild.getBoundingClientRect().height <= parseFloat(lineHeight) + 1]);
+      }
+    }
+    for (const [node, height, single] of heights) {
+      if (single) node.firstChild.style.webkitLineClamp = '1';
+      node.style.minHeight = node.style.maxHeight = height;
+      node.style.overflow = 'clip';
+      fixed.add(node);
+    }
+  }
   function link(row, key, wide = false) {
     // While composing a new thread the previous selection is a normal link.
     const away = session.away?.(views.topic.id, row.id);
@@ -15707,18 +15971,50 @@ function threadList(doc, signal, session, preview) {
       node.append(doc.createElement('span'), doc.createElement('small'), doc.createElement('strong'));
       if (node !== current) node.append(railActions(doc));
     }
+    const slot = grouped && key === 'Open';
+    const hand = slot ? row.hand : null;
+    const mark = node.children[1], detail = badge(node);
     text$2(node.firstChild, row.title);
-    let when = row.date || row.time || '';
-    if (!when && Number.isSafeInteger(row.ms)) {
-      const { group, showTime } = calendarHeadings(Date.now())(row.ms);
-      when = !showTime ? date$2.format(row.ms) : group === 'Today' ? clock.format(row.ms) : group;
+    // Update existing words in place. New labels and faces wait for
+    // release. A count never borrows the time or portrait column.
+    const held = fixed.has(node);
+    if (held) node.setAttribute('data-held', row.waiting ? 'ask' : '');
+    const showDetail = !held || !!detail.textContent;
+    const showAway = away && (!held || node.hasAttribute('data-away'));
+    const news = row.arrivals || (row.count ? row.count + ' new' : '');
+    const agent = hand?.hands === 'theirs' && hand.who;
+    if (slot) node.dataset.hands = hand?.hands ?? 'none';
+    else delete node.dataset.hands;
+    node.toggleAttribute('data-away', Boolean(showAway));
+    if (agent && !away && (!held || mark.classList.contains('message-face'))) {
+      mark.className = 'message-face';
+      mark.dataset.tone = faceTone(agent);
+      mark.setAttribute('aria-hidden', 'true');
+      text$2(mark, initials(nameOf(agent)));
+    } else {
+      mark.className = '';
+      delete mark.dataset.tone;
+      mark.removeAttribute('aria-hidden');
+      let when = row.date || row.time || '';
+      if (!slot && !when && Number.isSafeInteger(row.ms)) {
+        const { group, showTime } = calendarHeadings(Date.now())(row.ms);
+        when = !showTime ? date$2.format(row.ms) : group === 'Today' ? clock.format(row.ms) : group;
+      }
+      text$2(mark, showAway ? 'in its own window' : slot ? '' : when);
     }
-    node.toggleAttribute('data-away', Boolean(away));
-    text$2(node.children[1], away ? 'in its own window' : when);
-    const status = badge(node);
-    status.classList.toggle('ask', Boolean(row.waiting));
-    text$2(status, row.waiting ? 'Ask' : row.arrivals || (row.count ? row.count + ' new' : ''));
-    if (pins.size || status !== node.children[2]) markThread(node, key !== 'Trash' && pins.get(row.id));
+    const owned = hand && hand.hands !== 'none';
+    detail.classList.toggle('ask', Boolean(showDetail && !owned && row.waiting));
+    if (!showDetail) text$2(detail, '');
+    else if (hand?.hands === 'theirs' && !agent) {
+      if (!detail.lastElementChild) {
+        const extra = doc.createElement('i');
+        extra.className = 'sr-only';
+        extra.textContent = ', no one has picked it up yet';
+        detail.replaceChildren('Sent', extra);
+      }
+    } else text$2(detail, owned ? stateLine(hand, nameOf) :
+      row.waiting ? 'Ask' : news);
+    if (pins.size || detail !== node.children[2]) markThread(node, key !== 'Trash' && pins.get(row.id));
     if (wide) {
       if (selected) node.setAttribute('aria-current', 'page');
       else node.removeAttribute('aria-current');
@@ -15748,12 +16044,33 @@ function threadList(doc, signal, session, preview) {
     text$2(button, page?.error ? 'Couldn’t load threads. Retry' : page?.loading ? 'Loading…' : wide === 'topic' ? 'More' : 'More threads');
     return button;
   }
-  function showTopic(all, hasMore, totals) {
+  let flatTopic;
+  function awaitingKeptRows() {
+    return includeKept && !active && !openRows.querySelector('a[data-thread-id]');
+  }
+  function showTopic(all, groups, hasMore, totals, holdingRows) {
     topic.hidden = !!active;
     if (active) return;
-    // Use the same saved order as the page cursors for all three lists.
-    // A self-reply can advance latest without raising the thread.
-    const rows = [...all.values()].map(row => link(row, 'Open', 'topic'));
+    // On a new visit the sparse opening omits Keep rows. Wait for the
+    // inclusive order before exposing tap targets that would move.
+    if (awaitingKeptRows() && pages.get('Open')?.loading) {
+      finished.hidden = newThread.hidden = true;
+      reconcile(openRows, [pager('Open', 'topic')]);
+      return;
+    }
+    // The plain topic follows page order, which can differ from the
+    // calendar. Keep its own slots across arrivals and ownership changes.
+    if (grouped) flatTopic = undefined;
+    else flatTopic = holdingRows && flatTopic ? heldGroups(flatTopic, all) : [{ items: [...all.values()] }];
+    const rows = [];
+    for (const { group, items } of flatTopic ?? groups) {
+      if (grouped) {
+        const title = element('topic-heading:' + group, 'h2');
+        text$2(title, group);
+        rows.push(title);
+      }
+      for (const row of items) rows.push(link(row, 'Open', 'topic'));
+    }
     const empty = !rows.length && !hasMore;
     if (hasMore) rows.push(pager('Open', 'topic'));
     finished.hidden = !empty || !(totals.Done || totals.Archived);
@@ -15776,29 +16093,103 @@ function threadList(doc, signal, session, preview) {
       const target = prior && [...topic.querySelectorAll('a')].find(node => node.dataset.threadId === prior);
       if (!target && prior && [...pages.values()].some(page => page.loading)) return;
       focusPending = false;
+      navigating = false;
       if (!page.hasAttribute('data-new-thread') && full.hidden && !doc.querySelector('dialog[open]'))
-        (target || rows[0] || newThread).focus({ preventScroll: true });
+        (target || openRows.querySelector('a, button') || newThread).focus({ preventScroll: true });
     }
+  }
+  function showNext(row) {
+    next.hidden = !row;
+    const link = next.lastElementChild;
+    text$2(next.children[1], row?.title || '');
+    if (row) {
+      link.dataset.threadId = row.id;
+      link.href = '/clew/?' + new URLSearchParams({ topic: views.topic.id, message: row.id });
+    } else {
+      delete link.dataset.threadId;
+      link.removeAttribute('href');
+    }
+  }
+  // A slot beyond a fresh page boundary can still be open. Keep its
+  // link, never a previous holder, Ask, unread count or preview.
+  function slotOnly({ id, title, time, ms, newest }) {
+    return { id, title, time, ms, newest, count: 0 };
   }
   function paint() {
     if (!views || signal.aborted) return;
     const visible = [], shelves = [], expanded = pages.get('Open');
-    const all = new Map((includeKept && expanded?.rows.length ? [] : expanded?.opening ?? items).map(item => [item.id, item]));
-    for (const row of expanded?.rows ?? []) {
+    const extra = expanded?.replace ? [] : expanded?.rows ?? [];
+    const all = new Map((includeKept && extra.length ? [] : items).map(item => [item.id, item]));
+    for (const row of extra) {
       const old = all.get(row.id);
       if (!old) all.set(row.id, row);
-      else all.set(row.id, { ...old, count: row.count, arrivals: '' });
+      else all.set(row.id, { ...old, hand: row.hand, count: row.count, arrivals: '' });
     }
-    const groups = byDay(all.values(), Date.now());
-    for (const { group, items: rows } of groups) {
-      const show = opened.get(group) ?? (group === 'Today' || group === 'Yesterday' || rows.some(row => row.id === active));
+    // Only confirmed rows can supply a suggested destination or timer.
+    const hands = byHands(all.values());
+    const suggestion = hands && nextForYou(all.values(), active);
+    schedule(nextHandCheck(all.values(), Date.now()));
+    // During a refill, keep the last painted rows where they are.
+    // The new opening always wins. After a failure retain only links,
+    // including on Retry, until a successful page supplies fresh facts.
+    const refilling = expanded?.replace && !expanded.unconfirmed;
+    if (expanded?.replace && layout) {
+      const pending = [];
+      for (const group of layout) for (const row of group.items) {
+        if (all.has(row.id)) continue;
+        if (refilling) all.set(row.id, row);
+        else {
+          const slot = slotOnly(row);
+          all.set(row.id, slot);
+          pending.push(slot);
+        }
+      }
+      if (hands && pending.length) hands.push({ group: 'Additional threads', items: pending });
+    }
+    const hasMore = expanded ? expanded.next != null || expanded.loading || expanded.error : more;
+    const focused = keyboard === doc.activeElement ? keyboard : null;
+    const targets = [pointer, focused].filter(node => node?.isConnected && session.threadRows.has(node) &&
+      !node.closest('[hidden]'));
+    // A cursor on the last loaded page leaves every displaced slot
+    // unresolved. The grouped order can put one above the held target.
+    // A completed refill without a cursor wins over the opening cursor.
+    if (hasMore && layout && targets.length) {
+      for (const group of layout) for (const row of group.items) {
+        if (!all.has(row.id)) all.set(row.id, slotOnly(row));
+      }
+    }
+    const held = targets.filter(node => all.has(session.threadRows.get(node).id));
+    // An insertion or change in another group can move this target too.
+    // Switching to or from calendar headings also moves the held row.
+    const holdingRows = Boolean(layout && (held.length || refilling));
+    holdHeights(held, refilling);
+    deferred = holdingRows;
+    if (deferred) {
+      layout = heldGroups(layout, all);
+    } else {
+      grouped = !!hands;
+      layout = hands || byDay(all.values(), Date.now());
+    }
+    const go = next.lastElementChild;
+    if ((focused === go || pointer === go) && all.has(go.dataset.threadId)) deferred = true;
+    else showNext(suggestion);
+    for (const { group, items: rows } of layout) {
+      const show = opened.get(group) ?? (grouped || group === 'Today' || group === 'Yesterday' || rows.some(row => row.id === active));
       visible.push(heading(group, rows.length, show));
       if (show) for (const row of rows) visible.push(link(row, 'Open'));
     }
-    const hasMore = expanded ? expanded.next != null || expanded.loading || expanded.error : more;
     if (hasMore) visible.push(pager('Open'));
+    const note = grouped && !hasMore && all.size ? clearHands(all.values()) : undefined;
+    for (const node of clear) {
+      // Do not insert a banner above a held target. If the old banner
+      // becomes false, remove its words immediately but reserve its space.
+      const holding = refilling || held.some(row => node.parentNode.contains(row));
+      node.style.visibility = holding && note === undefined ? 'hidden' : '';
+      if (!holding) node.hidden = note === undefined;
+      if (!holding || note !== undefined) text$2(node.lastElementChild, note || '');
+    }
     const totals = shelfTotals(counts);
-    showTopic(all, hasMore, totals);
+    showTopic(all, layout, hasMore, totals, holdingRows);
     let first = true;
     for (const group of sections$2) {
       if (!totals[group]) continue;
@@ -15816,7 +16207,8 @@ function threadList(doc, signal, session, preview) {
     }
     reconcile(nav, visible);
     if (!full.hidden) overviewPage.draw({
-      title: views.topic.title, total: Math.max(counts?.open_dossiers ?? counts?.open ?? 0, all.size), groups, more: hasMore, shelves,
+      title: views.topic.title, total: Math.max(counts?.open_dossiers ?? counts?.open ?? 0, all.size),
+      groups: layout, grouped, held: holdingRows, more: hasMore, shelves,
     }, { element, text: text$2, link, pager, heading, reconcile });
     // A long visit can see many more rows than are still in the feed.
     for (const [key, node] of nodes) if (!node.parentNode) nodes.delete(key);
@@ -15845,13 +16237,13 @@ function threadList(doc, signal, session, preview) {
   // A refresh starts from the new cursor, but keeps the entire visible
   // snapshot until all previously requested pages can be swapped together.
   // In particular, a focused row may cross the first page boundary.
-  async function load(group, refresh = false, opening) {
+  async function load(group, refresh = false) {
     const last = pages.get(group);
     if (last?.loading && !refresh) return;
     const replace = refresh || last?.replace;
     const depth = last?.depth ?? 0;
     const page = { rows: last?.rows ?? [], next: last?.next, loading: true, depth,
-      replace, opening: last?.opening ?? opening };
+      replace, unconfirmed: last?.unconfirmed };
     pages.set(group, page);
     if (!refresh) paint();
     try {
@@ -15860,14 +16252,18 @@ function threadList(doc, signal, session, preview) {
         throw error;
       });
       if (signal.aborted || pages.get(group) !== page) return;
-      const read = async (name, args) => checkedView(await session.api.view(name, args,
-        { signal, readClass: 'background' }), session.bootstrap.instance_id);
+      const read = async (name, args) => {
+        const opening = name === 'topic_open_dossiers' && args.cursor == null && awaitingKeptRows();
+        return checkedView(await session.api.view(name, args, {
+          signal, readClass: opening ? 'foreground' : 'background',
+        }), session.bootstrap.instance_id);
+      };
       const rows = replace ? [] : [...page.rows];
       let next = !replace && page.next != null ? page.next : group === 'Open' && !includeKept ? views.threadCursor : null;
       let loaded = replace ? 0 : depth;
       do {
         const result = await listPage(read, views.topic.id, group, next, data => preview(data, session.bootstrap.actor),
-          !active && (group === 'Done' || group === 'Archived') ? 10 : 24, includeKept);
+          !active && (group === 'Done' || group === 'Archived') ? 10 : 24, includeKept, handOf);
         if (signal.aborted || pages.get(group) !== page) return;
         rows.push(...result.rows);
         next = result.next;
@@ -15877,6 +16273,7 @@ function threadList(doc, signal, session, preview) {
     } catch {
       if (signal.aborted || pages.get(group) !== page) return;
       page.error = true;
+      page.unconfirmed = replace;
       page.loading = false;
     }
     paint();
@@ -15903,16 +16300,23 @@ function threadList(doc, signal, session, preview) {
   signal.addEventListener('abort', () => {
     composing.disconnect();
     stop();
+    showNext(null);
+    for (const node of clear) {
+      node.hidden = true;
+      node.style.visibility = '';
+    }
     topic.hidden = true;
     openRows.replaceChildren();
     pastRows.replaceChildren();
     nav.replaceChildren();
     nav.before(current);
+    holdHeights([], false);
     current.replaceChildren();
     current.removeAttribute('title');
   }, { once: true });
-  return (next, rows, id) => {
-    const changed = views !== next, previous = items;
+  return (next, rows, id, displayName) => {
+    nameOf = displayName;
+    const changed = views !== next;
     views = next;
     active = id;
     items = rows;
@@ -15926,7 +16330,7 @@ function threadList(doc, signal, session, preview) {
       const totals = shelfTotals(counts);
       for (const group of pages.keys()) {
         if (group === 'Open' ? more || includeKept : (opened.get(group) || !active) && totals[group])
-          void load(group, true, group === 'Open' ? previous : undefined);
+          void load(group, true);
         else pages.delete(group);
       }
       if (includeKept && !pages.has('Open')) void load('Open', true);
@@ -15938,7 +16342,9 @@ function threadList(doc, signal, session, preview) {
     return count => {
       if (rows !== items || !row || row.waiting) return;
       row.arrivals = count + ' new';
-      if (current.parentNode && !page.hasAttribute('data-new-thread')) text$2(badge(current), row.arrivals);
+      if (!current.parentNode || (grouped && row.hand?.hands !== 'none') || page.hasAttribute('data-new-thread')) return;
+      const detail = badge(current);
+      if (!fixed.has(current) || detail.textContent) text$2(detail, row.arrivals);
     };
   };
 }
@@ -16135,7 +16541,7 @@ function threadInfo(group, sizes) {
   return time$2.format(latest.sent_ms) + arrivals;
 }
 
-function threadRow(group, sizes, reader) {
+function threadRow(group, sizes, reader, hand) {
   const waiting = group.messages.some(item => {
     const ask = item.question && askFor(item, reader);
     return ask && !(ask.snoozed > Date.now());
@@ -16143,7 +16549,7 @@ function threadRow(group, sizes, reader) {
   const [time, arrivals] = threadInfo(group, sizes).split('\n');
   const latest = group.messages.reduce((a, b) => a.seq > b.seq ? a : b);
   const preview = group.count && !latest.withheld && !latest.removal ? openerTitle(latest) : '';
-  return { id: group.id, title: group.title, newest: group.newest, waiting, count: group.count, time, arrivals, ms: latest.sent_ms, preview };
+  return { id: group.id, title: group.title, hand, newest: group.newest, waiting, count: group.count, time, arrivals, ms: latest.sent_ms, preview };
 }
 
 // Keep display fields and action boundaries from additional pages. They
@@ -16151,13 +16557,14 @@ function threadRow(group, sizes, reader) {
 function previewRows(page, reader) {
   const sizes = new Map(page.dossiers.map(row => [row.root_id,
     row.message_cursor == null ? 0 : (row.reply_total ?? Infinity) + 1]));
+  const hands = new Map(page.dossiers.map(row => [row.root_id, handOf(row)]));
   const groups = threadsOf({ reader, messages: page.items });
   return groups.filter(group => sizes.has(group.id)).map(group => {
     const root = group.messages.find(item => item.id === group.id);
     const through = Math.max(...group.messages.map(item => item.seq));
     // Day headings clone the row on every paint. Keep the action fields
     // independent of the display object, dates and unread counts.
-    return { ...threadRow(group, sizes, reader), menuTarget: {
+    return { ...threadRow(group, sizes, reader, hands.get(group.id)), menuTarget: {
       id: group.id, through, revision: root?.revision, aside: root?.stack_position?.aside_revision,
       cover: root?.acts?.cover_revision, canMove: root?.stack_position?.can_move,
       blocked: !!(root?.removal || root?.withheld || root?.withdrawal || root?.acts?.trashed || root?.stack_position?.trashed),
@@ -16233,7 +16640,8 @@ function mountThreads(host, signal, session) {
     host.dataset.threadId = active ?? '';
     heading.hidden = actions.hidden = people.hidden = !thread;
     if (thread) boundary = visitBoundary(thread, views.reader, boundary);
-    const showCount = list(views, groups.filter(activeThread).map(group => threadRow(group, views.threadSizes, views.reader)), active);
+    const showCount = list(views, groups.filter(activeThread).map(group =>
+      threadRow(group, views.threadSizes, views.reader, views.threadHands?.get(group.id))), active, nameOf);
     end.hidden = !thread || !!thread.count;
     if (!thread) return null;
     thread.showCount = showCount;
@@ -17824,8 +18232,9 @@ async function decodedPicture(doc, url, blob) {
 }
 
 function sizeFrame(frame, width, height) {
-  frame.style.width = Math.min(360, width, 420 * width / height) + 'px';
-  frame.style.aspectRatio = width + ' / ' + height;
+  frame.style.setProperty('--picture-width', Math.min(600, width, 420 * width / height) + 'px');
+  frame.style.setProperty('--picture-ratio', width + ' / ' + height);
+  frame.classList.add('picture-sized');
 }
 
 // A visible selection tells us exactly where the reader is, even when
@@ -17878,6 +18287,14 @@ function showPicture(frame, file, picture, place) {
   const doc = frame.ownerDocument, image = doc.createElement('img');
   image.alt = file.name;
   image.src = picture.url;
+  const slot = frame.querySelector('.picture-slot');
+  // A stored size already reserved this part of the reading surface.
+  // The browser can decode a different orientation or screen scale.
+  // Fit that image inside the reserved frame without moving the caption.
+  if (frame.classList.contains('picture-sized')) {
+    slot.replaceChildren(image);
+    return;
+  }
   // The reading-place observer anchors a whole message. Also protect
   // words below an unsized picture *within* that same long message.
   const room = frame.closest('.room');
@@ -17888,8 +18305,7 @@ function showPicture(frame, file, picture, place) {
   const before = open && (scrolled || line) && frame.getBoundingClientRect();
   if (line && before.height && !room) holdCaption(frame, line);
   sizeFrame(frame, picture.width, picture.height);
-  image.style.width = frame.style.width;
-  frame.replaceChildren(image);
+  slot.replaceChildren(image);
   // Keep the reading line below a picture near the top of the view.
   // A picture farther down must not drag the preceding words upward.
   if (!before?.height || (!line && before.top >= win.innerHeight / 3)) return;
@@ -17978,8 +18394,12 @@ function paint(host, item, session, showChanges) {
     if (picture) showPicture(frame, file, picture, place);
     else {
       frame.disabled = true;
-      frame.textContent = file.name + ' · Picture unavailable';
-      frame.removeAttribute('aria-label');
+      frame.querySelector('.picture-slot').replaceChildren();
+      const error = doc.createElement('span');
+      error.className = 'picture-error';
+      error.textContent = 'Picture unavailable';
+      frame.setAttribute('aria-label', file.name + ' · Picture unavailable');
+      frame.append(error);
     }
   }
   function picture({ id, name }) {
@@ -17991,10 +18411,16 @@ function paint(host, item, session, showChanges) {
     }
     if (signal?.aborted) return frame;
     used.add(id);
-    frame.textContent = file.name;
+    const label = doc.createElement('span');
+    label.className = 'picture-placeholder';
+    label.textContent = file.name;
+    const slot = doc.createElement('span');
+    slot.className = 'picture-slot';
+    slot.append(label);
+    frame.append(slot);
     frame.dataset.picture = file.id;
-    // Reserve the slot before the bytes arrive, even for older media with
-    // no dimensions. Dropping this row cancels any read and releases its URL.
+    // Known dimensions reserve the final frame. For older media without
+    // them, showPicture preserves the reader's position while sizing it.
     if (Number.isSafeInteger(file.width) && file.width > 0 && Number.isSafeInteger(file.height) && file.height > 0) {
       sizeFrame(frame, file.width, file.height);
     }
@@ -18098,23 +18524,6 @@ const hours = new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-dig
 const date$1 = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
 let shortDate;
 const dayFormat = new Intl.DateTimeFormat('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
-const graphemes = new Intl.Segmenter('en', { granularity: 'grapheme' });
-const tones = ['sa', 'th', 't', 'r', 'b', 'y'];
-
-function initials(name) {
-  const parts = name.trim().split(/\s+/);
-  const first = word => graphemes.segment(word).containing(0)?.segment ?? '';
-  const start = first(parts[0]);
-  const pair = start + first(parts.length > 1 ? parts.at(-1) : parts[0].slice(start.length));
-  return pair.toUpperCase() || '?';
-}
-
-// Keep the same face on a rename and when the participant list changes.
-function faceTone(id) {
-  let value = 2166136261;
-  for (const char of id) value = Math.imul(value ^ char.codePointAt(0), 16777619);
-  return tones[(value >>> 0) % tones.length];
-}
 
 function calendarDay(sent, now) {
   const today = dayStart(now);
@@ -18425,6 +18834,8 @@ function mountCards(host, signal, session, onRead, handlers) {
     const thread = choose(views, target, nameOf);
     cover(thread, views.topic.title, nameOf, views.threadSizes);
     const items = thread?.messages ?? [];
+    const hand = views.threadHands?.get(thread?.id);
+    const held = handoff$1(hand, nameOf);
     const visible = new Set(items.map(item => item.id));
     for (const [id, entry] of cards) if (!visible.has(id)) {
       retire(entry);
@@ -18487,6 +18898,17 @@ function mountCards(host, signal, session, onRead, handlers) {
       };
       runs.set(entry.card, { paint, key: false });
       paint(false);
+      if (held && item.id === hand.message && item.author_id === views.reader && !item.removal && !item.withheld && !item.withdrawal) {
+        if (!entry.handoff) {
+          entry.handoff = doc.createElement('div');
+          entry.handoff.className = 'message-handoff';
+          entry.card.append(entry.handoff);
+        }
+        if (entry.handoff.textContent !== held) entry.handoff.textContent = held;
+      } else if (entry.handoff) {
+        entry.handoff.remove();
+        entry.handoff = null;
+      }
       if (entry.placement || entry.marker) {
         paintMoveMarker(entry, item.author_id === views.reader ? 'You' : nameOf(messageWriter(item)), handlers?.revealMoved);
         if (entry.marker) moved.push(entry);
@@ -19122,7 +19544,7 @@ function reactionChips(doc, viewer, pending = new Map()) {
     if (!line) {
       line = doc.createElement('div');
       line.className = 'message-reactions';
-      card.append(line);
+      card.insertBefore(line, card.querySelector('.message-handoff'));
     }
     const old = new Map(Array.from(line.children, node => [node.dataset.emoji, node]));
     for (const [emoji, group] of rows) {
@@ -19351,7 +19773,7 @@ function mountMenus(page, signal, session, actions) {
         page.hasAttribute('data-new-thread') || doc.querySelector('dialog[open], [aria-modal=true]:not([hidden])') ||
         doc.documentElement.matches('.show-team, .show-knowledge, .show-pins, .show-threads') ||
         event.target.closest('input, textarea, select, [contenteditable], [role=textbox], #outline, #reply')) return;
-    const source = event.target.closest('a[data-thread-id]');
+    const source = event.target.closest('#threads a[data-thread-id], #topic-list a[data-thread-id]');
     const id = source?.dataset.threadId || selected();
     if (!id) return;
     event.preventDefault();
@@ -22787,6 +23209,7 @@ async function openForYou() {
     forYou = await module.openForYou({
       requested, parent: page, opener: forYouButton, session, workspace: forYouWorkspace, visit: signal,
       navigate: href => navigate(new URL(href, location.href).href), replyTo: writeForYouReply,
+      waitingRail: outline.waitingRail, showWaits: outline.showWaits,
       usable: () => !session.api.peopleChecking && !page.hidden,
       panelRead: waiting.panelRead, answered: answeredForYou, loaded: id => forYouMessages?.get(id),
       snoozed: () => readWaitingCount('foreground'),
@@ -23109,6 +23532,7 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed, sent
     restoreCards: returning?.piece.name === 'Team cards' && history.state?.clewTeam,
   });
   const paint = mountCards(messages, signal, { ...session, refresh, place, topicOnly, closed, threadRows,
+    checkHands: () => read(true).catch(failed),
     away: (topic, root) => session.windows?.away(topic, root) }, outline.refresh, {
     signal, refresh, refreshSaved, place, openReply: (id, done) => writer.answer(id, done),
     revealMoved: id => fold.reveal(id),
@@ -23125,7 +23549,7 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed, sent
   const read = reader({ prepare: paging.prepare, api, bootstrap, live: session.live, topicId, messageId,
     pinnedSource: item => pins?.watches(item),
     pinsChanged: session.windowView ? null : hits => pins?.refresh(hits),
-    selection, signal, changed, refreshes: session.refreshes, warn: notice.failed, confirmed, openingRetries: session.openingRetries,
+    selection, signal, changed, visible: () => !document.hidden, refreshes: session.refreshes, warn: notice.failed, confirmed, openingRetries: session.openingRetries,
     waiting(value) {
       if (signal.aborted) return;
       notice.opening(value);
@@ -23489,7 +23913,7 @@ else connect({ timing: cold, token: document.querySelector('meta[name="aim-next-
     return true;
   }, notice.listFailed);
   page.addEventListener('click', event => {
-    const link = event.target.closest('#outcome-name[href], #summary a[href], #latest a[href], #people a[data-person], #outline a[data-topic-id], #messages a.message-link, .message-answered-in a, #threads a[data-thread-id], #topic-list a[data-thread-id], #all-threads a[data-thread-id]');
+    const link = event.target.closest('#outcome-name[href], #summary a[href], #latest a[href], #people a[data-person], #outline a[data-topic-id], #messages a.message-link, .message-answered-in a, #threads a[data-thread-id], #next-for-you a[data-thread-id], #topic-list a[data-thread-id], #all-threads a[data-thread-id]');
     if (!link || event.defaultPrevented || event.button || event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return;
     if (link.origin !== location.origin || link.pathname !== '/clew/' &&
         !((link.dataset.person || link.closest('#summary')) && link.pathname === '/') || link.target || link.hasAttribute('download')) return;
@@ -23573,4 +23997,4 @@ else connect({ timing: cold, token: document.querySelector('meta[name="aim-next-
   navigate(undefined, { transfer: session.windowView?.ticket });
 }).catch(expired);
 
-export { hasMessageActions as $, pinUpdateButton as A, glyph as B, tableSourceSpan as C, drawnText as D, drawnRevision as E, passageSpans as F, drawnDisplayRules as G, rangeOf as H, listItemSourceSpan as I, sourcePosition as J, copyDrawnPassage as K, attemptOf as L, mayReact as M, reactionChips as N, label as O, pieceFailed as P, rails as Q, reactionsOf as R, thumbed as S, orderOf as T, arrangeItems as U, moved as V, toSave as W, same$1 as X, rememberReturn as Y, openWindow as Z, pendingReturn as _, askWords as a, threadId as a0, pagedThreads as a1, readFailure as a2, menuRouteHash as a3, dossierMenuRoute as a4, dayStart as a5, nextDayStart as a6, spokenTime as a7, imageTypes as a8, fileAttachmentType as a9, cells as aA, paintEdges as aB, inheritSourceSpan as aC, markSourceDecoration as aD, caretPosition as aE, rejectedPaste as aF, WRITING_FIELDS as aG, RecoveryJournal as aH, imageBarrier as aI, editorKey as aJ, restoreEditor as aK, Editor as aL, EditorSession as aM, Uploads as aN, WaitingWrites as aO, isBusy as aP, SharedReadTiming as aQ, unconfirmed as aR, timingCall as aS, pngPicture as aT, shownSize as aU, fileSize as aV, fileGlyph as aW, afterPaint as aX, RuntimeAuthority as aY, actorId as aZ, nameForId as a_, fileDigest as aa, shownTime as ab, writtenLink as ac, actorName as ad, mountMentions as ae, messagePreview as af, watchDays as ag, initials as ah, faceTone as ai, actorChoice as aj, drawWords as ak, quoteText as al, mountReply as am, fenceOpen as an, fenceEnd as ao, opaquePersonId as ap, paintActorChoice as aq, appendOutside as ar, markSeatEnded as as, sourceSpan as at, atomicLinkSpan as au, inlineSpanAt as av, listIndentColumns as aw, hasBlockMarker as ax, parseBlocks as ay, caretRangeOf as az, mountAsk as b, listLineParts as c, checkedView as d, editMark as e, formatWords as f, routeHref as g, linkNode as h, inlineWords as i, literalTextAt as j, mayAskForUpdate as k, laterMenu as l, messageDetails as m, editCaption as n, markTableCells as o, handOffLinks as p, quoteLinePrefix as q, reloader as r, formatNodes as s, timeNode as t, literalHTMLNodes as u, sliceFormattedText as v, pinKey as w, syncPins as x, pinAttempt as y, pinHeading as z };
+export { hasMessageActions as $, pinUpdateButton as A, glyph as B, tableSourceSpan as C, drawnText as D, drawnRevision as E, passageSpans as F, drawnDisplayRules as G, rangeOf as H, listItemSourceSpan as I, sourcePosition as J, copyDrawnPassage as K, attemptOf as L, mayReact as M, reactionChips as N, label as O, pieceFailed as P, rails as Q, reactionsOf as R, thumbed as S, orderOf as T, arrangeItems as U, moved as V, toSave as W, same$1 as X, rememberReturn as Y, openWindow as Z, pendingReturn as _, askWords as a, threadId as a0, pagedThreads as a1, readFailure as a2, menuRouteHash as a3, dossierMenuRoute as a4, dayStart as a5, nextDayStart as a6, spokenTime as a7, imageTypes as a8, fileAttachmentType as a9, cells as aA, paintEdges as aB, inheritSourceSpan as aC, markSourceDecoration as aD, caretPosition as aE, rejectedPaste as aF, WRITING_FIELDS as aG, RecoveryJournal as aH, imageBarrier as aI, editorKey as aJ, restoreEditor as aK, Editor as aL, EditorSession as aM, Uploads as aN, WaitingWrites as aO, isBusy as aP, SharedReadTiming as aQ, unconfirmed as aR, timingCall as aS, pngPicture as aT, shownSize as aU, fileSize as aV, fileGlyph as aW, afterPaint as aX, RuntimeAuthority as aY, actorId as aZ, nameForId as a_, fileDigest as aa, shownTime as ab, writtenLink as ac, actorName as ad, mountMentions as ae, messagePreview as af, watchDays as ag, initials as ah, faceTone as ai, actorChoice as aj, drawWords as ak, quoteText as al, mountReply as am, fenceOpen as an, fenceEnd as ao, opaquePersonId as ap, paintActorChoice as aq, appendOutside as ar, markSeatEnded as as, sourceSpan as at, atomicLinkSpan as au, inlineSpanAt as av, listIndentColumns as aw, hasBlockMarker as ax, parseBlocks as ay, caretRangeOf as az, mountAsk as b, laterMenu as c, checkedView as d, editMark as e, formatWords as f, routeHref as g, linkNode as h, inlineWords as i, literalTextAt as j, mayAskForUpdate as k, listLineParts as l, messageDetails as m, editCaption as n, markTableCells as o, handOffLinks as p, quoteLinePrefix as q, reloader as r, formatNodes as s, timeNode as t, literalHTMLNodes as u, sliceFormattedText as v, pinKey as w, syncPins as x, pinAttempt as y, pinHeading as z };

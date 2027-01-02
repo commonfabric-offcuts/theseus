@@ -137,6 +137,27 @@ cover and question fields from Core. A new key requires a Clew consumer
 or a documented reason to omit it. The regular Clew Node tests include
 this check. Review new projection helpers alongside their callers.
 
+## For you
+
+The drawer loads the open outcome first, then walks the global waiting
+pages in the background of the open card. It shows one row per waiting
+thread. The open outcome comes first, then the other outcomes in sidebar
+order. Within each outcome the oldest item comes first. Press a line or
+use Return to open it. The previous reply stays available when you return
+to its line. Completed rows stay until the drawer closes.
+
+The header and sidebar count Asks and Ready items. New messages and
+Coming up appear below the waiting list. Only Show older messages fetches
+another page of older deliveries. If a read fails, Retry keeps the cards
+that already loaded. A changed total or duplicate thread causes one fresh
+walk before the drawer publishes the global result.
+
+Run `node clew/check-for-you.mjs "$FIXTURE" "$SCRATCH"` for reader actions
+and `node clew/check-for-you-groups.mjs "$FIXTURE" "$SCRATCH"` for paging,
+counts, focus, drafts, two Asks in one thread, compact dates and a repeat
+press over a link or answer. Set `CLEW_PICTURES` to
+an existing directory to save the phone and desktop states.
+
 ## Outcomes, topics and folders
 
 A folder opens or closes immediately. Opening a missing level or pressing
@@ -185,9 +206,41 @@ positions and phone taps through eight levels of nesting.
 After the draft guard succeeds, `outline.select()` highlights the pressed
 link and sets the title before the opening answers. The reader owns the
 opening receipt. Keep topic links in `#outline`, person and conversation
-links, and thread links in `#threads`, `#topic-list` and `#all-threads` on that same path.
+links, and thread links in `#threads`, `#topic-list`, `#next-for-you` and `#all-threads` on that same path.
 
-## Threads by day
+## Who has each thread
+
+Clew reads [ownership](../docs/topic-reading.md#who-has-the-thread) with the
+existing dossier pages. Active rows retain saved order within In your hands,
+In their hands, Answered and Other threads. The last group includes threads
+where the reader has never written. A missing or inconsistent ownership
+record restores the calendar list for the entire page. Empty groups have
+no heading. A mouse over a row or keyboard navigation holds the row
+in place. A tap and the selection restored on opening do not. The words
+and marks update in place. Arrivals appear under Additional threads until
+the reader moves away. The plain topic page appends arrivals after its
+own saved rows without a heading. A switch to or from calendar headings waits for
+the same release. Counts update immediately, but new preview lines wait.
+A cleared preview leaves its space until then. During a refill, matching
+rows take the new opening’s ownership immediately. Other loaded rows
+keep their last confirmed places and labels while the page loads. If
+the refill fails, they keep only their links under Additional threads
+until a successful read, including during Retry.
+
+While an Open page remains unread, a missing row can have moved
+to the next page. A hover or keyboard hold keeps its place and link,
+clearing its old holder, Ask, unread count and preview. A successful
+last page removes filed rows even during a hold. Leaving the row restores
+the most recent page order without an extra read.
+
+A delivery shows Sent. A real pickup adds the first agent’s mark and
+name, and a line on the matching message by this reader. A timed read
+can confirm pickup or a quiet return without a topic change. Hidden tabs
+defer these checks until the reader returns. If the read fails, Retry or
+the next check still confirms the opening. Core decides whether an agent
+is still active. Next for you advances through
+the loaded reader-owned threads in saved order, wrapping past the end
+and excluding the current thread. More extends the same list.
 
 The **Threads** button opens the full list over the reader.
 The phone also accepts a left swipe. Back or Escape restores the thread,
@@ -200,7 +253,7 @@ A plus on the unread count means the visible messages give a lower bound.
 
 The reader's sparse opening supplies the first page and group totals.
 More threads follows the dossier cursor independently of message history.
-Done, Archived and Trash expand in the desktop column or below the days on
+Done, Archived and Trash expand in the desktop column or below the active groups on
 the phone. Opening a group requests its rows, then resolves missing dates
 from the visible root messages. These dates describe the original post.
 
@@ -236,9 +289,9 @@ the row's observed sequence.
 
 With no active threads the page offers New thread and ten rows each of
 Done and Archived, with More for each list. All three lists follow the rail’s
-saved order. A reply you wrote can change the latest message without moving a
-thread, so loading the next page keeps the first ten in place.
-Only active rows show activity times on the topic page. Done and Archived
+saved order within each group. An older page can add threads to any group
+without changing the order of the threads already shown.
+Only the calendar fallback shows activity times on active rows. Done and Archived
 give the title the full row unless the thread is open in another window.
 Run `check-topic-page.mjs`
 with the same fixture and scratch arguments as `check-outcomes.mjs`.
@@ -428,6 +481,7 @@ node clew/check-cover.mjs "$FIXTURE" "$SCRATCH"
 node clew/check-notebook-links.mjs "$FIXTURE" "$SCRATCH"
 node clew/check-outcomes.mjs "$FIXTURE" "$SCRATCH"
 node clew/check-topic-page.mjs "$FIXTURE" "$SCRATCH"
+node clew/check-hands.mjs "$FIXTURE" "$SCRATCH"
 CLEW_PROBE="$(dirname "$FIXTURE")/clew_probe.mjs" node clew/check-entry.mjs "$FIXTURE" "$SCRATCH" --shapes "$SHAPES" --sample-only
 ```
 
