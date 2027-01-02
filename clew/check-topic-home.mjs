@@ -39,9 +39,14 @@ async function check(browser, width) {
   };
   const press = node => phone ? node.tap() : node.press('Enter');
   const open = async (destination, message) => {
-    await visits.goto(origin + '/clew/?' + new URLSearchParams({ topic: destination, message }));
-    await find('#thread-title:visible').press('Meta+ArrowRight');
-    await find('#topic-list[data-topic-home]:visible').waitFor();
+    const query = new URLSearchParams({ topic: destination });
+    if (message) query.set('message', message);
+    await visits.goto(origin + '/clew/?' + query);
+    const thread = find('#thread-title:visible');
+    const home = find('#topic-list[data-topic-home]:visible');
+    await thread.or(home).first().waitFor();
+    if (await thread.isVisible()) await thread.press('Meta+ArrowRight');
+    await home.waitFor();
   };
   const composerGeometry = () => {
     const start = document.getElementById('topic-new');
@@ -158,7 +163,7 @@ async function check(browser, width) {
     await find('#topic-home-clear:visible').waitFor();
     assert.match(await find('#topic-home-clear').innerText(), /Nothing here needs you\..*One thread is with someone\./s);
     await picture('empty');
-    await open('settle', only);
+    await open('settle');
     await title(only).waitFor();
     await find('#topic-home .clew-ask-choice').first().waitFor();
     if (phone) {
