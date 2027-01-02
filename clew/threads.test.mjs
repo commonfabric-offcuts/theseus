@@ -84,6 +84,9 @@ test('Reader uses the first plain line without changing the source or decorating
   for (const [body, expected] of [
     ['> Earlier words\n\n**Our reply**\n\nLater', 'Our reply'],
     ['> > **Blue** boat', 'Blue boat'],
+    ['>\n\n> **North**', 'North'],
+    ['**First\nline** matters', 'First'],
+    ['**First', '**First'],
     ['## **This week**\n\n| Orchard | ETA |\n| --- | --- |', 'This week'],
     ['[The **plan**](https://example.org/source) for today', 'The plan for today'],
     ['| **Orchard** | [ETA](https://example.org) |\n| --- | --- |\n| North | 2 |', 'Orchard ETA'],
@@ -95,6 +98,9 @@ test('Reader uses the first plain line without changing the source or decorating
     const item = Object.freeze({ body });
     assert.equal(openerTitle(item, { reader: true }), expected);
   }
+  const link = { body: '[Pier](https://example.org/plan', preview: true };
+  assert.equal(openerTitle(link, { reader: true }), '…');
+  assert.equal(openerTitle({ ...link, body: link.body + ')' }, { reader: true }), 'Pier');
   assert.equal(list({ ...root(1, 1), body: '> Blue boat' })[0].title, '“Blue boat”');
   assert.equal(list({ ...root(1, 1), body: '| Boat | ETA |\n| --- | --- |' })[0].title, 'Boat | ETA');
 });

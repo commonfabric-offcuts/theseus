@@ -20,10 +20,10 @@ export function messageTime(item, root) {
 // Interpret the original block structure once. A written link label can
 // itself begin with list, heading or quote punctuation. It is still text.
 function firstLine(blocks, reader) {
-  let quote;
+  const quotes = [];
   for (const block of blocks) {
     if (block.kind === 'quote') {
-      quote ??= block;
+      quotes.push(block);
       continue;
     }
     if (block.kind === 'table') {
@@ -35,13 +35,19 @@ function firstLine(blocks, reader) {
     }
     const rows = block.kind === 'list' ? block.items.map(item => item.words.text) : [block.words?.text];
     for (const row of rows) {
-      const line = row?.split('\n').find(part => part.trim());
-      if (line) return block.kind === 'code' ? line : inlineWords(line);
+      if (!row) continue;
+      // Emphasis and link labels can continue on the following line.
+      const plain = reader && block.kind !== 'code' ? inlineWords(row) : row;
+      const line = plain.split('\n').find(part => part.trim());
+      if (line) return reader || block.kind === 'code' ? line : inlineWords(line);
     }
   }
-  if (!quote) return '';
-  const line = quote.blocks ? firstLine(quote.blocks, reader) : inlineWords(quote.words.text.split('\n')[0]);
-  return line && !reader ? '“' + line + '”' : line;
+  for (const quote of quotes) {
+    const line = quote.blocks ? firstLine(quote.blocks, reader) : inlineWords(quote.words.text.split('\n')[0]);
+    if (!reader) return line ? '“' + line + '”' : '';
+    if (line) return line;
+  }
+  return '';
 }
 
 // Reader needs the words alone, even when a thread preview would add
@@ -51,6 +57,8 @@ export function openerTitle(item, { reader = false } = {}) {
   const blocks = parseBlocks(item.body ?? '', { partial: !!item.preview });
   const title = firstLine(blocks, reader).replace(/\s+/g, ' ').trim();
   if (!reader && !title) return messagePreview(item);
+  // An excerpt may stop partway through a written link destination.
+  if (reader && item.preview && title.includes('](')) return '…';
   if (title.length <= 200) return title;
   const letters = Array.from(title);
   if (letters.length <= 200) return title;
