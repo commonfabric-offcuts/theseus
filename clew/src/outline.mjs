@@ -421,6 +421,7 @@ export function mountOutline(session, signal, openTopic, expired, listFailed) {
   more.addEventListener('click', () => loadMore(more), { signal });
   return {
     get workspace() { return list.id; },
+    waitingRail: directory.waitingRail, showWaits: directory.showWaits,
     summaryCounts(id, collect) {
       summary = collect ? { id, collect } : null;
       paintCounts();
