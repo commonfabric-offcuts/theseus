@@ -1,5 +1,6 @@
 // Functional checks on a disposable loopback board. No timings or speed verdict.
 import assert from 'node:assert/strict';
+import { watchPage } from './check-page-errors.mjs';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdtemp, readdir, rmdir } from 'node:fs/promises';
@@ -27,8 +28,11 @@ async function exercise(engine, browser, width) {
   const find = css => page.locator(css);
   const pick = el => phone ? el.tap() : el.click();
   const frames = () => page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
-  const errors = [];
-  page.on('pageerror', e => errors.push(e.message));
+  const visits = watchPage(page), viewErrors = [];
+  page.on('response', res => {
+    if (res.status() >= 400 && res.url().endsWith('/api/view'))
+      viewErrors.push({ name: res.request().postDataJSON().name, status: res.status() });
+  });
   const change = async action => {
     host.stdin.write(action + '\n');
     assert.equal(JSON.parse((await lines.next()).value), action);
@@ -64,9 +68,14 @@ async function exercise(engine, browser, width) {
           return send.call(this, url, init);
         probe.reads++;
         if (probe.hold) {
+          // A tap can dispatch both events before a response stream drains.
+          // Have the refusal body ready to deliver at pointerdown.
+          const body = { recorded: false, error: { code: 'FORBIDDEN' } };
+          const refusal = Response.json(body, { status: 403 });
+          if (probe.hold === 'touch') refusal.json = async () => body;
           probe.hold = false;
           await new Promise(resolve => { probe.release = resolve; });
-          return Response.json({ recorded: false, error: { code: 'FORBIDDEN' } }, { status: 403 });
+          return refusal;
         }
         if (probe.fail) {
           probe.failed++;
@@ -86,39 +95,87 @@ async function exercise(engine, browser, width) {
         return link && (link.querySelector('.thread-pin')?.textContent ?? '') === label;
       }, [scope, data[key], value]);
     };
-    const states = async scope => {
-      for (const [key, status] of [['one', ''], ['two', ''], ['unread', '1 new'], ['ask', 'Ask']]) {
+    let askHands;
+    const states = async (scope, grouped = true) => {
+      const hands = grouped ? askHands : null;
+      const ask = hands === 'yours' ? 'Asks you' : 'Ask';
+      for (const [key, status] of [['one', ''], ['two', ''], ['unread', '1 new'], ['ask', ask]]) {
         await label(scope, key, key === 'two' ? '2 pinned' : 'Pinned');
         const link = row(scope, key);
         const info = await link.evaluate(node => {
           const pin = node.querySelector('.thread-pin'), badge = node.querySelector('strong');
           const box = pin.getBoundingClientRect(), style = getComputedStyle(pin);
-          const all = node.closest('#all-threads'), title = node.firstChild.getBoundingClientRect();
+          const hands = node.hasAttribute('data-hands'), title = node.firstChild.getBoundingClientRect();
+          const calendar = !hands && node.closest('#all-threads');
           const prior = badge.getBoundingClientRect(), preview = node.querySelector('p')?.getBoundingClientRect();
           return {
-            status: badge.textContent, glyph: !!pin.querySelector('[data-glyph=pin]'),
+            grouped: hands, status: badge.textContent, glyph: !!pin.querySelector('[data-glyph=pin]'),
             neutral: style.color === getComputedStyle(node.querySelector('small')).color,
             size: style.fontSize, weight: style.fontWeight,
             below: box.top >= title.bottom - 1 && (!preview || preview.top >= box.bottom - 1),
-            aligned: !all && !!badge.textContent || Math.abs(box.left + 4 - title.left) <= 1,
-            after: !badge.textContent || (all ? prior.left >= title.right && prior.top < title.bottom :
+            aligned: !calendar && !!badge.textContent || Math.abs(box.left + 4 - title.left) <= 1,
+            after: !badge.textContent || (calendar ? prior.left >= title.right && prior.top < title.bottom :
               box.left > prior.right && Math.abs(box.top - prior.top) <= 4),
             fits: box.right <= node.getBoundingClientRect().right + 1,
           };
         });
-        assert.deepEqual(info, { status, glyph: true, neutral: true, size: '13.5px', weight: '400',
+        assert.deepEqual(info, { grouped, status, glyph: true, neutral: true, size: '13.5px', weight: '400',
           below: true, aligned: true, after: true, fits: true }, scope + ' ' + key + ' ' + JSON.stringify(info));
       }
       await label(scope, 'plain', '');
       await label(scope, 'plainAsk', '');
+      for (const key of ['ask', 'plainAsk']) assert.equal(await row(scope, key).getAttribute('data-hands'), hands);
+      assert.equal(await row(scope, 'plainAsk').locator('strong').textContent(), ask);
       if (scope === list) {
-        const right = async key => row(scope, key).locator('strong').evaluate(node => node.getBoundingClientRect().right);
-        assert.equal(await row(scope, 'plainAsk').locator('strong').textContent(), 'Ask');
-        assert(Math.abs(await right('ask') - await right('plainAsk')) <= 1);
+        // An unpinned grouped status can stretch across the grid column.
+        // Compare the rendered words, independently of the enclosing box.
+        const right = async key => row(scope, key).locator('strong').evaluate(node => {
+          const range = document.createRange();
+          range.selectNodeContents(node);
+          return range.getBoundingClientRect().right;
+        });
+        const pinned = await right('ask'), plain = await right('plainAsk');
+        console.log(engine.name(), width, hands ?? 'calendar', ask, 'text edges', pinned, plain);
+        assert(Math.abs(pinned - plain) <= 1);
       }
     };
-    await page.goto(data.origin + '/clew/?topic=orchard');
     const home = '#topic-active', rail = '#threads', list = '#day-list';
+    // Older openings have no hand information. In their calendar view
+    // the badge sits beside the title and the pin starts underneath it.
+    await page.route('**/api/view', async route => {
+      if (route.request().postDataJSON().name !== 'topic_opening') return route.continue();
+      const response = await route.fetch();
+      if (!response.ok()) return route.fulfill({ response });
+      const json = await response.json();
+      for (const dossier of json.feed.dossiers) delete dossier.hands;
+      await route.fulfill({ response, json });
+    });
+    await visits.goto(data.origin + '/clew/?topic=orchard');
+    await row(home, 'one').waitFor();
+    await page.evaluate(() => document.fonts.ready);
+    await states(home, false);
+    if (!phone) await states(rail, false);
+    await pick(find('[aria-controls=all-threads]:visible').first());
+    await states(list, false);
+    await capture('calendar');
+    await page.unroute('**/api/view');
+    // The overview pushes a history entry. Start the grouped visit at home.
+    await visits.goBack();
+    await find('#all-threads').waitFor({ state: 'hidden' });
+
+    // Check both Asks against Core's grouping, independently of the DOM.
+    const [opening] = await Promise.all([
+      page.waitForResponse(r => r.url().endsWith('/api/view') && r.request().postDataJSON().name === 'topic_opening'),
+      visits.goto(data.origin + '/clew/?topic=orchard'),
+    ]);
+    const { feed } = await opening.json();
+    const question = key => feed.dossiers.find(d => d.root_id === data[key]);
+    askHands = question('ask').hands;
+    assert(['none', 'yours'].includes(askHands));
+    for (const key of ['ask', 'plainAsk']) {
+      assert.equal(question(key).hands, askHands);
+      assert.equal(question(key).reason, askHands === 'yours' ? 'ask' : null);
+    }
     await row(home, 'one').waitFor();
     await page.evaluate(() => document.fonts.ready);
     await states(home);
@@ -157,8 +214,40 @@ async function exercise(engine, browser, width) {
       assert.deepEqual(await order(), original);
     }
 
-    // Hold a lower row while the intervening pin disappears. Let the actual
-    // pointer events choose the link, suppressing only its navigation.
+    // Suppress navigation on the actual click. A cancelled press may
+    // produce no click, so never leave its listener for the next row.
+    const checkClick = async (target, gesture, act) => {
+      await target.evaluate(node => {
+        const probe = window.pins;
+        probe.click = null;
+        probe.listener = new AbortController();
+        document.addEventListener('click', event => {
+          const link = event.target.closest('a');
+          probe.click = { id: link?.dataset.threadId, title: link?.firstChild?.textContent,
+            target: event.target.tagName, link: !!link, sameLink: link === node };
+          event.preventDefault();
+          event.stopImmediatePropagation();
+        }, { capture: true, once: true, signal: probe.listener.signal });
+      });
+      let click;
+      try {
+        await act();
+      } finally {
+        click = await page.evaluate(() => {
+          window.pins.listener.abort();
+          return window.pins.click;
+        });
+        console.log(engine.name(), width, gesture, 'click', click);
+      }
+      // After synthetic cancellation the physical mouseup can hit a common
+      // ancestor. It may never click a different link.
+      if (gesture !== 'cancel' || click?.link) {
+        assert(click?.sameLink, gesture + ' received the wrong click');
+        assert.equal(click.id, data.plain, gesture + ' clicked the wrong thread ID');
+      }
+    };
+
+    // Hold a lower row while the intervening pin disappears.
     const hold = async (key, action, expected) => {
       const source = row(list, 'plain');
       await source.scrollIntoViewIfNeeded();
@@ -166,33 +255,21 @@ async function exercise(engine, browser, width) {
       assert.equal(await preview.count(), key === 'unread' ? 1 : 0);
       const words = await preview.allTextContents();
       const before = await source.boundingBox();
-      const prior = await page.evaluate(() => {
-        window.pressed = null;
-        document.addEventListener('click', event => {
-          window.pressed = event.target.closest('a')?.dataset.threadId;
-          event.preventDefault();
-          event.stopImmediatePropagation();
-        }, { capture: true, once: true });
-        return window.pins.returned;
+      const prior = await page.evaluate(() => window.pins.returned);
+      await checkClick(source, action, async () => {
+        await page.mouse.move(before.x + before.width / 2, before.y + before.height / 2);
+        await page.mouse.down();
+        await change(action);
+        await page.waitForFunction(prior => window.pins.returned > prior, prior);
+        await frames();
+        assert.equal(await mark(list, key).count(), expected ? 0 : 1, 'response held through the press');
+        assert.deepEqual(await source.boundingBox(), before);
+        await page.mouse.up();
       });
-      await page.mouse.move(before.x + before.width / 2, before.y + before.height / 2);
-      await page.mouse.down();
-      await change(action);
-      await page.waitForFunction(prior => window.pins.returned > prior, prior);
-      await frames();
-      assert.equal(await mark(list, key).count(), expected ? 0 : 1, 'response held through the press');
-      assert.deepEqual(await source.boundingBox(), before);
-      await page.mouse.up();
       await label(list, key, expected);
-      assert.equal(await page.evaluate(() => window.pressed), data.plain);
       assert.deepEqual(await order(), original);
       assert.deepEqual(await preview.allTextContents(), words);
     };
-    await hold('one', 'clear', '');
-    await hold('one', 'restore', 'Pinned');
-    await hold('unread', 'hide-news', '');
-    await hold('unread', 'show-news', 'Pinned');
-
     const refresh = fail => page.evaluate(fail => {
       window.pins.fail = fail;
       window.dispatchEvent(new CustomEvent('clew:pins', { detail: 'orchard' }));
@@ -223,55 +300,108 @@ async function exercise(engine, browser, width) {
     assert.equal(await railPins.count(), pinned);
     // Removing the marks above Gate repairs, or collapsing the Pinned
     // rail, must not change the link under a press, even on a refusal.
-    const scopes = phone ? [list] : [list, rail];
-    for (const scope of scopes) for (const cancel of [false, true]) {
+    const refusal = async (scope, gesture) => {
+      const touch = gesture === 'touch';
+      if (!touch) await page.mouse.move(1, 1);
       const link = row(scope, 'plain');
       await link.scrollIntoViewIfNeeded();
       const target = await link.elementHandle();
       const before = await target.boundingBox();
-      // A phone can scroll-anchor the link when space is reclaimed. Check
-      // the span occupied by the preceding rows independently of scrolling.
+      // A phone may scroll-anchor the link. Measure preceding rows independently.
       const span = async () => (await target.boundingBox()).y - (await row(scope, 'ask').boundingBox()).y;
       const markedSpan = await span();
       const prior = await failed();
-      await target.evaluate(node => {
-        const rows = [document.getElementById('pins-rail'), document.getElementById('pins-list')];
-        for (const mark of document.querySelectorAll('.thread-pin')) {
-          rows.push(mark.closest('#current-thread, a[data-thread-id]'));
+      await target.evaluate((node, scope) => {
+        const probe = window.pins;
+        const rows = document.querySelectorAll(
+          '#pins-rail, #pins-list, #current-thread, a[data-thread-id], a[data-thread-id] > :first-child');
+        const saved = Array.from(rows, row => [row, row.style.cssText]);
+        probe.stylesRestored = () => saved.every(([row, style]) => row.style.cssText === style);
+        probe.reserved = () => saved.filter(([row]) => row.matches('a[data-thread-id]') && row.style.height).length;
+        probe.hovered = () => document.querySelectorAll(scope + ' a[data-held]').length;
+        probe.sample = () => {
+          const { x, y, width, height } = node.getBoundingClientRect();
+          return { box: { x, y, width, height }, reserved: probe.reserved(), hover: probe.hovered(),
+            fixed: !!node.style.minHeight && node.style.minHeight === node.style.maxHeight,
+            marks: document.querySelectorAll('.thread-pin').length,
+            rail: document.querySelectorAll('#pins-list .pin-row').length,
+            button: document.querySelector('#open-pins').textContent };
+        };
+      }, scope);
+      const checkHeld = sample => {
+        console.log(engine.name(), width, scope, gesture, 'held', sample, 'span', markedSpan);
+        assert(sample.reserved > 0, scope + ' did not reserve pin space');
+        assert.equal(sample.fixed, !touch, scope + ' target height during the press');
+        assert.equal(sample.hover > 0, !touch, scope + ' hover during the press');
+        assert.deepEqual(sample.box, before, scope + ' moved on refusal');
+        assert.equal(sample.marks, 0);
+        assert.equal(sample.rail, 0);
+        assert.equal(sample.button, 'Pinned');
+      };
+      await checkClick(target, gesture, async () => {
+        if (touch) {
+          // Queue a refusal, then let the real tap release it on contact.
+          await page.evaluate(() => { window.pins.hold = 'touch'; delete window.pins.release; });
+          await refresh(false);
+          await page.waitForFunction(() => !!window.pins.release);
+          await target.evaluate(node => {
+            const probe = window.pins;
+            const options = { once: true, signal: probe.listener.signal };
+            node.addEventListener('pointerdown', event => {
+              probe.contact = event.isTrusted && event.pointerType === 'touch';
+              probe.release();
+            }, options);
+            node.addEventListener('pointerup', event => {
+              if (probe.contact && event.isTrusted && event.pointerType === 'touch') probe.lift = probe.sample();
+            }, options);
+          });
+          await target.tap();
+          const lift = await page.evaluate(() => window.pins.lift);
+          assert(lift, 'expected a trusted touch press and lift');
+          checkHeld(lift);
+        } else {
+          await page.mouse.move(before.x + before.width / 2, before.y + before.height / 2);
+          await page.mouse.down();
+          // Repaint under the pointer so cancellation also exercises the
+          // grouped list's hover hold, independently of pin reservations.
+          await page.evaluate(() => document.dispatchEvent(new Event('clew-windows')));
+          await refresh(403);
+          await failureAfter(prior);
+          await page.waitForFunction(() => !document.querySelector('.thread-pin'));
+          checkHeld(await page.evaluate(() => window.pins.sample()));
+          if (gesture === 'cancel') {
+            await target.evaluate(node => node.dispatchEvent(new PointerEvent('pointercancel',
+              { bubbles: true, isPrimary: true, pointerType: 'mouse' })));
+            // Cancellation must release the pin reservation even before mouseup.
+            await page.waitForFunction(() => !window.pins.reserved());
+            assert(await page.evaluate(() => window.pins.hovered() > 0));
+          }
+          await page.mouse.up();
         }
-        const saved = rows.map(row => [row, row.style.cssText]);
-        window.stylesRestored = () => saved.every(([row, style]) => row.style.cssText === style);
-        window.sameLink = false;
-        document.addEventListener('click', event => {
-          window.sameLink = event.target.closest('a') === node;
-          event.preventDefault();
-          event.stopImmediatePropagation();
-        }, { capture: true, once: true });
       });
-      await page.mouse.move(before.x + before.width / 2, before.y + before.height / 2);
-      await page.mouse.down();
-      await refresh(403);
-      await failureAfter(prior);
       assert.equal(await find('.thread-pin').count(), 0);
       assert.equal(await railPins.count(), 0);
       assert.equal(await find('#open-pins').textContent(), 'Pinned');
-      assert.deepEqual(await target.boundingBox(), before, scope + ' moved on refusal');
-      if (cancel) {
-        // Check cancellation cleanup while the physical mouse is still down.
-        await target.evaluate(node => node.dispatchEvent(new PointerEvent('pointercancel',
-          { bubbles: true, isPrimary: true, pointerType: 'mouse' })));
-      } else {
-        await page.mouse.up();
-      }
-      await frames();
-      if (!cancel) assert(await page.evaluate(() => window.sameLink), scope + ' received the wrong click');
-      assert(await page.evaluate(() => window.stylesRestored()), scope + ' retained temporary styles');
-      assert(await span() < markedSpan, scope + ' kept the blank space after release');
+      // Hover independently holds the grouped list until the pointer leaves.
+      if (!touch) await page.mouse.move(1, 1);
+      await page.waitForFunction(() => window.pins.stylesRestored() && !window.pins.reserved() && !window.pins.hovered());
+      const closedSpan = await span();
+      console.log(engine.name(), width, scope, gesture, 'restored', markedSpan, closedSpan);
+      assert(closedSpan < markedSpan, scope + ' kept the blank space after exit');
       assert.equal(await find('#pins-list').evaluate(node => node.style.height), '');
-      if (cancel) await page.mouse.up();
       assert.deepEqual(await order(), original);
       await refresh(false);
       await states(list);
+    };
+    await page.evaluate(() => { window.pins.fail = 0; });
+    if (phone) await refusal(list, 'touch');
+    await hold('one', 'clear', '');
+    await hold('one', 'restore', 'Pinned');
+    await hold('unread', 'hide-news', '');
+    await hold('unread', 'show-news', 'Pinned');
+    for (const scope of phone ? [list] : [list, rail]) {
+      await refusal(scope, 'release');
+      await refusal(scope, 'cancel');
     }
     await pick(row(list, 'one'));
     await find('#current-thread .thread-pin').waitFor({ state: 'attached' });
@@ -294,18 +424,16 @@ async function exercise(engine, browser, width) {
       const lower = row(rail, 'plain');
       await lower.scrollIntoViewIfNeeded();
       const box = await lower.boundingBox();
-      await page.evaluate(() => document.addEventListener('click', event => {
-        event.preventDefault();
-        event.stopImmediatePropagation();
-      }, { capture: true, once: true }));
-      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-      await page.mouse.down();
-      await page.evaluate(() => window.pins.releasePin());
-      await failureAfter(beforePin);
-      assert.deepEqual(await lower.boundingBox(), box);
-      assert.equal(await railPins.count(), pinned);
-      assert.equal(await current.textContent(), 'Pinned');
-      await page.mouse.up();
+      await checkClick(lower, 'late receipt', async () => {
+        await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+        await page.mouse.down();
+        await page.evaluate(() => window.pins.releasePin());
+        await failureAfter(beforePin);
+        assert.deepEqual(await lower.boundingBox(), box);
+        assert.equal(await railPins.count(), pinned);
+        assert.equal(await current.textContent(), 'Pinned');
+        await page.mouse.up();
+      });
     }
     await selected('2 pinned');
     await failureAfter(beforePin);
@@ -342,7 +470,7 @@ async function exercise(engine, browser, width) {
     // A write can commit before its reply reaches the menu. Neither a
     // subsequent Unpin nor a refusal may be reversed by the late receipt.
     for (const refused of [false, true]) {
-      await page.goto(data.origin + '/clew/?topic=orchard');
+      await visits.goto(data.origin + '/clew/?topic=orchard');
       await label(home, 'one', 'Pinned');
       await pick(row(home, 'one'));
       await selected('Pinned');
@@ -375,23 +503,31 @@ async function exercise(engine, browser, width) {
     }
 
     await page.evaluate(() => { sessionStorage.failOpening = 'yes'; });
-    await page.goto(data.origin + '/clew/?topic=orchard');
+    await visits.goto(data.origin + '/clew/?topic=orchard');
     await row(home, 'one').waitFor();
     await failureAfter(0);
     assert.equal(await railPins.count(), 0);
     assert.equal(await find('.thread-pin').count(), 0);
     await refresh(false);
     await label(home, 'two', '2 pinned');
-    assert.deepEqual(errors, []);
+
+    assert.deepEqual(viewErrors, [], 'unexpected /api/view responses');
+    assert.deepEqual(visits.failures(), []);
     console.log(engine.name(), width, 'pin count, shelves, order, press, transient failure, refusal, confirmed changes, late receipts and recovery passed');
   } catch (error) {
-    console.error(engine.name(), width, errors, await page.evaluate(() => ({
-      reads: window.pins?.reads, returned: window.pins?.returned, pressed: window.pressed,
+    console.error(engine.name(), width, visits.failures(), await page.evaluate(() => ({
+      reads: window.pins?.reads, returned: window.pins?.returned, click: window.pins?.click,
       marks: Array.from(document.querySelectorAll('#day-list .thread-pin'), pin => pin.textContent),
     })));
     await capture('failure');
     throw error;
   } finally {
+    // Keep confirmed unload cancellations distinct from HTTP and page failures.
+    const { ignored, requests } = visits.trace();
+    const failed = requests.filter(r => r.endpoint === '/api/view' && r.failed);
+    if (ignored.length || failed.length)
+      console.log(engine.name(), width, 'navigation diagnostics', JSON.stringify({ ignored, failed }));
+    if (viewErrors.length) console.error(engine.name(), width, '/api/view errors', viewErrors);
     await page.close();
     if (host.exitCode === null && !host.stdin.destroyed) host.stdin.end('stop\n');
     const [code] = await exited;
