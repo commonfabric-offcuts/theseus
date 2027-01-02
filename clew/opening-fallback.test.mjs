@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { Api } from '../web/api.mjs';
 import { expandPositions } from '../web/dossier-positions.mjs';
 import { reader } from './src/reader.mjs';
+import { threadHistory } from './src/history.mjs';
 
 const instance_id = 'board', actor = 'reader', topic_id = 'garden';
 const authority = { authority_id: 'garden', authority_epoch: 1 };
@@ -43,7 +45,10 @@ function visit(overrides, options = {}) {
 }
 
 test('the ordinary fast path has one request and no baseline reads', async () => {
-  const { refresh, calls, paints } = visit({ topic_opening: valid });
+  const { refresh, calls, paints } = visit({ topic_opening(args) {
+    assert.deepEqual(args, { topic_id });
+    return valid();
+  } });
   await refresh();
   assert.deepEqual(calls, ['topic_opening']);
   assert.equal(paints.length, 1);
@@ -233,4 +238,51 @@ test('a named message proves its topic on the card even without a page-level top
     else await assert.rejects(refresh(), /unavailable/);
     assert.equal(paints.length, topic === topic_id ? 1 : 0);
   }
+});
+
+const older = { ...card(3), stack_position: { root_id: 'm2', at: { acts: 1, messages: 4 } } };
+const named = items => ({ instance_id, relevant_versions: { topic: 2 }, items, next_cursor: null });
+
+test('saved reply, position and opener arrive in the first read, with no change to the feed cursor', async () => {
+  const place = { resume: { id: 'm3' }, replyId: 'm3' };
+  const { prepare } = threadHistory({ api: { view() { assert.fail('unexpected history read'); } },
+    signal: new AbortController().signal, bootstrap, topicId: topic_id, place,
+    host: { ownerDocument: { getElementById: () => ({ dataset: {} }) } } });
+  const { refresh, calls, paints } = visit({ topic_opening(args) {
+    assert.deepEqual(args, { topic_id, remembered_message_ids: ['m3'] });
+    return { ...valid(), remembered: named([card(2), older]) };
+  } }, { selection: { id: 'm3' }, remembered: [place.resume.id, place.replyId], prepare });
+  await refresh();
+  assert.deepEqual(calls, ['topic_opening']);
+  assert.deepEqual([...paints[0].views.messages.keys()].sort(), ['m1', 'm2', 'm3', 'm4']);
+  assert.deepEqual(paints[0].views.threadCursor, [1, 'm1']);
+  assert.equal(paints[0].views.newest, 4);
+  assert.equal(paints[0].views.olderCursor, null);
+});
+
+test('a missing or unconfirmed extra uses only the named fallback and preserves the opening', async () => {
+  for (const remembered of [undefined, named([card(2)]), { ...named([older]), instance_id: 'elsewhere' },
+    { ...named([older]), membership_revision: 1 }, { ...named([older]), relevant_versions: { topic: 1 } },
+    named([{ ...older, topic_id: 'elsewhere' }]), named([older, older]), named([{ ...older, seq: 4 }]),
+    named([{ ...older, seq: 5 }])]) {
+    const { calls, refresh, paints } = visit({ topic_opening: () => ({ ...valid(), remembered }),
+      topic_messages(args) {
+        assert.deepEqual(args, { topic_id, message_ids: ['m3'] });
+        return named([older]);
+      } }, { selection: { id: 'm3' }, remembered: ['m2'] });
+    await refresh();
+    assert.deepEqual(calls, ['topic_opening', 'topic_messages']);
+    assert.equal(paints[0].views.membershipRevision, 0);
+    assert.equal(paints[0].views.messages.get('m3').body, older.body);
+  }
+});
+
+test('identical saved sets reuse an in-flight opening while plain and different sets stay separate', async () => {
+  const api = new Api('fixture'), sent = [];
+  api.request = async (_path, { args }) => { sent.push(args); return valid(); };
+  const reads = [[], ['m3', 'm2'], ['m2', 'm3', 'm2'], ['m3'], [], ['m2', '', false, 'm3']].map(remembered =>
+    visit({}, { api, remembered }).refresh());
+  await Promise.all(reads);
+  assert.deepEqual(sent, [{ topic_id }, { topic_id, remembered_message_ids: ['m2', 'm3'] },
+    { topic_id, remembered_message_ids: ['m3'] }]);
 });

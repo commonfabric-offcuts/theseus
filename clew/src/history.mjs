@@ -187,6 +187,10 @@ export function threadHistory({ fold, api, bootstrap, signal, topicId, messageId
     }
   }
 
+  // Leave both first-card frames free of optional history and count reads.
+  function afterCards(callback) {
+    win.requestAnimationFrame(() => win.requestAnimationFrame(() => win.setTimeout(callback, 0)));
+  }
   function layout(thread, target, restart = false) {
     const breaks = thread ? gaps.breaks(thread.messages) : [];
     const preview = source.rows.get(root);
@@ -218,11 +222,7 @@ export function threadHistory({ fold, api, bootstrap, signal, topicId, messageId
         (restart || breaks.some(touchesNew))) {
       fill = 'pending';
       const before = epoch;
-      // Let both frames of the first-card measurement finish. This
-      // optional read never gates the writer or an explicit page request.
-      win.requestAnimationFrame(() => win.requestAnimationFrame(() => {
-        win.setTimeout(() => fillUnread(before, preview.message_cursor), 0);
-      }));
+      afterCards(() => fillUnread(before, preview.message_cursor));
     }
     const cards = new Map([...host.querySelectorAll('.message-card')].map(card => [card.dataset.id, card]));
     const rows = unreadBreaks(breaks.filter(gap => !arriving.has(gap.left)), current.messages, current.reader, fill,
@@ -258,7 +258,7 @@ export function threadHistory({ fold, api, bootstrap, signal, topicId, messageId
       button.remove();
       buttons.delete(id);
     }
-    fold(current, source, target, { buttons, gaps: gapAfter, breaks, arriving,
+    fold(current, source, target, { buttons, gaps: gapAfter, breaks, arriving, firstPaint: source.firstPaint,
       newAt: thread?.newAt, hasArrivals: !!thread?.boundary.later.size,
       open: () => rows.length && earlier(rows[0], true) });
   }
@@ -290,6 +290,7 @@ export function threadHistory({ fold, api, bootstrap, signal, topicId, messageId
       // the count evidence when paging has evicted those records.
       source = { commit: opening.commit, rows: new Map(opening.feed.dossiers.map(
         ({ root_id, message_cursor, reply_total, unread }) => [root_id, { message_cursor, reply_total, unread }])) };
+      if (initial && opening.remembered) source.firstPaint = new Promise(afterCards);
       // A receipt can clear the preview flags while the omitted replies
       // are still missing. Retire the old request, then use the new cursor.
       const restart = fill === 'pending' && root === thread?.id;
@@ -314,6 +315,10 @@ export function threadHistory({ fold, api, bootstrap, signal, topicId, messageId
     const before = epoch;
     arrival = gap;
     try {
+      if (source.firstPaint) {
+        await source.firstPaint;
+        if (before !== epoch || signal.aborted) return;
+      }
       const page = await pageAt(gap.cursor, { ...arrivals.options, whileBusy: () => before === epoch && !signal.aborted });
       if (before !== epoch || signal.aborted) return;
       admit(page, gap.cursor);

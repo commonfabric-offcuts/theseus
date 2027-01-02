@@ -30,7 +30,7 @@ export function readingPlace(host, bootstrap, topic, signal, incoming) {
   const bottom = doc.getElementById('reading-space'), adjust = doc.getElementById('reading-adjust');
   const cover = doc.getElementById('thread-cover'), held = doc.getElementById('held');
   const questions = doc.getElementById('thread-asks'), home = doc.getElementById('cover-home');
-  let anchor, timer, queued, restoredY, restoring = false;
+  let anchor, pinned, timer, queued, restoredY, restoring = false;
   // When reading a cover, save the page offset instead of making the
   // first message resist the cover growing or shrinking above it.
   function coverPosition() {
@@ -62,11 +62,25 @@ export function readingPlace(host, bootstrap, topic, signal, incoming) {
     }
     return edge ?? null;
   };
+  // A sparse preview can leave an earlier card readable above the saved
+  // line. Keep the restored line through refills until the viewport moves.
+  // Check the offset too: scroll events are delivered after scrollTo.
+  function heldLine() {
+    if (!pinned || anchor !== pinned) return null;
+    if (win.scrollY === restoredY) return pinned;
+    // Shorter cards below can force the viewport back to the new end.
+    // scrollHeight and clientHeight round to whole CSS pixels.
+    const root = doc.scrollingElement;
+    const end = root && root.scrollHeight - root.clientHeight;
+    return root && end < restoredY && win.scrollY < restoredY && win.scrollY >= end - 1
+      ? pinned : null;
+  }
+  const readingLine = () => heldLine() ?? visible();
   function remember() {
     win.clearTimeout(timer);
     if (signal.aborted || !host.isConnected || !host.childElementCount ||
         win.location.href !== address) return;
-    const place = visible() ?? coverPlace(win.history.state?.clewReply?.id);
+    const place = readingLine() ?? coverPlace(win.history.state?.clewReply?.id);
     if (place) {
       try { win.history.replaceState({ ...win.history.state, clew: place }, ''); }
       catch { /* WebKit can throttle history writes on long scrolls. */ }
@@ -112,6 +126,7 @@ export function readingPlace(host, bootstrap, topic, signal, incoming) {
     // change size in that same frame. Keep the original reading line
     // until the reader actually scrolls away from the restored offset.
     if (queued || restoring || win.scrollY === restoredY) return;
+    if (heldLine()) return resized();
     queued = win.requestAnimationFrame(() => {
       queued = null;
       if (win.scrollY === restoredY) return;
@@ -121,19 +136,26 @@ export function readingPlace(host, bootstrap, topic, signal, incoming) {
       timer = win.setTimeout(remember, 400);
     });
   }
-  const resize = new win.ResizeObserver(() => {
+  function resized() {
     if (queued || !anchor || signal.aborted) return;
+    if (anchor === pinned && !heldLine()) return;
     const words = row(anchor.id);
     if (words && Math.abs(words.getBoundingClientRect().top - anchor.top) > .01) restore(anchor);
-  });
-  function settled() {
+  }
+  const resize = new win.ResizeObserver(resized);
+  function settled(preferred, picture) {
     win.cancelAnimationFrame(queued);
     queued = null;
     restoredY = win.scrollY;
     resize.disconnect();
     for (const node of [doc.querySelector('#clew > header'), doc.getElementById('thread-title'),
       doc.getElementById('thread-people'), cover, questions, ...host.children]) resize.observe(node);
-    anchor = visible();
+    // A picture within this message scrolls the sentence below it into
+    // place. Keep the resulting message offset through the next refill.
+    const words = preferred && picture && row(preferred.id);
+    pinned = words && words.contains(picture)
+      ? { ...preferred, top: words.getBoundingClientRect().top } : preferred;
+    anchor = pinned ?? visible();
   }
   win.addEventListener('scroll', moved, { signal, passive: true });
   win.addEventListener('pagehide', remember, { capture: true, signal });
@@ -147,14 +169,14 @@ export function readingPlace(host, bootstrap, topic, signal, incoming) {
     bottom.style.height = adjust.style.height = '';
   }, { once: true });
   return {
-    resume, visible, remember, replyId, rememberReply, settled,
+    resume, visible, remember, replyId, rememberReply, heldLine, settled,
     handoff(id) {
-      const place = visible() ?? coverPlace(id);
+      const place = readingLine() ?? coverPlace(id);
       if (place) return { id: place.id, top: place.top, coverY: place.coverY, hadCover: place.hadCover };
     },
     paint(render, initial = false, target = null, pin = undefined) {
       const draft = initial ? null : writing();
-      const place = initial ? resume : pin === undefined ? visible() : pin;
+      const place = initial ? resume : pin === undefined ? readingLine() : pin;
       restoring = true;
       try {
         const result = render();
@@ -165,7 +187,8 @@ export function readingPlace(host, bootstrap, topic, signal, incoming) {
           if (target) row(target)?.scrollIntoView({ block: 'center', behavior: 'instant' });
           else win.scrollTo({ top: 0, behavior: 'instant' });
         }
-        settled();
+        const keep = restored && !draft && place && place === (initial ? resume : pinned);
+        settled(keep && !Number.isFinite(place.coverY) ? place : null);
         return result;
       } finally { restoring = false; }
     },

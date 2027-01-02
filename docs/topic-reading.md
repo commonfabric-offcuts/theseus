@@ -689,12 +689,21 @@ without shifting the reader's current position.
 
 ## Opening a topic by dossier
 
-`topic_opening {topic_id, message_id?}` opens a topic or outcome Conversation in one authenticated
+`topic_opening {topic_id, message_id?, remembered_message_ids?}` opens a topic or outcome Conversation in one authenticated
 snapshot. `header` is the ordinary topic view, `feed` is its first dossier
 page, and `topic_changes` and `actor_changes` are the two cursorless changes
 views at that snapshot. The result includes the instance and topic id. Both
 checkpoints bind the authenticated reader and authority. Core uses the same
 visibility, exposure and removal checks as the separate reads.
+
+On a return visit Clew can send up to eight saved message IDs in
+`remembered_message_ids`. For a nonempty list, Core can include a sparse
+`remembered` page in the ordinary named `topic_messages` format with inline
+positions. It adds readable messages, their thread openers and the newest
+visible message when missing from the feed. Unknown, inaccessible, unsent
+and other-topic IDs are skipped. These hints grant no access and do not
+change the checks on a direct `message_id` address. Core fits the page last
+and omits it if space runs out. Clew reads missing cards separately.
 
 `editor` is the topic composer's ordinary editor state with up to 20 unsent
 submissions, or null when it cannot fit. The bundled feed admits up to 32
@@ -716,7 +725,7 @@ message with `limit: 1` and `unsent: true`. A public message address takes
 precedence, including one outside the preview. Otherwise Core chooses the
 newest public message in the open preview thread with the latest activity.
 Whispers, withheld, removed and withdrawn messages cannot supply this state.
-Core omits it first when the opening reaches the byte limit. Clew can use it
+Core omits it after remembered cards and before other optional fields. Clew can use it
 only for the initial, exactly matching reply. Clew checks for newer content
 both before and after local draft recovery. A newer notice, a different
 selection, Retry or a return to the thread uses the ordinary editor read

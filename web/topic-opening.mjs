@@ -27,12 +27,13 @@ export function answerDismissalArgs(bootstrap, dismissals) {
     ? { dismissed_answers: Object.fromEntries(dismissals.answers) } : {};
 }
 
-export async function readTopicOpening(api, bootstrap, topicId, options, dismissals, messageId = null) {
+export async function readTopicOpening(api, bootstrap, topicId, options, dismissals, messageId = null, rememberedIds) {
   if (!topicId || !supportsAdmission(bootstrap)) return null;
   let answer;
   try {
     const args = { topic_id: topicId, ...answerDismissalArgs(bootstrap, dismissals) };
     if (messageId !== null) args.message_id = messageId;
+    if (rememberedIds?.length) args.remembered_message_ids = rememberedIds;
     answer = checkedView(await displayView(api, 'topic_opening', args, options), bootstrap.instance_id);
     // A reader with its own recovery policy must see refusals before
     // confirmation turns an unusable snapshot into a plain null.
@@ -53,7 +54,9 @@ export async function readTopicOpening(api, bootstrap, topicId, options, dismiss
     if (['UNKNOWN_VIEW', 'INVALID_ARGUMENT', 'VIEW_TOO_LARGE', 'INVALID_FRESHNESS_VIEW'].includes(code)) return null;
     throw error;
   }
-  return confirmTopicOpening(answer, bootstrap, topicId, messageId);
+  const opening = confirmTopicOpening(answer, bootstrap, topicId, messageId);
+  if (opening && rememberedIds?.length && answer.remembered) opening.remembered = answer.remembered;
+  return opening;
 }
 
 // Record only authenticated terminal attempts. The refused destination is
