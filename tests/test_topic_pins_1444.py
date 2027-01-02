@@ -393,6 +393,7 @@ class PicturePagePinsCase(ReaderCase):
             self.assertEqual(first["image_count_at_pin"], 3)
             self.assertEqual(first["attachment_id"], "first")
             self.assertEqual(first["latest_attachment"]["id"], aid)
+            self.assertEqual((first["latest_attachment"]["width"], first["latest_attachment"]["height"]), (1, 1))
             self.assertEqual(first["update_message"]["revision"], rev + 1)
             self.assertEqual(first["update_message"]["acts"]["message_refresh"]["state"], "completed")
             self.assertNotIn("latest_attachment", legacy)

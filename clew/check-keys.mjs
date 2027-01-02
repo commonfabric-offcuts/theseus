@@ -1,5 +1,6 @@
 // Native keyboard checks against a disposable board. The optional checkout
 // lets the same driver demonstrate the missing behavior on its parent.
+import { expandPositions } from '../web/dossier-positions.mjs';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
@@ -233,6 +234,7 @@ async function checkBubble(browser, origin, width) {
       const response = await route.fetch(), json = await response.json();
       const lines = ['The gate opens at eight.', 'Pack the apples.\nLabel the crates.\nStack them by the gate.',
         'I can bring the ladders.', '```js\nconst crates = 12;\n```', 'See you at the orchard.'];
+      json.feed = expandPositions(json.feed);
       const items = json.feed.items.slice(0, lines.length);
       items.forEach((item, i) => Object.assign(item, {
         author_id: i === 2 ? 'reader' : i % 2 ? 'maple' : 'rowan', author_kind: i === 2 ? 'human' : 'agent',

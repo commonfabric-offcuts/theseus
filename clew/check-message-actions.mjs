@@ -1,4 +1,5 @@
 // Functional checks on a disposable loopback board. No timings or speed verdict.
+import { expandPositions } from '../web/dossier-positions.mjs';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -79,6 +80,7 @@ async function exercise(page, origin, instance, width, engine, message, mine, wo
     }
     if (name === 'topic_opening' && args.topic_id === 'orchard') {
       const response = await route.fetch(), json = await response.json();
+      json.feed = expandPositions(json.feed);
       const [first, second] = json.feed.items.sort((a, b) => a.seq - b.seq);
       first.id = message.id;
       source = { ...first, body, revision: 2, edited_ms: first.sent_ms + 6000, struck, author_id: 'maple',

@@ -1,5 +1,6 @@
 // Functional checks on a disposable loopback board. No timings or speed verdict.
 import { beforePreload } from './check-cold.mjs';
+import { expandPositions } from '../web/dossier-positions.mjs';
 import assert from 'node:assert/strict';
 import { watchPage } from './check-page-errors.mjs';
 import { spawn } from 'node:child_process';
@@ -97,6 +98,7 @@ async function board(page, origin, single = false, layout) {
     if (name !== 'topic_opening' || args.topic_id !== 'orchard') return route.continue();
     const response = await route.fetch(), json = await response.json();
     instance = json.instance_id;
+    json.feed = expandPositions(json.feed);
     [first, second] = [...json.feed.items].sort((a, b) => a.seq - b.seq);
     const stack = { ...first.stack_position, root_id: first.id, name: null };
     Object.assign(first, { reply_to: null, stack_position: stack, preview: false,

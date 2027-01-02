@@ -10,10 +10,12 @@ function renderOverview(doc, { title, total, groups, more, shelves }, ui) {
   const center = [], past = [];
   function thread(row, group) {
     const node = link(row, group, true);
+    const preview = node.querySelector('p');
     if (row.count && row.preview) {
-      if (!node.children[3]) node.append(doc.createElement('p'));
-      text(node.children[3], row.preview);
-    } else node.children[3]?.remove();
+      const line = preview ?? doc.createElement('p');
+      text(line, row.preview);
+      if (!preview) node.append(line);
+    } else preview?.remove();
     return node;
   }
   for (const { group, items } of groups) {
@@ -45,8 +47,12 @@ async function listPage(read, topic, group, cursor, preview, limit = 24, kept = 
       throw Error('Unexpected active threads.');
     return { next, rows: answer.items.map(item => {
       if (!item.root_id || typeof item.root_id !== 'string') throw Error('Unexpected thread.');
+      const newest = item.placement?.observed_through;
       return { id: item.root_id, title: item.title || 'Thread', count: item.unread ?? 0, waiting: item.waits,
-        newest: item.placement?.observed_through, ms: item.activity_ms };
+        newest, ms: item.activity_ms, menuTarget: {
+          id: item.root_id, through: newest, aside: item.placement?.aside_revision,
+          kept: !!item.kept, blocked: !Number.isSafeInteger(newest) || newest < 1,
+        } };
     }) };
   }
   const name = open ? 'topic_dossiers' : trash ? 'dossier_trash' : 'dossier_archive';

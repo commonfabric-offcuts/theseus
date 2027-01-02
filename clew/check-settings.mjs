@@ -221,15 +221,15 @@ async function exercise(engine, browser, width, origin, arrive) {
     const tint = async () => {
       const words = page.locator('.message-words > [data-start][data-end]').filter({ hasText: 'June 8' }).first();
       await words.hover();
-      return words.evaluate(el => getComputedStyle(el).backgroundColor);
+      return words.evaluate(el => getComputedStyle(el.parentElement).backgroundImage);
     };
-    if (!phone) assert.equal(await tint(), 'rgba(0, 0, 0, 0)');
+    if (!phone) assert.equal(await tint(), 'none');
     await show();
     await press(button('On'));
     await press(button('Stays'));
     await hide('back');
     assert(Math.abs(await top() - y) < 1);
-    if (!phone) assert.notEqual(await tint(), 'rgba(0, 0, 0, 0)');
+    if (!phone) assert.match(await tint(), /linear-gradient/);
     assert.equal(await find('#clew header.held-header').count(), phone ? 0 : 1);
     assert(await find('.held-topic').evaluate(el => getComputedStyle(el).display !== 'none') === phone);
     await show();

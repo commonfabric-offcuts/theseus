@@ -1,87 +1,213 @@
 import { pieceFailed } from './recovery.mjs';
 import { fileDossierKey } from '../../web/pane-keys.mjs';
 import { rails, threadId } from './menu-targets.mjs';
+import { menuNote } from './menu-recovery.mjs';
 import { reactionChips } from './reaction-chips.mjs';
 
 // Listen immediately and keep the latest view while the menu code loads.
 // Only the current visit and the original target may consume an early press.
-let ready;
-export const loadMenus = () => import('./menus.mjs');
+let ready, retryNumber = 0;
+export function loadMenus() {
+  // A cached failure or stalled module cannot be retried at the same URL.
+  // Resolve against this build's app, never a newer release.
+  if (ready) return Promise.resolve(ready);
+  if (!retryNumber) return import('./menus.mjs');
+  const url = new URL('./menus.mjs', import.meta.url);
+  url.searchParams.set('again', retryNumber);
+  return import(url.href);
+}
 export function mountMenus(page, signal, session, actions) {
   const doc = page.ownerDocument, win = doc.defaultView;
+  page.toggleAttribute('data-inline-rename', Boolean(actions.renamePlace));
   const current = () => !signal.aborted && !session.api.peopleChecking && !page.hidden;
   const initial = reactionChips(doc, session.bootstrap.actor);
-  let live, loading, pending, lit, messages, tools, topics;
-  function mount(module) {
-    ready = module;
-    if (signal.aborted) return;
-    live = module.mountMenus(page, signal, session, actions);
-    if (messages) live.messages(messages, tools);
-    if (topics) live.topics(topics);
-    const press = pending;
-    pending = null;
-    if (current() && !doc.hidden) {
-      if (lit?.isConnected) live.light(lit);
-      if (press) press();
-    }
-    lit = messages = topics = tools = null;
+  let live, loading, pending, lit, messages, tools, topics, point;
+  // Reader notices sit behind the phone panels. Keep action failures visible
+  // above either rail, including when no messages were loaded on this visit.
+  let notice, until;
+  function clearNotice() {
+    win.clearTimeout(until);
+    notice?.remove();
   }
-  let intended;
+  function explain(text) {
+    clearNotice();
+    if (signal.aborted || page.hidden) return;
+    notice ??= doc.createElement('div');
+    notice.className = 'fold-note action-notice';
+    notice.setAttribute('role', 'status');
+    notice.textContent = text;
+    doc.body.append(notice);
+    until = win.setTimeout(clearNotice, 4000);
+  }
+  // The budget starts at the press, even if a speculative import is already
+  // running. Keep no live press after a timeout, only an explicit retry.
+  let opening, deadline, note, returnFocus;
+  function forget() {
+    point = null;
+    win.clearTimeout(opening);
+    win.clearTimeout(deadline);
+    note?.remove();
+    pending?.controller?.abort();
+    if (pending) lit = null;
+    note = pending = returnFocus = null;
+  }
+  function failed() {
+    const press = pending;
+    forget();
+    if (!press?.read) {
+      if (!ready) retryNumber++;
+      loading?.abort();
+      loading = live = null;
+    }
+    if (!press || signal.aborted || page.hidden || doc.hidden) return;
+    const { anchor, point, invoke, retryable, retried, read, keyboard, intended } = press;
+    const retry = retryable && !retried ? () => {
+      returnFocus?.focus({ preventScroll: true });
+      request(anchor, invoke, { point, retryable, retried: true, read, keyboard, intended });
+    } : null;
+    note = menuNote(anchor, point, true, retry, actions.keepDraft);
+    if (retry && keyboard && keyboard === doc.activeElement) {
+      returnFocus = keyboard;
+      note.querySelector('button').focus({ preventScroll: true });
+    }
+  }
+  function request(anchor, invoke, { point, retryable, retried, read, keyboard, intended, expires = win.performance.now() + 5000 } = {}) {
+    forget();
+    if (!current()) return explain('Checking your access. Try again shortly.');
+    if (!anchor.isConnected) return explain('The list changed. Open actions again.');
+    const press = pending = { anchor, invoke, point, retryable, retried, read, keyboard, intended, expires };
+    press.origin = anchor.getBoundingClientRect();
+    const left = expires - win.performance.now();
+    opening = win.setTimeout(() => { note = menuNote(anchor, point, false); }, Math.max(0, left - 4000));
+    deadline = win.setTimeout(failed, Math.max(0, left));
+    if (!read) return start();
+    // Missing thread openers share the original press's budget, retry and
+    // cancellation rules. Never tear down a working menu module on read failure.
+    press.controller = new AbortController();
+    void read(press.controller.signal).then(item => {
+      if (pending !== press) return;
+      if (win.performance.now() >= expires) return failed();
+      forget();
+      if (current() && !doc.hidden) invoke(press, item);
+    }, () => { if (pending === press) failed(); });
+  }
   function start() {
-    if (live || loading || signal.aborted) return;
-    if (ready) return mount(ready);
-    loading = loadMenus().then(mount, () => {
-      if (pending && current()) pieceFailed('Menu', signal, intended);
-      loading = pending = intended = null;
+    if (live || loading || note && !pending || signal.aborted) return;
+    const attempt = loading = new AbortController();
+    function mount(module) {
+      if (loading !== attempt || signal.aborted) return;
+      ready = module;
+      if (pending && win.performance.now() >= pending.expires) return failed();
+      try {
+        const scope = AbortSignal.any([signal, attempt.signal]);
+        live = module.mountMenus(page, scope, session, { ...actions, explain, request });
+        if (messages) live.messages(messages, tools);
+        if (topics) live.topics(topics);
+        if (current() && !doc.hidden && lit?.isConnected && !pending) {
+          live.light(lit);
+          if (point && hover.matches && lit.contains(point.target) &&
+              doc.elementFromPoint(point.clientX, point.clientY) === point.target) live.point(point);
+        }
+      } catch {
+        return failed();
+      }
+      // The main thread may have been busy during mount. A queued timer
+      // alone cannot enforce the deadline before the next paint.
+      const press = pending;
+      if (press && win.performance.now() >= press.expires) return failed();
+      forget();
+      loading = null;
+      if (current() && !doc.hidden) {
+        if (press?.anchor.getClientRects().length && !press.anchor.closest('[hidden], [inert]')) {
+          press.invoke(press);
+        }
+      } else if (press) explain('Checking your access. Try again shortly.');
+      lit = messages = topics = tools = null;
+    }
+    if (ready) mount(ready);
+    else void loadMenus().then(mount, async () => {
+      if (loading !== attempt) return;
+      // Keep the original deadline and cancellation while checking the build.
+      // Only a confirmed change can replace Retry with a return to this view.
+      const press = pending;
+      const updated = press?.intended && await session.updated().catch(() => false);
+      if (loading !== attempt) return;
+      if (!updated || pending !== press || !current() || doc.hidden ||
+          win.performance.now() >= press.expires) return failed();
+      forget();
+      retryNumber++;
+      attempt.abort();
+      loading = null;
+      pieceFailed('Menu', signal, press.intended);
     });
   }
   function open(event, key) {
-    if (live) return live.invoke(event, key);
-    if (!current() || event.defaultPrevented || doc.querySelector('dialog[open]')) return;
+    if (signal.aborted || page.hidden || event.defaultPrevented) return;
     const { target, type, clientX, clientY } = event;
     const rail = target.closest(rails), card = target.closest('.message-card');
-    if (!rail && !card) return;
-    const identity = () => card?.dataset.id ?? rail?.dataset.topicId ?? threadId(rail);
-    intended = { id: identity(), rail: rail?.id, topic: rail?.dataset.topicId, thread: rail?.dataset.threadId };
-    if (intended.topic) {
-      const place = actions.topicPlace(rail);
-      if (!place) return;
-      Object.assign(intended, place);
+    if (!rail && !card || rail?.hasAttribute('data-conversation')) return;
+    clearNotice();
+    if (session.api.peopleChecking) {
+      event.preventDefault();
+      return explain('Checking your access. Try again shortly.');
     }
-    if (key === 'reader' && card) intended.name = 'Reader';
+    if (doc.querySelector('dialog[open]')) {
+      if (rail) {
+        event.preventDefault();
+        explain('A dialog is open. Close it or reload to use actions.');
+      }
+      return;
+    }
+    if (live) return live.invoke(event, key);
+    const identity = () => card?.dataset.id ?? rail?.dataset.topicId ?? threadId(rail);
     const id = identity(), revision = messages?.get(id)?.revision;
-    if (!id) return;
     event.preventDefault();
-    pending = () => {
+    if (!id) return explain('Open the thread first to use its actions.');
+    const intended = { id, rail: rail?.id, topic: rail?.dataset.topicId, thread: rail?.dataset.threadId };
+    if (intended.topic) Object.assign(intended, actions.topicPlace(rail));
+    if (key === 'reader' && card) intended.name = 'Reader';
+    request(rail ?? card, ({ retried, expires }) => {
+      if (!retried && type === 'keydown' && target !== doc.activeElement) return;
       if (!target.isConnected || !page.contains(target) || target.closest('[hidden], [inert]') ||
-          identity() !== id || messages?.get(id)?.revision !== revision ||
-          type === 'keydown' && target !== doc.activeElement) return;
-      live.invoke({ target, type, clientX, clientY, preventDefault() {} }, key);
-    };
-    start();
+          identity() !== id || messages?.get(id)?.revision !== revision) {
+        explain('The list changed. Open actions again.');
+        return;
+      }
+      live.invoke({ target, type, clientX, clientY, expires, retried, preventDefault() {} }, key);
+    }, { point: type === 'contextmenu' ? { x: clientX, y: clientY } : null,
+      keyboard: type === 'keydown' ? target : null, retryable: !key, intended });
   }
   function dismiss() {
     cancelHold();
-    pending = lit = null;
+    clearNotice();
+    forget();
+    lit = null;
     live?.dismiss();
   }
-  // Escape, a different press or a new editing gesture supersedes the request.
-  const forget = () => { pending = null; };
-  for (const type of ['pointerdown', 'keydown', 'input']) doc.addEventListener(type, forget, { signal, capture: true });
   function finish(id, key, source) {
     if (!id || !current()) return;
     const row = actions.threadRows.get(source);
     if (live) return live.finish(id, key, source, row);
     const prior = messages?.get(id);
-    intended = { id };
     const focus = selected();
-    pending = () => {
+    request(source ?? doc.getElementById('messages'), () => {
       if (selected() === focus && (key === 'close-thread' || messages?.get(id) === prior)) live.finish(id, key, source, row);
-    };
-    start();
+    }, { intended: { id } });
   }
   const selected = () => doc.getElementById('messages').dataset.threadId;
-  doc.getElementById('close-thread').addEventListener('click', () => finish(selected(), 'close-thread'), { signal });
+  for (const id of ['close-thread', 'held-close-thread']) {
+    doc.getElementById(id).addEventListener('click', () => finish(selected(), 'close-thread'), { signal });
+  }
+  // Escape, a different press or a new editing gesture supersedes the request.
+  function supersede(event) {
+    if (!pending && !note) return;
+    if (event.key !== 'Escape' && (note?.contains(event.target) || event.key === 'Tab' && !pending)) return;
+    const back = event.key === 'Escape' && note?.contains(event.target) && returnFocus;
+    if (event.key === 'Escape') event.preventDefault();
+    forget();
+    if (back) back.focus({ preventScroll: true });
+  }
+  for (const type of ['pointerdown', 'keydown', 'input']) doc.addEventListener(type, supersede, { signal, capture: true });
   doc.addEventListener('keydown', event => {
     if (event.key !== 'ArrowRight' || !event.metaKey || event.altKey || event.ctrlKey && event.shiftKey ||
         event.defaultPrevented || event.isComposing || event.keyCode === 229 || !current() || doc.querySelector('[role=menu]:not([hidden])') ||
@@ -96,39 +222,56 @@ export function mountMenus(page, signal, session, actions) {
   }, { signal, capture: true });
   const hover = win.matchMedia('(hover: hover) and (pointer: fine)');
   page.addEventListener('pointermove', event => {
-    if (!live && hover.matches && event.pointerType !== 'touch' && !event.buttons) {
-      lit = event.target.closest('.message-card');
-      if (lit) start();
-    }
+    if (live) return;
+    point = null;
+    if (!hover.matches || event.pointerType === 'touch' || event.buttons) return;
+    // A stationary pointer won't send the lazy passage listener a second move.
+    const { target, clientX, clientY, pointerType, shiftKey } = event;
+    const card = target.closest('.message-card');
+    if (card && !pending && !note) point = { target, clientX, clientY, pointerType, shiftKey };
+    const changed = lit !== card;
+    lit = card;
+    if (card && changed && !note) start();
   }, { signal });
-  page.addEventListener('pointerleave', () => { lit = null; }, { signal });
+  const cancelPoint = () => { point = null; };
+  for (const type of ['pointerdown', 'pointercancel', 'focusin', 'keydown']) {
+    doc.addEventListener(type, cancelPoint, { signal, capture: true });
+  }
+  win.addEventListener('blur', cancelPoint, { signal });
+  page.addEventListener('pointerleave', () => { lit = point = null; }, { signal });
   page.addEventListener('focusin', event => {
-    if (!live) {
-      lit = event.target.matches('.message-card') ? event.target : null;
-      if (lit) start();
-    }
+    if (live) return;
+    lit = event.target.matches('.message-card') ? event.target : null;
+    if (lit && !note) start();
   }, { signal });
-  doc.addEventListener('visibilitychange', () => { if (doc.hidden && !live) dismiss(); }, { signal });
-  signal.addEventListener('abort', () => { cancelHold(); pending = lit = null; }, { once: true });
+  // Ignore momentum events if the anchor is stationary. A delayed menu
+  // must never appear at the old pointer position after scrolling away.
+  doc.addEventListener('scroll', event => {
+    if (point && event.target.contains(point.target)) cancelPoint();
+    if (!pending || !event.target.contains(pending.anchor)) return;
+    const { anchor, origin } = pending;
+    const rect = anchor.getBoundingClientRect();
+    if (rect.left !== origin.left || rect.top !== origin.top) forget();
+  }, { signal, capture: true });
+  win.addEventListener('resize', forget, { signal });
+  doc.addEventListener('visibilitychange', () => { if (doc.hidden) dismiss(); }, { signal });
+  signal.addEventListener('abort', () => { cancelHold(); clearNotice(); forget(); loading = lit = null; }, { once: true });
   page.addEventListener('click', event => {
     if (live || event.defaultPrevented || !current()) return;
     const chip = event.target.closest('.message-reactions button');
     if (!chip || chip.getAttribute('aria-disabled') === 'true') return;
     const card = chip.closest('.message-card'), id = card.dataset.id;
-    intended = { id };
     const item = messages?.get(id), pressed = chip.getAttribute('aria-pressed'), emoji = chip.dataset.emoji;
     if (!item) return;
     event.preventDefault();
-    pending = () => {
+    request(card, () => {
       const next = messages?.get(id);
       if (next?.revision === item.revision && next.reactions?.version === item.reactions?.version &&
           chip.isConnected && page.contains(chip) && card.dataset.id === id && chip.dataset.emoji === emoji &&
           chip.getAttribute('aria-pressed') === pressed && !chip.closest('[hidden], [inert]')) chip.click();
-    };
-    start();
+    }, { intended: { id } });
   }, { signal });
   const narrow = win.matchMedia('(max-width: 760px)');
-  const desktop = win.matchMedia('(min-width: 1200px)');
   let hold, held;
   function cancelHold() {
     if (hold) win.clearTimeout(hold.timer);
@@ -138,10 +281,10 @@ export function mountMenus(page, signal, session, actions) {
     cancelHold();
     held = null;
     const row = event.target.closest(rails);
-    if (!narrow.matches || !row || row.id === 'thread-title' || row.id === 'window-actions' || !event.isPrimary || event.button) return;
+    if (!narrow.matches || !row || row.matches('button, .thread-title-button') || !event.isPrimary || event.button) return;
     const timer = win.setTimeout(() => {
       cancelHold();
-      if (!current() || !row.isConnected || !narrow.matches) return;
+      if (!row.isConnected || !narrow.matches) return;
       held = row;
       open(event);
     }, 460);
@@ -160,12 +303,10 @@ export function mountMenus(page, signal, session, actions) {
     }
     if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     const rail = event.target.closest(rails);
-    if (rail?.id === 'held-more' || rail?.id === 'window-actions') return open(event);
-    if (!rail || !event.detail || (narrow.matches && rail.id !== 'thread-title')) return;
-    // The open topic reserves the last 18px of its label for the menu.
-    const inline = desktop.matches && rail.matches('#outline [aria-current]:not([data-conversation])');
-    const right = (inline ? rail.firstChild : rail).getBoundingClientRect().right;
-    if (event.clientX >= right - (rail.id === 'thread-title' ? 44 : 18) && event.clientX < right) open(event);
+    if (rail?.matches('[data-thread-choice]')) return open(event, rail.dataset.threadChoice);
+    if (rail?.matches('#thread-more, #held-more, #window-actions')) return open(event);
+    if (!rail || !event.detail) return;
+    if (event.target.closest('.rail-actions')) return open(event);
   }, { signal, capture: true });
   // WebKit selects the word under a secondary press before contextmenu.
   // Respect an earlier selection, and leave native link and text tools alone.
@@ -178,17 +319,16 @@ export function mountMenus(page, signal, session, actions) {
     cancelHold();
     const picked = secondary === event.target;
     secondary = null;
-    if (!picked && doc.getSelection()?.isCollapsed === false || event.target.closest('input, textarea, select, [contenteditable], .message-words a, .message-link, .md-code, .md-pre')) return;
+    if (!picked && doc.getSelection()?.isCollapsed === false && !event.target.closest(rails) || event.target.closest('input, textarea, select, [contenteditable], .message-words a, .message-link, .md-code, .md-pre')) return;
     open(event);
     if (picked && event.defaultPrevented) doc.getSelection()?.removeAllRanges();
   }, { signal });
   page.addEventListener('keydown', event => {
     if (event.defaultPrevented || event.repeat || event.isComposing || event.keyCode === 229 ||
-        event.metaKey || event.ctrlKey || doc.getSelection()?.isCollapsed === false) return;
+        event.metaKey || event.ctrlKey || !event.target.matches(rails) && doc.getSelection()?.isCollapsed === false) return;
     const node = event.target;
     if (!node.matches(rails + ', .message-actions, .message-card') || node !== doc.activeElement) return;
     if (!event.altKey && (event.key === 'ContextMenu' || event.shiftKey && event.key === 'F10')) return open(event);
-    if (node.id === 'thread-title' && (event.key === 'Enter' || event.key === ' ')) return open(event);
     if (!node.matches('.message-card') || event.shiftKey) return;
     if (fileDossierKey(event)) return open(event, 'wiki');
     if (event.altKey) return;
@@ -199,16 +339,14 @@ export function mountMenus(page, signal, session, actions) {
     if (live || event.key !== 'Tab' || event.shiftKey || event.defaultPrevented || !current() ||
         !event.target.matches('.message-card')) return;
     const card = event.target, id = card.dataset.id;
-    intended = { id };
     event.preventDefault();
-    pending = () => {
+    request(card, () => {
       if (doc.activeElement !== card || card.dataset.id !== id) return;
       live.light(card);
       card.querySelector('.message-bar button:enabled')?.focus();
-    };
-    start();
+    }, { intended: { id } });
   }, { signal });
-  if (ready) mount(ready);
+  if (ready) start();
   return {
     start, dismiss,
     resume(piece, row) {
@@ -223,7 +361,7 @@ export function mountMenus(page, signal, session, actions) {
         } else live.invoke({ target, type: 'keydown', preventDefault() {} });
       };
       if (live) show();
-      else { intended = piece; pending = show; start(); }
+      else request(target, show, { intended: piece, retryable: true });
     },
     more(event, card) {
       if (live) return live.more(event, card);
@@ -231,19 +369,23 @@ export function mountMenus(page, signal, session, actions) {
       const { target, currentTarget, type, clientX, clientY } = event;
       const id = card.dataset.id, revision = messages?.get(id)?.revision;
       event.preventDefault();
-      intended = { id };
-      pending = () => {
+      request(currentTarget, () => {
         if (currentTarget.isConnected && card.isConnected && card.dataset.id === id &&
             messages?.get(id)?.revision === revision) {
           live.more({ target, currentTarget, type, clientX, clientY, preventDefault() {} }, card);
         }
-      };
-      start();
+      }, { retryable: true, intended: { id } });
     },
     get open() { return !!pending || !!live?.open; },
-    light(card) {
-      if (live) live.light(card);
-      else { lit = card; if (card) start(); }
+    light(card, tapped) {
+      if (live) return live.light(card);
+      lit = card;
+      if (tapped) {
+        const id = card.dataset.id, revision = messages?.get(id)?.revision;
+        request(card, () => {
+          if (card.dataset.id === id && messages?.get(id)?.revision === revision) live.light(card);
+        }, { retryable: true, intended: { id } });
+      }
     },
     controls(card, item) {
       if (live) live.controls(card, item);

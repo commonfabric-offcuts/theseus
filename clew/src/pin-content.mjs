@@ -1,10 +1,12 @@
+import { handOffLinks } from './full-app-links.mjs';
 import { mayAskForUpdate } from '../../web/cover-refresh.mjs';
 import { literalHTMLNodes } from '../../web/interactive-html.mjs';
 import { editMark, messageDetails } from './message-details.mjs';
 import { editCaption } from './cards.mjs';
 import { timeNode } from '../../web/times.mjs';
-import { formatNodes, formatWords } from '../../web/message-format.mjs';
+import { formatNodes, formatWords, sliceFormattedText } from '../../web/message-format.mjs';
 import { releaseChart } from '../../web/release-chart.mjs';
+import { markTableCells } from './tables.mjs';
 
 export const attachmentPin = kind => kind === 'picture' || kind === 'file';
 
@@ -79,6 +81,48 @@ async function attachmentContent(doc, pin, api, instance, alive, signal) {
   return { nodes: [button, status] };
 }
 
+// A quoted message can itself be the whole pin. Only omit a preface
+// when another passage supplies the text, including in Show changes.
+const hasPreface = nodes => nodes[0]?.classList?.contains('md-quote') &&
+  nodes.slice(1).some(node => node.textContent.trim());
+
+// Core takes a 512-character excerpt before dropping the quote, so
+// even a short summary can be clipped or just the fallback “Message”.
+// Only the opening line can complete it, never a later correction.
+function messageTitle(content, summary) {
+  const quoted = hasPreface(content);
+  if (quoted) content.shift();
+  const first = content[0];
+  if (!first?.matches?.('.md-p, .md-heading')) return;
+  const text = first.textContent.trim();
+  const line = text.split('\n', 1)[0].trim().replace(/\s+/g, ' ');
+  // Core strips Markdown marks before truncating, even a literal tilde
+  // in an ETA. Compare that form but show the original rendered line.
+  if (!line || !summary) return;
+  // A quote can leave only part of a Markdown heading marker in the
+  // excerpt. The first rendered heading is already an explicit title.
+  const clipped = quoted && (summary === 'Message' || first.classList.contains('md-heading'));
+  if (!clipped && !line.startsWith(summary)) {
+    const plain = line.replace(/[`*~]/g, '')
+      .replace(/(?<![\p{L}\p{N}_])_+|(?<!_)_+(?![\p{L}\p{N}_])/gu, '');
+    if (!plain.trim().replace(/\s+/g, ' ').startsWith(summary)) return;
+  }
+  // A plain title cannot replace a working link. If the paragraph
+  // continues, cut only at a literal newline and keep the source offsets.
+  if (!first.querySelector('a')) {
+    if (!text.includes('\n')) content.shift();
+    else {
+      const end = [...first.childNodes].find(node => node.textContent.includes('\n'));
+      const tail = end?.nodeType === 3 && sliceFormattedText(first.ownerDocument, end, end.data.indexOf('\n') + 1);
+      if (tail) {
+        while (first.firstChild !== end) first.firstChild.remove();
+        end.replaceWith(tail);
+      }
+    }
+  }
+  return line;
+}
+
 const prose = (doc, words) => formatNodes(words, { doc, interactiveHTML: true });
 function coverChart(source, doc, asks) {
   // Use the original chart styles without applying today's page stylesheet to Clew.
@@ -126,7 +170,8 @@ export async function pinContent({ doc, pin, topicId, workspaceId, session, read
       row.textContent = fact.words || fact.value || fact.subject || '';
       if (row.textContent) list.append(row);
     }
-    return { nodes: list.childNodes.length ? [list] : [doc.createTextNode(next_cursor ? 'Open wiki for facts.' : 'No facts yet.')] };
+    return { version: JSON.stringify([items.map(f => f.words || f.value || f.subject), Boolean(next_cursor)]),
+      nodes: list.childNodes.length ? [list] : [doc.createTextNode(next_cursor ? 'Open wiki for facts.' : 'No facts yet.')] };
   }
 
   const single = pin.kind !== 'dossier', id = pin.kind === 'cover' ? pin.root_id : pin.id;
@@ -135,20 +180,24 @@ export async function pinContent({ doc, pin, topicId, workspaceId, session, read
   if (!Array.isArray(view.items) || view.topic_id != null && view.topic_id !== topicId) throw Error('This thread is unavailable.');
   const items = view.items.filter(item => visibleMessage(item, topicId) &&
     item.stack_position?.root_id === pin.root_id && (!single || item.id === id));
-  if (!items.length) throw Error('This pin is no longer readable.');
+  // A confirmed empty view retires the old words. A failed request
+  // still throws above and leaves the previous, usable body in place.
+  const unavailable = () => ({ nodes: [doc.createTextNode('This pin is no longer readable.')], version: 'unavailable' });
+  if (!items.length) return unavailable();
   const head = items.find(item => item.id === id);
   if (pin.kind === 'cover') {
     const position = head?.stack_position;
     const cover = position?.cover ?? head?.acts?.cover;
     const revision = position?.cover_revision ?? head?.acts?.cover_revision;
-    if (!cover) throw Error('This cover is unavailable.');
+    if (!cover) return unavailable();
     const nodes = coverWords(doc, cover.stands ?? '', cover);
     for (const section of cover.sections ?? []) nodes.push(...coverWords(doc, section.text ?? '', cover));
     const writer = cover.writer ?? cover.by;
     const update = pin.agent_writer === writer && writer !== bootstrap.actor ? { ...cover, root_id: id, revision } : null;
-    return { nodes, update };
+    return { nodes, update, version: revision };
   }
-  const nodes = [];
+  const nodes = [], versions = [];
+  let hasFiles = false, fullTitle;
   for (const item of items) {
     const source = item.preview ? await read('source', { kind: 'message', id: item.id }) : item;
     if (!alive()) return null;
@@ -157,10 +206,7 @@ export async function pinContent({ doc, pin, topicId, workspaceId, session, read
     const words = doc.createElement('div');
     words.className = 'pin-words';
     const content = prose(doc, source.body ?? '');
-    if (pin.kind === 'message') {
-      const first = content.findIndex(node => node.classList?.contains('md-p'));
-      if (first >= 0 && content[first].textContent.trim() === pin.title) content.splice(first, 1);
-    }
+    if (pin.kind === 'message') fullTitle = messageTitle(content, pin.title);
     const message = { ...item, ...source, id: item.id };
     const body = doc.createElement('div');
     body.append(...content);
@@ -172,14 +218,21 @@ export async function pinContent({ doc, pin, topicId, workspaceId, session, read
       const stamp = timeNode(item.sent_ms, doc);
       words.append(stamp);
       editMark(stamp, message, show => {
-        if (show) formatWords(body, message.body, { struck: message.struck });
-        else body.replaceChildren(...content);
+        if (show) {
+          formatWords(body, message.body, { struck: message.struck });
+          markTableCells(body);
+          if (pin.kind === 'message' && hasPreface([...body.childNodes])) body.firstChild.remove();
+          handOffLinks(body);
+        } else body.replaceChildren(...content);
       }, caption);
       if (caption) stamp.remove();
     }
     words.append(body);
     messageDetails(words, message, session);
+    if (message.attachments?.length) hasFiles = true;
+    versions.push([item.id, item.revision, item.edited_ms, item.struck, message.attachments, message.unavailable_file_ids]);
     nodes.push(words);
   }
-  return { nodes, update: pin.kind === 'message' && mayAskForUpdate(head, bootstrap.actor) ? head : null };
+  return { nodes, version: JSON.stringify(versions), hasFiles, fullTitle,
+    update: pin.kind === 'message' && mayAskForUpdate(head, bootstrap.actor) ? head : null };
 }
