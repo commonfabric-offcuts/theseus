@@ -185,6 +185,10 @@ def _usage(value):
     return counts
 
 
+# A renewal must commit even when only the lease changed.
+_LEASE_ONLY = object()
+
+
 class Runner:
     def _effect(self, guard, action, *, content_unchanged=False, prepare=None):
         from .store import _connect
@@ -213,7 +217,7 @@ class Runner:
             result, changed = action(db, now, prepared) if prepare is not None else action(db, now)
             if changed:
                 # What is red may have changed with this act (health.py).
-                self._health_commit(db, now, content_unchanged=content_unchanged)
+                self._health_commit(db, now, content_unchanged=content_unchanged or changed is _LEASE_ONLY)
                 guard.verify()
                 commit_started = True
                 journal.commit(db, self.path)
@@ -313,14 +317,17 @@ class Runner:
             claim = db.execute("SELECT claim_until_ms FROM recipient_schedule INDEXED BY active_claim_end WHERE claim_token IS NOT NULL ORDER BY claim_until_ms DESC LIMIT 1").fetchone()
             if claim and claim[0] > until:
                 raise RunnerError("LEASE_TOO_SHORT", "The singleton must outlast every outstanding claim", retryable=True)
+            before = db.total_changes
             day_cover_history.prune(self, db, prune_plan)
-            db.execute("UPDATE runner_state SET lease_until_ms=? WHERE id=1", (until,))
+            lease = db.execute("UPDATE runner_state SET lease_until_ms=? WHERE id=1", (until,))
             self._tick_audit_handoffs(db, now)
             wiki_cadence.tick(self, db, now)
             action_schedules.tick(self, db, now)
             pulse_cadence.tick(self, db, now)
             self._tick_day_cover(db, now, refused, runner=state)
-            return {"status": "renewed", "lease_until_ms": until}, True
+            # Include pruning and every tick. Health can still post a due notice.
+            lease_only = lease.rowcount == 1 and db.total_changes == before + 1
+            return {"status": "renewed", "lease_until_ms": until}, _LEASE_ONLY if lease_only else True
         if getattr(self, "_day_cover_pruning", False):
             return self._effect(guard, action, prepare=lambda: day_cover_history.prepare(self, guard, runner_token))
         return self._effect(guard, action)
