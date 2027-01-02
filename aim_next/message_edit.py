@@ -138,12 +138,13 @@ EDIT_SESSION_OCCUPIED = ("SELECT EXISTS (SELECT 1 FROM message_edit_sessions WHE
 # run's random nonce; commands and open_media run with none. marks maps each token number this run handed out to the
 # (message_id, revision) whose words follow it.
 class Reading:
-    __slots__ = ("agent", "started_ms", "held", "nonce", "marks", "marking", "clock_used")
+    __slots__ = ("agent", "started_ms", "held", "nonce", "marks", "marking", "clock_used", "opening_ids")
 
     def __init__(self, agent, now, held, nonce, marking=True):
         self.agent, self.started_ms, self.held = agent, now, held
         self.nonce, self.marks, self.marking = nonce, {}, marking
         self.clock_used = False
+        self.opening_ids = None
 
     @property
     def now(self):
