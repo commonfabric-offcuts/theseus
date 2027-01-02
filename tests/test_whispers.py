@@ -1329,7 +1329,12 @@ MESSAGE_READS = {
     "aim_next/search_index.py": ("the derived internal index uses current message facts inside the write transaction; only the search view may return its words", 6),
     "aim_next/changes.py": ("bounded topic-id lookup only for message ids from this reader's private mark/source-cover changes; returns no words, and projected topic rows additionally require a named authorized workspace and current topic access. New delivery hints require recipient, VISIBLE and current topic access. No message id or text returned", 2),
     "aim_next/current_rule.py": ("source metadata after _message_access, selecting private_to and outcome only to refuse private or cross-outcome policy sources; current public words are read through the existing source guard afterward", 1),
-    "aim_next/cover_refresh.py": ("first-cover recipient lookup follows _acted_message and current-root admission, then walks only requester-visible MEMBERS and reads the last agent reply's author; candidate enabled/access/root checks remain; the existing completion lookup follows the guarded changed-write path and reads only immutable message metadata", 2),
+    "aim_next/cover_refresh.py": ("After _acted_message and root checks, _refresh_recipient reads the last agent reply's "
+                                  "author from requester-visible MEMBERS and checks recipient access and root. "
+                                  "_complete_refresh reads immutable metadata after a guarded edit or cover write. "
+                                  "_current_request joins only message metadata. Completion checks the recipient and "
+                                  "_acted_message, pickup uses _request_readable, and turn cleanup uses saved request "
+                                  "IDs and a matching attempt ID.", 3),
     "aim_next/drafts.py": ("The prior reply and unsent checks match the exact send operation of an actor-owned "
                            "submission. No other writer's drafts are exposed.", 3),
     "aim_next/removal.py": ("Horizons and exposure tracking stay internal. _editable checks the author's message. "

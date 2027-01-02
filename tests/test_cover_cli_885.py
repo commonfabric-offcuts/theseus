@@ -7,8 +7,10 @@ from pathlib import Path
 import sqlite3
 import subprocess
 import sys
+import time
 import uuid
 
+from aim_next.cover_refresh import QUIET_MS
 from aim_next.profile import write_profile
 from aim_next.cover_values import COVER_SECTIONS
 from reader_fixture import ReaderCase
@@ -64,18 +66,21 @@ class CoverCLI885Case(ReaderCase):
         # historical act in this disposable store; no migration is claimed here.
         request = self.committed(self.command("message.post", {"body": "Legacy refresh request"},
             target={"topic_id": "t1"}))["message_id"]
+        # A quiet request would be replaced. Keep this one inside the coalescing window.
+        asked_ms = time.time_ns() // 1_000_000
         legacy = {"state": "pending", "operation_id": "legacy-refresh", "by": "owner",
                   "observed_revision": 1, "recipient": "agent-b", "request_message_id": request,
-                  "at_ms": 1, "completed_revision": None}
+                  "at_ms": asked_ms, "completed_revision": None}
         with sqlite3.connect(str(self.path)) as db:
             db.execute("INSERT INTO message_acts(kind,message_id,topic_id,seq,owner,actor_id,value,at_ms,revision) "
-                       "SELECT 'cover_refresh',id,topic_id,seq,'','owner',?,1,1 FROM messages WHERE id=?",
-                       (json.dumps(legacy), self.root))
-        self.assertEqual(self.refresh(), legacy)
+                       "SELECT 'cover_refresh',id,topic_id,seq,'','owner',?,?,1 FROM messages WHERE id=?",
+                       (json.dumps(legacy), asked_ms, self.root))
+        expected = dict(legacy, phase="asked", quiet_at_ms=asked_ms + QUIET_MS)
+        self.assertEqual(self.refresh(), expected)
         self.assertIn("cover refresh pending: agent-b (request %s, observed revision 1)" % request, self.cli())
         self.assertIn("awaiting a new cover from agent-b (request %s, observed revision 1)" % request,
                       self.cli("--refresh", "--operation", "coalesce-legacy"))
-        self.assertEqual(self.refresh(), legacy)
+        self.assertEqual(self.refresh(), expected)
         self.assertEqual(self.sql("SELECT count(*) FROM refresh_requests"), [(0,)])
 
     def test_refresh_prints_committed_request_and_retry_keeps_it(self):
