@@ -39,6 +39,11 @@ def main():
     os.umask(0o077)
     while True:
         with running(checkout, scratch, list(placeholders())) as (server, board):
+            # Keep a real waiting count while the reader works in another topic.
+            board.command("message.post", {
+                "body": "Can we reopen the trail?", "intent": "ask", "addressees": ["reader"],
+                "divergence_reason": "Independent trail question",
+            }, {"topic_id": "trail"}, actor="owner")
             print(json.dumps({"origin": server.origin, "instance": board.instance,
                               "message": populate(board)}), flush=True)
             if sys.stdin.readline().strip() != "fresh":

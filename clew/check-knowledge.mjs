@@ -32,6 +32,12 @@ async function exercise(browser, width, { origin, instance, message }) {
     if (path === '/api/view') reads.push(request.postDataJSON().name);
   });
   const panel = page.locator('#knowledge');
+  const forYou = page.locator('#for-you');
+  const badge = async () => {
+    await page.locator('#for-you[data-waiting]').waitFor();
+    assert.equal((await page.locator('#for-you-waiting').textContent()).trim(), '1');
+    return forYou.boundingBox();
+  };
   const press = name => panel.getByRole('button', { name, exact: true }).click();
   const draft = page.locator('#reply[data-journal=ready] textarea');
   const tab = page.locator('#topic-views [data-knowledge]');
@@ -89,8 +95,10 @@ async function exercise(browser, width, { origin, instance, message }) {
     await row.waitFor();
     assert.match(await row.innerText(), /40%/);
     assert.deepEqual(await positions(), feedTabs, 'Knowledge moved the shared tabs');
+    const home = await badge();
     await panel.getByText('Loading links…', { exact: true }).waitFor();
     await press('New page');
+    assert(await forYou.isHidden(), 'For you covers the page form');
     const read = page.waitForResponse(response => new URL(response.url()).pathname === '/api/view' &&
       response.request().postDataJSON().name === 'topic_links');
     links.resolve();
@@ -99,6 +107,7 @@ async function exercise(browser, width, { origin, instance, message }) {
     await press('Cancel');
     await panel.locator('.kl a[href="https://example.org/preview/garden"]').waitFor();
     assert.equal(await page.evaluate(() => document.activeElement.textContent), 'New page');
+    assert.deepEqual(await badge(), home);
     await capture('cancel');
     const titleTop = await panel.locator('h1').evaluate(el => el.getBoundingClientRect().top);
     const scrolled = await panel.evaluate(el => { el.scrollTop = 400; return el.scrollTop; });
@@ -112,6 +121,29 @@ async function exercise(browser, width, { origin, instance, message }) {
     await query.fill('check the posts');
     await row.click();
     assert.equal(await panel.locator('button.wkf time').count(), 2);
+    // A short phone viewport puts the waiting count directly over Cancel.
+    const ask = panel.locator('[data-key=add-Ask]');
+    await ask.click();
+    const cancel = panel.getByRole('button', { name: 'Cancel', exact: true });
+    await cancel.waitFor();
+    assert(await forYou.isHidden(), 'For you covers the Ask form');
+    await capture('ask');
+    if (phone) {
+      await page.setViewportSize({ width, height: 500 });
+      await capture('ask-short');
+      assert(await forYou.isHidden(), 'For you covers Cancel in a short viewport');
+      const { x, y, width: w, height: h } = await cancel.boundingBox();
+      assert(x >= 0 && x + w <= width && y >= 0 && y + h <= 500, 'Cancel is outside the viewport');
+      await page.touchscreen.tap(x + w / 2, y + h / 2);
+      await ask.waitFor();
+      await page.setViewportSize({ width, height: 844 });
+    } else await cancel.click();
+    assert.deepEqual(await badge(), home);
+    await capture('ask-cancel');
+    await panel.locator('[data-key=add-Fact]').click();
+    assert(await forYou.isHidden(), 'For you covers the fact form');
+    await page.keyboard.press('Escape');
+    assert.deepEqual(await badge(), home);
     const stamp = panel.locator('button.wkf time').first();
     assert.equal(await stamp.innerText(), 'Today');
     const leftOfField = await stamp.evaluate(el => el.getBoundingClientRect().left <
@@ -142,11 +174,14 @@ async function exercise(browser, width, { origin, instance, message }) {
     if (!phone) assert(Math.abs(bounds.action - bounds.top) < 10);
     await capture('check');
     await press('Check earlier change');
+    assert(await forYou.isHidden(), 'For you covers Retry');
     await back();
     await tab.click();
+    assert.deepEqual(await badge(), home);
     await press('Check earlier change');
     await press('Retry');
     await panel.locator('.kp a').filter({ hasText: 'Spare lumber' }).waitFor();
+    assert.deepEqual(await badge(), home);
     assert.equal(writes.length, 2);
     assert.deepEqual(writes[1], writes[0]);
     assert.equal(await check.count(), 0);
@@ -172,6 +207,7 @@ async function exercise(browser, width, { origin, instance, message }) {
     await page.waitForURL(url => url.searchParams.get('message') === message);
     await page.locator('.message-card[data-id="' + message + '"]').waitFor();
     await panel.waitFor({ state: 'hidden' });
+    assert.match(await page.locator('meta[name=viewport]').getAttribute('content'), /(?:^|,)\s*viewport-fit=cover(?:,|$)/);
     assert.deepEqual(errors, []);
     console.log(JSON.stringify({ engine: browser.browserType().name(), width, source: message, saved: 1 }));
   } finally { await page.close(); }
