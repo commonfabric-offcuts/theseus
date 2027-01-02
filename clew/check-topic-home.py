@@ -45,7 +45,7 @@ def seed(board):
     quiet_sent = board.post("quiet", "Order the hose fitting", actor="reader", addressees=["worker"])
     with patch("aim_next.conversation._now_ms", return_value=int(time.time() * 1000) - 21 * 60 * 1000):
         quiet = board.post("quiet", "Check the irrigation timer", actor="reader", addressees=["worker"])
-    only = board.topic("settle")
+    only = board.topic("settle", actor="reader")
     make_ask(board, "settle", "Confirm the workshop time", "Which day?", ("Friday", "Saturday"), thread=only)
     board.topic("schedule")
     other_table = board.post("schedule", "Review the roster")
