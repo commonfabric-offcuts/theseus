@@ -498,7 +498,7 @@ class Covers(VisualParts, CoverRuns):
                 yield row
 
     def _waiting_dossiers(self, db, actor, *, topic_id=None, workspace_id=None, topics=None, public_only=False,
-                          ask_authors=None, asks_only=False, snoozed=None, batch=None):
+                          ask_authors=None, asks_only=False, snoozed=None, batch=None, include_snoozed=False):
         """One current dossier per root, with sources by author and a shared category."""
         if topic_id is not None:
             topics = [topic_id]
@@ -508,7 +508,7 @@ class Covers(VisualParts, CoverRuns):
             snoozed = snoozes.read(db, actor).active
         outcome_topics = topics is not None and workspace_id is not None
         ancestry = batch.roots if batch else StackRoots(db, actor)
-        visibility = batch.visibility if batch else VisibleWaitDossiers(db, actor, ancestry)
+        visibility = batch.visibility if batch else VisibleWaitDossiers(db, actor, ancestry, include_snoozed=include_snoozed)
         asks_only = asks_only or ask_authors is not None
         rows = {row["message_id"]: row for row in self._pending_cover_waits(
             db, actor, workspace_id=workspace_id, topics=topics, roots=ancestry, asks_only=asks_only)}

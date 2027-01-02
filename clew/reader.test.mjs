@@ -317,6 +317,59 @@ test('a sparse opening keeps all six attention previews between the root and las
   assert.deepEqual([...views.messages.keys()], items.map(m => m.id));
 });
 
+test('a quiet boundary can change hands without a commit and still rejects an older read', async () => {
+  const sent = { root_id: 'id-1', hands: 'theirs', sign: 'received', message_id: 'id-1', agent_count: 0,
+    who: null, since: 100, reason: null };
+  const quiet = { ...sent, hands: 'yours', sign: 'no_answer_yet', reason: 'no_answer' };
+  const reads = [[4, sent], [4, quiet], [3, sent]];
+  const { refresh, painted } = setup(async () => {
+    const [commit, hand] = reads.shift();
+    const result = opening(commit);
+    result.feed.dossiers = [hand];
+    return result;
+  });
+  await refresh();
+  await refresh(true);
+  await refresh(true);
+  assert.deepEqual(painted.map(update => update.views.threadHands.get('id-1').hands), ['theirs', 'yours']);
+});
+
+test('renewal and Retry still confirm a failed quiet check when neither cursor moved', async () => {
+  for (const renewal of [true, false]) {
+    let reads = 0;
+    const api = { view: (_name, { cursor }) => changes(cursor, []) };
+    const { refresh, painted } = setup(async () => {
+      if (++reads === 2) throw Object.assign(Error('missed'), { renewal: Promise.resolve(renewal) });
+      return opening();
+    }, { api });
+    await refresh();
+    if (renewal) await refresh(true);
+    else {
+      await assert.rejects(refresh(true), /missed/);
+      await refresh();
+    }
+    assert.equal(reads, 3);
+    assert.equal(painted.length, 2);
+    await refresh();
+    assert.equal(reads, 3);
+  }
+});
+
+test('a deadline queued as the tab hides stays due for the next visible pass', async () => {
+  let visible = true, reads = 0;
+  const api = { view: (_name, { cursor }) => changes(cursor, []) };
+  const { refresh, painted } = setup(async () => { reads++; return opening(); }, { api, visible: () => visible });
+  await refresh();
+  visible = false;
+  await refresh(true);
+  await refresh();
+  assert.equal(reads, 1);
+  visible = true;
+  await refresh();
+  assert.equal(reads, 2);
+  assert.equal(painted.length, 2);
+});
+
 test('private pin hits, including unloaded edits and workspace pages, do not reopen the chat', async () => {
   const hits = [];
   let seq = 4;

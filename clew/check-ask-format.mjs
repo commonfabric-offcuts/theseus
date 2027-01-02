@@ -118,6 +118,10 @@ async function inspect(browser, width, { origin, instance }, { message, options 
     await page.locator('#team-list').waitFor({ state: 'hidden' });
     await press(page.locator('#for-you'));
     const row = page.locator('#for-you-dialog [data-message="' + message + '"] .clew-ask');
+    const slot = page.locator('#for-you-dialog article[data-message="' + message + '"]').locator('..');
+    await slot.waitFor();
+    const line = slot.locator('.for-you-line-button');
+    if (await line.isVisible()) await press(line);
     const choices = await cardCheck('for-you', row);
     await press(choices.nth(options.length === 4 ? 2 : 1));
     await row.waitFor({ state: 'detached' });

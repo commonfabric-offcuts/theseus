@@ -146,8 +146,12 @@ def ask_rows(db, reader, ask_id, waiting_on):
 def cover_wait_actions(db, reader, wait):
     if not wait.get("ask_id") or not (wait.get("options") or wait.get("default")):
         return {}
+    # A historical manual wait can link to a message without carrying an
+    # answerable question. Never infer a choice or a recipient from the link.
+    if not {"actor_id", "revision", "options"} <= wait.keys():
+        return {}
     ask = _public_message(db, reader, wait["ask_id"])
-    return _actions(db, reader, ask, wait) if ask is not None else {}
+    return _actions(db, reader, ask, wait) if ask is not None and ask["intent"] == "ask" else {}
 
 
 def cover_answer_links(db, roots):

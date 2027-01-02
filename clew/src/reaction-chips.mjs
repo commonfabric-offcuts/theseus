@@ -26,7 +26,7 @@ export function reactionChips(doc, viewer, pending = new Map()) {
     if (!line) {
       line = doc.createElement('div');
       line.className = 'message-reactions';
-      card.append(line);
+      card.insertBefore(line, card.querySelector('.message-handoff'));
     }
     const old = new Map(Array.from(line.children, node => [node.dataset.emoji, node]));
     for (const [emoji, group] of rows) {
