@@ -113,6 +113,11 @@ async function exercise(browser, origin, width, post, mode) {
       await find(board + ' [data-thread-id="' + data.long + '"].fresh').waitFor();
       const askWeight = () => long.locator('span').evaluate(node => getComputedStyle(node).fontWeight);
       assert.equal(await askWeight(), '650');
+      const heldTitle = () => long.evaluate(node => [
+        node.dataset.held, getComputedStyle(node.firstChild).color, node.getBoundingClientRect().height,
+      ]);
+      const unreadTitle = await heldTitle();
+      assert.equal(unreadTitle[0], 'ask');
       assert.equal(await long.locator('strong').textContent(), '');
       assert.deepEqual(await countSlots(), []);
       assert.equal((await target.boundingBox()).y, y);
@@ -128,7 +133,8 @@ async function exercise(browser, origin, width, post, mode) {
       await post('reply');
       await page.waitForFunction(() => document.querySelector('#messages .new-line span')?.textContent === '3 new');
       await find(board + ' [data-thread-id="' + data.long + '"]:not(.fresh)').waitFor();
-      assert.equal(await askWeight(), '650');
+      assert.equal(await askWeight(), '400');
+      assert.deepEqual(await heldTitle(), unreadTitle);
       assert.equal(await long.locator('strong').textContent(), '');
       assert.deepEqual(await countSlots(), []);
       assert(await target.evaluate((node, phone) => node.matches(phone ? ':focus' : ':hover'), phone));

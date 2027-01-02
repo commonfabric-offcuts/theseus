@@ -185,7 +185,12 @@
   background: var(--hover);
   color: var(--ink);
 }
-#people .fresh, #outline a.fresh, #outline [data-folder] small, #outline [aria-current], #current-thread { color: var(--ink); font-weight: 650; }
+/* A waiting Ask also sets .fresh, even after the topic has been read. */
+#people .fresh, #outline a.fresh, #outline [aria-current], #current-thread { color: var(--ink); }
+#outline [data-folder] small:not(.ask) { color: var(--ink); font-weight: 400; }
+#people .fresh, #outline a.fresh:not([data-unread="0"]), #outline [data-folder].fresh small:not(.ask) {
+  font-weight: 650;
+}
 #outline [aria-current] { min-height: 40px; font-size: 17px; letter-spacing: -.02em; }
 #outline [aria-current] small { display: none; }
 #topic-connector, #held-connector {
@@ -237,7 +242,7 @@
 #threads strong, #topic-list strong {
   grid-column: 1;
   font-size: 13px;
-  font-weight: 600;
+  font-weight: 400;
   color: var(--ink);
   line-height: 18px;
 }
@@ -256,6 +261,7 @@
   color: var(--read);
 }
 #threads .fresh, #topic-list .fresh { color: var(--ink); font-weight: 650; }
+#threads .fresh strong, #topic-list .fresh strong { font-weight: 650; }
 #more-topics, .panel-back, .clew-phone-nav > button {
   border: none;
   background: none;
@@ -436,7 +442,7 @@
   text-overflow: ellipsis;
 }
 #all-threads span { grid-row: 1; }
-#all-threads strong { grid-column: 3; grid-row: 1; font-size: 13px; font-weight: 600; }
+#all-threads strong { grid-column: 3; grid-row: 1; font-size: 13px; font-weight: 400; color: var(--ink); }
 #all-threads strong:empty { display: none; }
 .thread-flags {
   grid-column: 1 / -1;
@@ -461,7 +467,8 @@
   white-space: nowrap;
 }
 #all-threads p { margin: 0 0 5px; grid-column-end: -1; font-size: 15px; }
-#all-threads .fresh span, #all-threads [aria-current] span, #all-threads strong { color: var(--ink); font-weight: 650; }
+#all-threads [aria-current] span { color: var(--ink); }
+#all-threads .fresh span, #all-threads .fresh strong { color: var(--ink); font-weight: 650; }
 #all-threads .rail-more { margin-block: 16px; min-height: 44px; color: var(--read); }
 #past-list { display: none; }
 @media (max-width: 1199px) {
@@ -767,7 +774,6 @@
 /* A held Ask can be read before it is answered. Its label waits for release. */
 #clew :is(#threads, #topic-active, #day-list) [data-hands="yours"] > span { color: var(--ink); }
 #clew :is(#threads, #topic-active, #day-list) [data-held="ask"] > span {
-  font-weight: 650;
   color: var(--ink);
 }
 #clew :is(#threads, #topic-active, #day-list) [data-hands][data-away] small {

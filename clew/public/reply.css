@@ -106,7 +106,7 @@
   white-space: nowrap;
   text-overflow: ellipsis;
   overflow: hidden;
-  font-weight: 600;
+  color: var(--ink);
 }
 #writing-thread small { margin-left: 5px; font: 400 13.5px/1.5 var(--type); color: var(--read); }
 #clew:not([data-new-thread]) :is(#writing-thread, #new-thread-title),

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { threadInfo, chooseThread, publicTarget, threadsOf } from './src/threads.mjs';
+import { threadInfo, chooseThread, publicTarget, threadsOf, visitBoundary } from './src/threads.mjs';
 
 const root = (id, order) => ({ id, seq: id, sent_ms: id * 1000, body: 'Title ' + id,
   author_id: 'maple', stack_position: { at: { acts: 1, messages: 3 }, root_id: id, order_key: order, order_tie: id } });
@@ -24,6 +24,19 @@ test('new starts after the preceding time, ignoring own and taken messages', () 
   assert.equal(group.newAt, 3);
   assert.equal(group.readTo, 2000);
   assert.equal(group.count, 2);
+});
+
+test('a receipt clears emphasis while the divider keeps its visit count', () => {
+  const one = root(1, 8), two = root(2, 7);
+  const [open] = list({ ...one, unread: true }, two);
+  const visit = visitBoundary(open, 'reader');
+  assert.equal(open.hasUnread, true);
+  const [read, other] = list(one, { ...two, unread: true });
+  visitBoundary(read, 'reader', visit);
+  assert.equal(read.hasUnread, false);
+  assert.equal(read.count, 1);
+  assert.equal(read.newAt, one.id);
+  assert.equal(other.hasUnread, true);
 });
 
 test('the link wins on entry and another thread cannot steal a live visit or draft', () => {

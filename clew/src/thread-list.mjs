@@ -241,7 +241,8 @@ export function threadList(doc, signal, session, preview) {
       if (selected) node.setAttribute('aria-current', 'page');
       else node.removeAttribute('aria-current');
     }
-    node.classList.toggle('fresh', row.count > 0);
+    // Keep and archived pages report only their current unread count.
+    node.classList.toggle('fresh', row.hasUnread ?? (row.count > 0));
     return node;
   }
   function heading(label, count, expanded, wide = false) {
@@ -345,7 +346,7 @@ export function threadList(doc, signal, session, preview) {
     for (const row of extra) {
       const old = all.get(row.id);
       if (!old) all.set(row.id, row);
-      else all.set(row.id, { ...old, hand: row.hand, count: row.count, arrivals: '' });
+      else all.set(row.id, { ...old, hand: row.hand, hasUnread: row.hasUnread, count: row.count, arrivals: '' });
     }
     // Only confirmed rows can supply a suggested destination or timer.
     const hands = byHands(all.values());

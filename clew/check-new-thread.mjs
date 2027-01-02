@@ -59,6 +59,10 @@ async function exercise(page, origin, engine) {
   assert.equal(await page.locator('#writing-thread').textContent(), 'New thread writing');
   for (const width of [1440, 1280, 390]) {
     await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+    assert.deepEqual(await page.locator('#writing-thread').evaluate(el => {
+      const { color, fontWeight } = getComputedStyle(el);
+      return [color, fontWeight];
+    }), ['rgb(243, 244, 241)', '400']);
     const frame = await box.evaluate(field => {
       const rect = field.closest('.reply-box').getBoundingClientRect();
       if (document.activeElement !== field || rect.top < 0 || rect.bottom > innerHeight ||

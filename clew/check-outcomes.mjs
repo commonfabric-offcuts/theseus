@@ -1,6 +1,7 @@
 // Functional checks on a disposable loopback board. No timings or speed verdict.
 import { beforePreload } from './check-cold.mjs';
 import assert from 'node:assert/strict';
+import { checkRowWeights } from './check-row-weights.mjs';
 import { watchPage } from './check-page-errors.mjs';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
@@ -179,7 +180,7 @@ async function exercise(browser, seed, width, post) {
       return [color, fontWeight];
     });
     const selected = '#day-list a[aria-current=page]';
-    assert.deepEqual(await style(selected + ' span'), ['rgb(243, 244, 241)', '650']);
+    assert.deepEqual(await style(selected + ' span'), ['rgb(243, 244, 241)', '400']);
     assert.equal(await find(selected + ' strong').textContent(), '');
     const back = await style('#back-to-thread');
     if (phone) assert.equal(back[1], '650');
@@ -203,7 +204,7 @@ async function exercise(browser, seed, width, post) {
       const css = getComputedStyle(line), rect = line.getBoundingClientRect();
       return [line.textContent, css.fontSize, css.fontWeight, rect.left === label.left, rect.top >= label.bottom];
     });
-    assert.deepEqual(info.slice(0, 3), ['2 new','13px', phone ? '650' : '600']);
+    assert.deepEqual(info.slice(0, 3), ['2 new','13px','650']);
     if (!phone) assert.deepEqual(info.slice(3), [true,true]);
     for (const [group, id] of Object.entries(retired)) {
       const header = (phone ? '#past-list' : '#threads') + ' [data-group="' + group + '"]';
@@ -454,7 +455,8 @@ async function checkOutline(browser, { origin, garden, nested, conversation, dee
       await page.mouse.move(1, 1);
       await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
       assert.equal(await left(topic(id)), expected);
-      assert.deepEqual((await style(topic(id))).slice(0, 2), ['17px', '650']);
+      const unread = Number(await topic(id).getAttribute('data-unread'));
+      assert.deepEqual((await style(topic(id))).slice(0, 2), ['17px', unread > 0 ? '650' : '400']);
       if (!phone) {
         const path = await page.locator('#topic-line').getAttribute('d');
         assert(path?.includes(' Q62 ') && path.includes(' H' + (expected - 9) + ' M'), path);
@@ -479,14 +481,18 @@ for (const engine of [chromium, webkit]) {
     assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/);
     assert.match(instance, /^synthetic-/);
     browser = await engine.launch(engine === chromium ? { executablePath: AIM_CHROME } : {});
+    const post = async action => {
+      host.stdin.write(action + '\n');
+      return JSON.parse((await lines.next()).value);
+    };
     for (const width of [1440,1280,390]) {
       await checkOutline(browser, seed, width);
-      const result = await exercise(browser, seed, width, async topic => {
-        host.stdin.write(topic + '\n');
-        return JSON.parse((await lines.next()).value);
-      });
+      const result = await exercise(browser, seed, width, post);
       console.log(JSON.stringify({ engine:engine.name(), version:browser.version(), ...result }));
     }
+    // These cases add replies to water. Keep the original two-message
+    // fixture intact for every navigation check above.
+    for (const width of [1280, 390]) await checkRowWeights(browser, seed, width, post);
   } finally {
     await browser?.close();
     if (host.exitCode === null && !host.stdin.destroyed) host.stdin.end('stop\n');
