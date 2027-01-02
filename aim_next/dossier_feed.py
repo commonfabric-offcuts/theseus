@@ -269,7 +269,7 @@ class VisibleWaitDossiers:
         return self.placements
 
     def prefetch(self, messages):
-        """Preload placements. Only Coming up keeps an unexpired timed aside."""
+        """Preload placements. Coming up and a sender’s outstanding Asks include timed asides."""
         if not self._has_placements():
             return
         messages = list(messages)

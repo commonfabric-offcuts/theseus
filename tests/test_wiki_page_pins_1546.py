@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 from unittest.mock import patch
 
-from aim_next import store as store_module
+from aim_next import image_dimensions, store as store_module
 from aim_next.topic_pins import _key
 from reader_fixture import ReaderCase
 import test_topic_images as images
@@ -190,7 +190,7 @@ class WikiPagePinsCase(ReaderCase):
             self.committed(self.command("topic_pin.set", {"kind": "page", "pinned": True},
                                         {"topic_id": "t1", "item_id": item}, actor=actor))
 
-        def traced():
+        def traced(*pictures):
             original, calls = store_module._connect, []
 
             def trace(*args, **kwargs):
@@ -202,6 +202,12 @@ class WikiPagePinsCase(ReaderCase):
                 rows = self.pins(actor)
             self.assertEqual(sum("FROM knowledge_pages" in sql or "JOIN knowledge_pages" in sql
                                  for sql in calls), 1)
+            # The plain page needs no dimensions. Each batch of pictures
+            # must read all of its dimension keys in one indexed lookup.
+            lookups = [sql for sql in calls if image_dimensions.PREFIX in sql]
+            self.assertEqual(len(lookups), int(bool(pictures)), lookups)
+            for picture in pictures:
+                self.assertIn(":" + picture + '"', lookups[0])
             return len(calls), rows
 
         notebook("note")
@@ -213,8 +219,11 @@ class WikiPagePinsCase(ReaderCase):
         for i, page in enumerate(pages[:-1]):
             self.committed(self.wiki_pin(page, actor=actor))
             if i == 0:
-                small, _ = traced()
-        full, rows = traced()
+                plain, _ = traced()
+            if i == 1:
+                small, _ = traced("pier")
+        full, rows = traced("pier", "ferry")
+        self.assertEqual(plain + 1, small)
         self.assertEqual(small, full)
         self.assertEqual(len(rows), 50)
         self.assertEqual([row["photo"]["attachment"]["id"] for row in rows[2:4]], ["pier", "ferry"])

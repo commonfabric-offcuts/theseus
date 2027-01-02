@@ -15,6 +15,8 @@ class ChangeWindowsCase(ReaderCase):
         return result
 
     def test_one_read_batches_canonical_scopes_and_projects_only_changed_rows(self):
+        folder = self.committed(self.command('folder.create', {'name': 'In progress', 'topic_ids': ['t1']},
+                                             target={'workspace_id': 'w1'}))['folder']
         before = self.records()
         baseline = self.batch()
         self.assertEqual(self.records(), before)
@@ -29,6 +31,7 @@ class ChangeWindowsCase(ReaderCase):
         self.assertEqual({x['id'] for x in answer['counts']}, {'w1'})
         canonical = self.store.view('owner','workspace_topics',{'workspace_id':'w1'})
         self.assertEqual(answer['topics'][0], next(x for x in canonical['items'] if x['id']=='t1'))
+        self.assertEqual(answer['topics'][0]['home'], folder['id'])
         ends = {p['checkpoint']['after_seq'] for p in answer['windows']}
         self.assertEqual(len(ends), 1)
         for window, page in zip(windows, answer['windows']):

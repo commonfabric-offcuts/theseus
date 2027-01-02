@@ -11,17 +11,52 @@ import test_message_removal_151 as removal_fixture
 
 # Explicit producer inventory, not a guessed call graph. All ordinary views
 # cross _hand_over; these owners can return message words or attached media.
-CONTENT_VIEWS = {'coming_up', 'workspace_topics', 'changes', 'outcome_pulse', 'topic_pulse', 'release_card', 'attention', 'check_readings', 'conversation', 'deliveries', 'delivery', 'media',
-    'outcome_checks', 'pipeline', 'pipeline_item', 'source', 'stars', 'jump_today', 'image_stars', 'outline_star_pages',
-    'topic_images', 'topic_messages'}
-REFERENCE_OR_PRIVATE_VIEWS = {'id_links', 'assessment', 'assessments', 'cover_review', 'dossier_cover', 'dossier_cover_revision', 'dossier_cover_revisions', 'dossier_move_targets', 'dossier_moves',
-    'editor_state', 'knowledge_page_source_facts', 'knowledge_question_answers', 'memory_current', 'memory_items', 'memory_stars', 'memory_status', 'message_acts',
-    'opening', 'openings', 'workspace_links', 'source_topics', 'stack_namer', 'stack_positions', 'submission', 'submissions', 'topic_membership'}
-METADATA_VIEWS = {'actors', 'changes', 'colors', 'health', 'health_light', 'marks', 'onboarding_prompt',
-    'opening', 'openings', 'source_topics', 'stack_namer', 'stack_positions', 'submission', 'submissions', 'topic_membership'}
-METADATA_VIEWS = {'actors', 'colors', 'current_rule', 'work_context', 'health', 'health_light', 'hosted_seat_templates', 'hosted_seat_refresh', 'marks', 'onboarding_prompt',
-    'outcome_live', 'people', 'pipeline_row', 'pipeline_similar', 'reactions', 'releases', 'tool', 'tools', 'topic_tools', 'topic_unread',
-    'wakes', 'workspace_counts', 'workspace', 'workspace_members', 'workspaces', 'topic', 'outcome_light'}
+CONTENT_VIEWS = {
+    'attention', 'changes', 'check_readings', 'coming_up', 'conversation', 'deliveries', 'delivery',
+    'dossier_archive', 'dossier_trash', 'for_you', 'image_stars', 'jump_today', 'knowledge',
+    'knowledge_fact', 'knowledge_page', 'knowledge_page_dossiers', 'knowledge_page_photos',
+    'knowledge_page_sources', 'knowledge_page_view', 'knowledge_research', 'knowledge_subject_messages',
+    'media', 'old_asks', 'open_ask_replies', 'outcome_checks', 'outcome_knowledge_facts', 'outcome_pulse',
+    'outline_star_pages', 'person', 'pipeline', 'pipeline_item', 'release_card', 'search', 'source',
+    'stars', 'topic_dossiers', 'topic_files', 'topic_images', 'topic_links', 'topic_messages',
+    'topic_open_dossiers', 'topic_opening', 'topic_pulse', 'wiki_dossier_offer', 'workspace_opening',
+    'workspace_team_agent_dossiers', 'workspace_team_card_day', 'workspace_team_card_messages',
+    'workspace_team_card_output_history', 'workspace_team_card_outputs', 'workspace_team_card_topics',
+    'workspace_team_cards', 'workspace_team_holds', 'workspace_topics',
+}
+REFERENCE_OR_PRIVATE_VIEWS = {
+    'agent_invitation', 'agent_prompt', 'agent_prompt_history', 'agent_roles', 'assessment', 'assessments',
+    'cover_review', 'dossier_cover', 'dossier_cover_revision', 'dossier_cover_revisions',
+    'dossier_move_targets', 'dossier_moves', 'dossier_selection', 'dossier_wake', 'dossier_wake_audience',
+    'editor_state', 'hosted_seat', 'id_links', 'imessage_chats', 'internal_link', 'knowledge_citation',
+    'knowledge_kept', 'knowledge_page_destination', 'knowledge_page_discussion_counts',
+    'knowledge_page_duplicates', 'knowledge_page_linked_from', 'knowledge_page_mentions_in',
+    'knowledge_page_note_facts', 'knowledge_page_note_mentions', 'knowledge_page_source_facts',
+    'knowledge_proposed', 'knowledge_question_answers', 'knowledge_recall', 'knowledge_subject_destination',
+    'knowledge_task_history', 'knowledge_wiki', 'knowledge_wiki_check', 'knowledge_wiki_contents',
+    'knowledge_wiki_sections', 'knowledge_wiki_setup', 'knowledge_wiki_suggestions', 'knowledge_wikis',
+    'memory_current', 'memory_items', 'memory_selection', 'memory_stars', 'memory_status', 'message_acts',
+    'opening', 'openings', 'operator_delegation', 'outcome_knowledge_pages', 'outcome_knowledge_wikis',
+    'pipeline_day_cover', 'pipeline_events', 'pipeline_freeze', 'post_edit_hint', 'reply_destination',
+    'reply_draft_history', 'schedule_definition', 'source_topics', 'stack_namer', 'stack_positions',
+    'submission', 'submission_mention_reach', 'submissions', 'topic_membership', 'topic_pins',
+    'visual_parts', 'wiki_dossier_wikis', 'workspace_links', 'workspace_team_agent_setup',
+}
+METADATA_VIEWS = {
+    'actors', 'agent_retirement_preview', 'colors', 'cover_trial', 'current_rule', 'dossier_oldest_unread',
+    'emoji_suggestions', 'folder_topic_count', 'health', 'health_light', 'hosted_seat_refresh',
+    'hosted_seat_templates', 'hosted_seats', 'knowledge_page_kinds', 'knowledge_reading_mode',
+    'knowledge_subject_counts', 'marks', 'my_operator_grants', 'onboarding_prompt', 'outcome_light',
+    'outcome_live', 'outside_agent', 'people', 'people_admin', 'people_passkeys', 'people_sessions',
+    'person_shared', 'pipeline_audit_window', 'pipeline_clock', 'pipeline_landing_path',
+    'pipeline_predictions', 'pipeline_report', 'pipeline_row', 'pipeline_similar', 'rail_dimming',
+    'rail_pins', 'reactions', 'releases', 'retirement', 'role_stations', 'tool', 'tools', 'topic',
+    'topic_author_history', 'topic_dossier_counts', 'topic_mention_recipients', 'topic_open_timings',
+    'topic_tools', 'topic_unread', 'unfollow_preview', 'unfollowed_outcomes', 'wakes', 'wiki_totals',
+    'work_context', 'workspace', 'workspace_counts', 'workspace_members', 'workspace_retired',
+    'workspace_retired_name', 'workspace_team', 'workspace_team_agent_topics',
+    'workspace_team_card_calendar', 'workspaces',
+}
 
 
 class BoundaryCase(fixtures.ReaderCase):
@@ -34,7 +69,7 @@ class BoundaryCase(fixtures.ReaderCase):
         routes = [('current_rule', {'workspace_id': 'w1'}), ('work_context', {'workspace_id': 'w1'}),
             ('topic', {'topic_id': 't1'}), ('topic_unread', {'topic_id': 't1'}),
             ('cover_review', {'topic_id': 't1'}),
-            ('marks', {'topic_id': 't1'}), ('workspace_topics', {'workspace_id': 'w1'}),
+            ('marks', {'topic_id': 't1'}),
             ('workspace', {'workspace_id': 'w1'}), ('workspace_counts', {'workspace_ids': ['w1']}), ('workspace_members', {'workspace_id': 'w1'}),
             ('actors', {}), ('reactions', {'message_id': message}),
             ('source_topics', {'message_id': message}),
@@ -46,6 +81,12 @@ class BoundaryCase(fixtures.ReaderCase):
                 self.assertNotIn('error', answer, answer)
                 self.assertNotIn('Removal fixture exact words', json.dumps(answer))
                 self.assertEqual(self.sql('SELECT * FROM message_first_exposures WHERE message_id=?', (message,)), [])
+
+        # The topic list now includes the latest message excerpt. Reading
+        # it must actually cross the first-exposure boundary.
+        answer = self.store.view('agent-a', 'workspace_topics', {'workspace_id': 'w1'})
+        self.assertIn('Removal fixture exact words', json.dumps(answer))
+        self.assertEqual(self.sql('SELECT by FROM message_first_exposures WHERE message_id=?', (message,)), [('agent-a',)])
 
     def test_people_counts_pending_writing_without_exposing_it(self):
         # Other routes may hand over the words. Exercise this one on its own
@@ -71,13 +112,15 @@ class BoundaryCase(fixtures.ReaderCase):
         self.assertEqual(set(VIEWS), set.union(*groups))
         self.assertEqual(sum(map(len, groups)), len(VIEWS))
         owners = []
-        def crossed(db, fence, actor, kind, args, handler, between, marks):
+        def crossed(db, fence, actor, kind, args, handler, between, marks, *, read_only, data_version):
+            self.assertFalse(read_only)
             owners.append(handler.__name__)
             return {'crossed': handler.__name__}
         with mock.patch.object(self.store, '_hand_over', side_effect=crossed):
             for name in sorted(set(VIEWS) - {'capabilities', 'operation'}):
                 args = {'ids': []} if name == 'id_links' else {}
-                self.assertEqual(self.store.view('owner', name, args), {'crossed': '_view_' + name}, name)
+                self.assertEqual(self.store.view('owner', name, args, probe_passkey_helper=False),
+                                 {'crossed': '_view_' + name}, name)
         self.assertEqual(len(owners), len(VIEWS) - 2)
         self.assertNotIn('body', self.store.view('owner', 'capabilities', {}))
         self.assertEqual(self.store.view('owner', 'operation', {'operation_id': 'no-such-operation'})['status'], 'unknown')
