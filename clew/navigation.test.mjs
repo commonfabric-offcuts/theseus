@@ -95,3 +95,23 @@ test('thread marks count only live pins with a thread on this page', () => {
   assert.deepEqual([...threadPinCounts(pins)], [['one', 5], ['two', 1]]);
   assert.equal(threadPinCounts([]).size, 0);
 });
+
+test('Done and Archived retain their own action boundaries without reading any extra roots', async () => {
+  for (const group of ['Done', 'Archived', 'Trash']) {
+    const calls = [];
+    const archive = { message_id: 'm', aside_revision: 3, latest: 12, through: 7,
+      ...(group === 'Done' && { aside_done: { operation_id: 'd' } }) };
+    const read = async (name, args) => {
+      calls.push([name, args]);
+      if (name === 'topic_messages') return { items: [{ id: 'm', sent_ms: 6 }] };
+      return { topic_id: 't', items: [archive] };
+    };
+    const { rows: [row] } = await listPage(read, 't', group, null, null, 10);
+    assert.equal(row.ms, 6);
+    assert.deepEqual(calls, [[group === 'Trash' ? 'dossier_trash' : 'dossier_archive',
+      { topic_id: 't', limit: 10, ...(group !== 'Trash' && { fold: group.toLowerCase() }) }],
+    ['topic_messages', { topic_id: 't', message_ids: ['m'] }]]);
+    if (group === 'Trash') assert.equal(row.menuTarget, undefined);
+    else assert.deepEqual(row.menuTarget, { id: 'm', through: 12, aside: 3, filed: group });
+  }
+});

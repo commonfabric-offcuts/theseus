@@ -330,5 +330,8 @@ export function offerPins(page, signal, session, actions) {
     else if (owner) hide();
     else return false;
     return true;
+  }, async threadPinned(id) {
+    await reading;
+    return summary?.some(pin => pin.kind === 'dossier' && pin.id === id);
   } };
 }

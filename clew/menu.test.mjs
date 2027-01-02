@@ -271,3 +271,22 @@ test('More reads just the advertised opener and files only through the visible b
   await message(root, 'aside', new Map([[root.id, root]]), undefined, row.through);
   assert.deepEqual(sent[0].args, { through: 9, clear_new: true });
 });
+
+test('a filed menu requires the same root, shelf, filing revision and latest visible message', () => {
+  for (const filed of ['Done', 'Archived']) {
+    const row = { id: root.id, through: 9, aside: 10, filed };
+    const position = { ...root.stack_position, at: { messages: 9 }, below: true,
+      ...(filed === 'Done' && { aside_done: { operation_id: 'finished' } }) };
+    const item = { ...root, stack_position: position };
+    const check = (change, target = row) => checkedOpener({ items: [{ ...item, ...change }] }, 'garden', target);
+    assert.deepEqual(check({}), item);
+    for (const change of [{ aside: 8 }, { aside: undefined }, { through: '9' }, { through: 0 },
+      { filed: undefined }, { filed: 'Trash' }, { filed: filed === 'Done' ? 'Archived' : 'Done' }])
+      assert.equal(check({}, { ...row, ...change }), undefined);
+    for (const change of [{ below: false }, { aside_keep: true }, { aside_revision: 11 }, { root_id: 'other' },
+      { at: { messages: 10 } }, { at: undefined }, { trashed: true }])
+      assert.equal(check({ stack_position: { ...position, ...change } }), undefined);
+    for (const change of [{ id: 'other' }, { topic_id: 'other' }, { withdrawal: {} }, { withheld: true }, { removal: {} }])
+      assert.equal(check(change), undefined);
+  }
+});

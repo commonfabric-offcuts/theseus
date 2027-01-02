@@ -1,5 +1,5 @@
 import { fileDossierKey } from '../../web/pane-keys.mjs';
-import { rails, threadId } from './menu-targets.mjs';
+import { pagedThreads, rails, threadId } from './menu-targets.mjs';
 import { menuNote } from './menu-recovery.mjs';
 import { reactionChips } from './reaction-chips.mjs';
 
@@ -146,6 +146,9 @@ export function mountMenus(page, signal, session, actions) {
     if (live) return live.invoke(event, key);
     const identity = () => card?.dataset.id ?? rail?.dataset.topicId ?? threadId(rail);
     const id = identity(), revision = messages?.get(id)?.revision;
+    // The same link may be painted again with a different filing revision
+    // while the first press is waiting for the menu module.
+    const row = pagedThreads.get(rail);
     event.preventDefault();
     if (!id) return explain('Open the thread first to use its actions.');
     request(rail ?? card, ({ retried, expires }) => {
@@ -155,7 +158,8 @@ export function mountMenus(page, signal, session, actions) {
         explain('The list changed. Open actions again.');
         return;
       }
-      live.invoke({ target, type, clientX, clientY, expires, retried, preventDefault() {} }, key);
+      live.invoke({ target, type, clientX, clientY, expires, retried,
+        filedRow: row?.filed && row, preventDefault() {} }, key);
     }, { point: type === 'contextmenu' ? { x: clientX, y: clientY } : null,
       keyboard: type === 'keydown' ? target : null, retryable: !key });
   }
