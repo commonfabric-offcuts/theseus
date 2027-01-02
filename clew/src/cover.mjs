@@ -164,8 +164,10 @@ export function mountCover(doc, signal, { api, bootstrap, refresh, place }) {
     const early = top > 0 || phone.matches;
     header.classList.toggle('held-header', !!top);
     header.parentElement.style.setProperty('--held-top', top + 'px');
-    observer = new IntersectionObserver(([entry], source) => {
+    observer = new IntersectionObserver((entries, source) => {
       if (source !== observer || !active) return;
+      // Rapid title crossings can arrive together. The last one wins.
+      const entry = entries.at(-1);
       // On desktop the topic header already covers a partially visible
       // first line. Swap titles at its leading edge without changing flow.
       held.hidden = early ? entry.boundingClientRect.top >= top :

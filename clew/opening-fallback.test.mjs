@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { Api } from '../web/api.mjs';
 import { expandPositions } from '../web/dossier-positions.mjs';
+import { openingRetries } from './src/opening-retry.mjs';
 import { reader } from './src/reader.mjs';
 import { threadHistory } from './src/history.mjs';
 
@@ -37,7 +38,7 @@ function visit(overrides, options = {}) {
   const api = { async view(name, args, { signal }) {
     signal.throwIfAborted();
     calls.push(name);
-    return views[name](args);
+    return views[name](args, signal);
   } };
   const refresh = reader({ api, bootstrap, topicId: topic_id, signal: controller.signal,
     changed: update => paints.push(update), ...options });
@@ -51,6 +52,39 @@ test('the ordinary fast path has one request and no baseline reads', async () =>
   } });
   await refresh();
   assert.deepEqual(calls, ['topic_opening']);
+  assert.equal(paints.length, 1);
+});
+
+test('a busy fallback window cancels its sibling before the next pair starts', { timeout: 1000 }, async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const lifetime = new AbortController();
+  const document = new EventTarget();
+  const actorStarted = Promise.withResolvers();
+  let topics = 0, actors = 0, cancelled = false;
+  const { refresh, paints, controller } = visit({
+    changes({ scope }, signal) {
+      if (scope.kind === 'topic' && topics++ === 0) return refused('DATABASE_BUSY');
+      if (scope.kind !== 'actor' || actors++ !== 0) return changes(scope);
+      actorStarted.resolve();
+      return new Promise((resolve, reject) => signal.addEventListener('abort', () => {
+        cancelled = true;
+        reject(signal.reason);
+      }, { once: true }));
+    },
+  }, { openingRetries: openingRetries(document, lifetime.signal) });
+  t.after(() => {
+    controller.abort();
+    lifetime.abort();
+  });
+  const ready = refresh();
+  void ready.catch(() => {});
+  await actorStarted.promise;
+  await new Promise(setImmediate);
+  assert.equal(cancelled, true);
+  assert.equal(actors, 1);
+  t.mock.timers.tick(250);
+  await ready;
+  assert.equal(actors, 2);
   assert.equal(paints.length, 1);
 });
 
