@@ -15,14 +15,26 @@ test('item 673 B1: measured feed positions use named tolerance with exact card i
   assert.ok(!body.includes('assert.deepEqual(await p.evaluate(() => ({ scroll:scrollY'), 'measured positions cannot use exact equality');
   assert.ok(body.includes('assertPencilPlace('), 'the real floating case uses the tolerant measured comparison');
 });
-test('item 673 B3: every ledger selector binds to actual cases including both send gestures', () => {
+test('item 673 B3: retired Compose selectors stay out of the ledger and both send gestures stay registered', () => {
   const acts = JSON.parse(readFileSync(new URL('./acts.json', import.meta.url))).acts.filter(a => [673,670,671,672].includes(a.item));
-  for (const act of acts) {
-    const parts = act.check.case.split('|');
-    for (const part of parts) assert.ok(names.some(n => n.includes(part)), `no native case for ${part}`);
+  assert.deepEqual(acts.filter(a => a.check.native === 'compose'), [], 'retired compose checks cannot run');
+  // The six former ledger rows selected six distinct registrations. Two placement
+  // selectors shared a case, and the send selector covered two gestures.
+  for (const description of [
+    'Send sends once and closes the pencil sheet',
+    'Cmd-Return sends once and closes the pencil sheet',
+    'starts at one line and grows and shrinks with the writing',
+    'floats at the bottom without blurring or moving the readable page',
+    'inline agent menu keeps compact spacing and every choice reachable',
+    'unavailable composer stays disabled with Retry in reach',
+  ]) {
+    const expected = `item 673 topic phone-320 light: ${description}`;
+    assert.ok(names.includes(expected), `missing registration for ${expected}`);
   }
-  const send = acts.find(a => a.item === 673 && a.check.case.includes('sends once'));
-  for (const way of ['Send','Cmd-Return']) assert.ok(send.check.case.includes(`: ${way} sends once`), `${way} is promised by the ledger`);
+  const floating = 'item 673 topic phone-320 light: floats at the bottom';
+  const placements = [floating, floating + ' without blurring'].map(selector => names.filter(name => name.includes(selector)));
+  assert.equal(placements[0].length, 1);
+  assert.deepEqual(placements[0], placements[1]);
 });
 test('item 673 B4: real native registration contains separate publication/access/save states', () => {
   for (const state of ['publication pending','publication rejected','publication unknown','loaded access visible','loaded access checking','loaded access recovered','local saving','server saving','device-only','journal attention'])

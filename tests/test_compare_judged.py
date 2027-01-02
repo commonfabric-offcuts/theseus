@@ -20,6 +20,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from aim_next import judgment
+from tests.legacy_browser_steps import prior_browser_steps
 from tools import ci_input_reads, known_reds
 from tools.landing import compare_judged
 
@@ -445,6 +446,10 @@ class NormalizationTest(unittest.TestCase):
 
 
 class MultiShardComparisonAndPollingTest(unittest.TestCase):
+    def setUp(self):
+        # These synthetic historical runs split Rail across shards and include Reader mutations.
+        prior_browser_steps(self, "rail", "reader-mutations")
+
     def _build_synthetic_run(
         self,
         root: Path,
@@ -895,11 +900,12 @@ class LocalReplayerSafetyTest(unittest.TestCase):
             replayer._run_locked = lambda *_a, **_kw: (1, "", False)
             py_res = replayer.replay_python({"test_id": "test_x (mod.Case)", "target": "mod.Case.test_x"})
             self.assertEqual(py_res["verdict"], "unresolved")
-            br_res = replayer.replay_browser({"step": "native-rail", "case": "rail case"})
+            br_res = replayer.replay_browser({"step": "native-duties", "case": "duties case"})
             self.assertEqual(br_res["verdict"], "unresolved")
             # Mutating reader mode is skipped to protect clean checkout
-            mut_res = replayer.replay_browser({"step": "native-reader-mutations", "case": "mut-1", "expected_failure": True})
+            mut_res = replayer.replay_browser({"step": "native-reader-review-gaps", "case": "mut-1", "expected_failure": True})
             self.assertEqual(mut_res["verdict"], "skipped")
+            self.assertIn("mutating browser harness", mut_res["reason"])
 
     def test_python_replay_distinguishes_resolved_regression_and_matching_base_cause(self):
         with tempfile.TemporaryDirectory() as tmp:

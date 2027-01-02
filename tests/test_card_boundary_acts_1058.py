@@ -2,10 +2,9 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-import re
 import unittest
 
-from tools import mutant
+from tools import mutant, release_check
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -41,17 +40,13 @@ class CardBoundaryActs(unittest.TestCase):
                     path = (ROOT / name).resolve()
                     self.assertEqual(changed.get(path, path.read_bytes()).decode().count(needle), 1)
 
-    def test_both_filters_select_the_real_shared_native_case(self):
-        harness = (ROOT / 'tests/notebook_sheet_native.mjs').read_text()
-        names = [s.replace("\\'", "'") for s in re.findall(r"await check\('((?:\\.|[^'\\])*)'", harness)]
-        selected = []
-        for act in [self.arrow, self.next]:
-            self.assertEqual(act['check']['native'], 'notebook')
-            matches = [name for name in names if re.search(act['check']['case'], name)]
-            self.assertEqual(len(matches), 1, matches)
-            selected.append(matches[0])
-        self.assertEqual(*selected)
-        self.assertIn('⌘Return', selected[0])
+    def test_each_break_names_its_own_running_node_check(self):
+        running = release_check.node_units(ROOT)
+        for act, path in [(self.arrow, 'tests/ui_card_boundaries_1058.test.mjs'),
+                          (self.next, 'tests/ui_card_sheet_868.test.mjs')]:
+            with self.subTest(act=act['act']):
+                self.assertEqual(act['check'], {'node': path})
+                self.assertIn(path, running)
 
 
 if __name__ == '__main__':

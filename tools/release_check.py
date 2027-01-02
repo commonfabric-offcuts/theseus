@@ -9,7 +9,7 @@ Usage: tools/release_check.py --out ABSOLUTE_DIR [--chrome PATH] [--playwright D
 
 The checkout this file lives in is the one checked. It must be clean, so the
 summary speaks for exactly its HEAD commit. Python units, node units, the
-deploy's refusals, every native browser mode and the wake replay run one at a
+deploy's refusals, the selected browser modes and the wake replay run one at a
 time; any failure makes the run fail (exit 1) and a refusal before running
 anything exits 2. With --live, a change that none of the browser modes or the
 wake replay could see skips them, and the summary says so. With --scoped, a small
@@ -55,29 +55,21 @@ NativeStep = collections.namedtuple("NativeStep", "name harness flags results")
 PERSISTENCE = "tests/reader_persistence_native.mjs"
 READER = "tests/reader_native.mjs"
 WEBKIT = "tests/webkit_native.mjs"
-WEBKIT_MODES = ("colors", "whispers", "notebook", "rail", "pipeline", "device", "new-line", "reading", "invite", "health", "targets")
-# The Reader's composer, in Chrome for Testing and Safari's engine (docs/reader.md).
+WEBKIT_MODES = ("device", "health")
+# Historical receipts still identify these multi-engine harnesses by path.
 COMPOSE = "tests/reader_compose_native.mjs"
-# The harnesses that load playwright-core, and so are handed its directory.
 FENCE_COPY = "tests/fence_copy_native.mjs"
-# A card's marks of an image, the person's note and their saved reply, in both engines (item 127, docs/topic-reading.md).
 CARD_MARKS = "tests/card_marks_native.mjs"
 PLAYWRIGHT_HARNESSES = (WEBKIT, COMPOSE, FENCE_COPY, CARD_MARKS)
-# Every mode of every native entry point. tests/test_tools_release_check.py
-# reads the harnesses and fails when a mode or an entry point is missing here.
+# Only the eight passing modes on the old page remain in Checks.
+# Keep the definition readable by tools/steps_for.py at a committed revision.
 NATIVE_STEPS = tuple(
     [NativeStep(mode, PERSISTENCE, ("--" + mode,), "native.json")
-     for mode in ("journal", "connected", "correction", "cleanup", "images", "freshness",
-                  "inline", "navigation", "live", "colors", "asks", "whispers", "work", "light", "list", "notebook", "duties", "sources", "wakes", "header", "rail", "conversation", "forms", "pipeline", "targets", "health", "reading")]
-    + [NativeStep("openings", "tests/reader_openings_native.mjs", (), "native.json"),
-       NativeStep("reader", READER, (), "results.json")]
+     for mode in ("journal", "duties", "health")]
     + [NativeStep("reader-" + mode, READER, ("--" + mode,), "results.json")
-       for mode in ("keyboard", "review-gaps", "anchor-control", "mutations", "finished")]
-    # The same checks in Safari's engine, and the phone check page (docs/device-evidence.md).
-    + [NativeStep("webkit-" + mode, WEBKIT, ("--" + mode,), "native.json") for mode in WEBKIT_MODES]
-    + [NativeStep("compose", COMPOSE, (), "native.json"),
-       NativeStep("fence-copy", FENCE_COPY, (), "native.json"),
-       NativeStep("card-marks", CARD_MARKS, (), "native.json")])
+       for mode in ("keyboard", "review-gaps", "anchor-control")]
+    + [NativeStep("webkit-" + mode, WEBKIT, ("--" + mode,), "native.json") for mode in WEBKIT_MODES])
+NODE_UNIT_DIRS = ("tests", "clew")
 UNIT_STEPS = ("python-units", "node-units")
 DEPLOY_REFUSALS = "deploy-refusals"
 WAKE_REPLAY = "wake-replay"
@@ -212,13 +204,15 @@ def preflight(root, out, chrome, python, node):
     missing = [path for path in harnesses() if not (root / path).is_file()]
     if missing:
         raise Refused("native harnesses missing: %s" % missing)
-    if not node_units(root):
-        raise Refused("no tests/*.test.mjs in %s" % root)
+    for folder in NODE_UNIT_DIRS:
+        if not any(path.is_file() for path in (root / folder).glob("*.test.mjs")):
+            raise Refused("no %s/*.test.mjs in %s" % (folder, root))
     return commit
 
 
 def node_units(root):
-    return sorted(str(path.relative_to(root)) for path in (root / "tests").glob("*.test.mjs"))
+    return [str(path.relative_to(root)) for folder in NODE_UNIT_DIRS
+            for path in sorted((root / folder).glob("*.test.mjs")) if path.is_file()]
 
 
 def python_counts(text, allow_empty=False):

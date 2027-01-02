@@ -132,11 +132,19 @@ class Ledger(unittest.TestCase):
     def test_every_browser_case_filter_selects_the_case_its_words_name_as_its_harness_reads_it(self):
         # A filter that selects no case runs none, prints no FAILED line, and tools/acts.py can never count its act caught.
         steps = {step.name: step for step in release_check.NATIVE_STEPS}
+        # tools/native.py registers card-bottom-tools separately. These
+        # --act-case values are exact names in card_bottom_tools_796_native.mjs,
+        # not substrings or regular expressions. The other two use Node.
+        self.assertNotIn("card-bottom-tools", steps)
+        focused = []
         for act in json.loads((acts.REPO / "tests" / "acts.json").read_text())["acts"]:
             check = act["check"]
             if "native" not in check:
                 continue
             with self.subTest(item=act["item"], act=act["act"]):
+                if check["native"] == "card-bottom-tools":
+                    focused.append((act["item"], check["case"]))
+                    continue
                 harness = (acts.REPO / steps[check["native"]].harness).read_text()
                 if REGEX_FILTER in harness:
                     self.assertTrue(selects_its_words(check["case"]),
@@ -147,6 +155,8 @@ class Ledger(unittest.TestCase):
                                      % (act["item"], check["case"]))
                 else:
                     self.fail("%s reads its case filter in a way this test does not know" % steps[check["native"]].harness)
+
+        self.assertCountEqual(focused, [(796, "pop-out"), (796, "touch-pop-out"), (796, "late-image")])
 
     def test_every_break_still_applies_to_the_code_it_names(self):
         # A redraw that rewrites a break's text leaves its act with no proof; tools/acts.py would only say "refused".
