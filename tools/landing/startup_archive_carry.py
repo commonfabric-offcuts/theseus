@@ -71,9 +71,9 @@ def merge_tree(repo, parents, *, ancestor=None):
 
 
 def combines_clew(repo, ancestor, parents, env):
-    # Clew imports shared web modules. Count each input once, even if it changed both trees.
+    # Clew uses the shared web modules and the toolchain pinned under tools/web-bundle.
     def inputs(commit):
-        return git(repo, "ls-tree", "-z", commit, "--", "clew", "web", env=env).split(b"\0")
+        return git(repo, "ls-tree", "-z", commit, "--", "clew", "web", BUNDLER, env=env).split(b"\0")
 
     before = inputs(ancestor)
     changed = [set(inputs(parent)) ^ set(before) for parent in parents]
@@ -90,9 +90,12 @@ def regeneration_base(repo, parents, env, *, archive=False):
     return bases[0]
 
 
-def check_pins(repo, ancestor, parents, env):
+def check_pins(repo, ancestor, parents, env, *, clew=False):
     for name in (BUNDLER, CLEW_BUNDLER):
         pin = git(repo, "ls-tree", ancestor, "--", name, env=env)
+        if clew:
+            modes = (b"040000 tree ",) if name == BUNDLER else (b"100644 blob ", b"100755 blob ")
+            require(pin.startswith(modes), f"Missing or invalid bundler input {name}")
         if any(git(repo, "ls-tree", parent, "--", name, env=env) != pin for parent in parents):
             raise Refused("The carry changes the bundler pinned by the live base", [name])
 
@@ -190,7 +193,7 @@ def identity(files, pin):
 
 
 def bundle(repo, tree, base, env, generated, *, build):
-    check_pins(repo, base, [tree], env)
+    check_pins(repo, base, [tree], env, clew=bool(generated & CLEW))
     pin = git(repo, "rev-parse", base + ":" + BUNDLER, env=env).decode().strip()
     files = {} if build else outputs(repo, tree, generated, env)
     with TemporaryDirectory(prefix="generated-carry-") as scratch:
@@ -246,15 +249,19 @@ def write_tree_with_outputs(repo, tree, files, env):
     return replace_outputs(repo, tree, objects, env)
 
 
-def merge_outputs(repo, parents, paths, env, *, ancestor=None):
+def merge_outputs(repo, parents, paths, env, *, live, group=False):
     archive = os.fsencode(ARCHIVE) in paths
-    ancestor = ancestor or regeneration_base(repo, parents, env, archive=archive)
+    ancestor = live if group else regeneration_base(repo, parents, env, archive=archive)
     generated = CLEW if ancestor and combines_clew(repo, ancestor, parents, env) else frozenset()
     if archive:
         generated = generated | {ARCHIVE}
     require(all(os.fsdecode(path) in generated for path in paths), "The merge needs source conflict review")
     if generated:
-        check_pins(repo, ancestor, parents, env)
+        # Only Live may advance the pins on a Clew carry. Each approved head
+        # must still match its base, even if it made the same edit as Live.
+        clew = bool(generated & CLEW)
+        pinned = [parent for parent in parents if parent != live] if clew else parents
+        check_pins(repo, ancestor, pinned, env, clew=clew)
         for commit in (ancestor, *parents):
             outputs(repo, commit, generated, env)
     return generated
@@ -268,7 +275,7 @@ def prepare_merge(repo, parents, base, *, group=False):
     with merge_tree(repo, parents, ancestor=ancestor) as (expected, paths, env):
         unmerged = git(repo, "diff", "--name-only", "--diff-filter=U", "-z").split(b"\0")[:-1]
         require(sorted(unmerged) == sorted(paths), "The worktree conflicts differ from the approved merge")
-        generated = merge_outputs(repo, parents, paths, env, ancestor=ancestor)
+        generated = merge_outputs(repo, parents, paths, env, live=base, group=group)
         if not generated:
             return None
         same_sources(repo, expected, ("--cached",), env, generated)
@@ -302,12 +309,14 @@ def inspect(repo, approved, base, carry, *, check_bundle):
             and git(repo, "rev-parse", carry + "^@").decode().splitlines() == list(parents),
             "The archive carry must have the approved head and live base as its parents")
     with merge_tree(repo, parents) as (expected, paths, env):
-        generated = merge_outputs(repo, parents, paths, env)
+        generated = merge_outputs(repo, parents, paths, env, live=base)
         require(generated, "The carry does not need a generated file receipt")
         same_sources(repo, expected, (carry,), env, generated)
         if check_bundle:
             _, proof = bundle(repo, carry, base, env, generated, build=False)
         else:
+            # Seal and resume skip bundle(), so check the merged pins here too.
+            check_pins(repo, base, [carry], env, clew=bool(generated & CLEW))
             pin = git(repo, "rev-parse", base + ":" + BUNDLER, env=env).decode().strip()
             proof = identity(outputs(repo, carry, generated, env), pin)
     return dict(proof, approved_head=approved, base=base, carry=carry)
