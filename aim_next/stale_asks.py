@@ -185,6 +185,12 @@ def next_due(db):
     return int(row[0][len(DUE):len(DUE) + 19]) if row else None
 
 
+def _ask_row(db, message_id):
+    from .blocking import ASK_COLUMNS
+
+    return db.execute("SELECT " + ASK_COLUMNS + " FROM messages m WHERE id=?", (message_id,)).fetchone()
+
+
 def _due_check(store, db, entry):
     from .for_you_checks import checking_key, checking_records
 
@@ -194,7 +200,7 @@ def _due_check(store, db, entry):
         return None
     if not db.execute("SELECT 1 FROM actors WHERE id=? AND enabled=1", (reader,)).fetchone():
         return None
-    ask = db.execute("SELECT * FROM messages WHERE id=?", (ask_id,)).fetchone()
+    ask = _ask_row(db, ask_id)
     if ask is None:
         return None
     if _public_check_reply(db, entry["question_id"], ask["author_id"]):
@@ -215,7 +221,7 @@ def _due_check(store, db, entry):
 
 
 def close_check_question(store, db, topic, actor, question_id):
-    question = db.execute("SELECT * FROM messages WHERE id=?", (question_id,)).fetchone()
+    question = _ask_row(db, question_id)
     if (question is None or store._question_closed(db, question_id)
             or store._withdrawal_value(db, question_id) or removal_value(db, question_id)):
         return None
@@ -380,7 +386,7 @@ class AskReview:
         if identity["author_id"] != actor or self._actor_kind(db, actor) != "agent" or identity["private_to"] is not None:
             raise Refusal("FORBIDDEN", "Only an agent can keep their own public Ask")
         topic = self._topic(db, actor, identity["topic_id"])
-        ask = db.execute("SELECT * FROM messages WHERE id=?", (identity["id"],)).fetchone()
+        ask = _ask_row(db, identity["id"])
         if (ask["intent"] != "ask" or topic["replaced_by"] is not None
                 or self._closed(db, topic["workspace_id"]) is not None
                 or not any(self._actor_kind(db, person) == "human" and self._ask_waits(db, topic, ask, person)

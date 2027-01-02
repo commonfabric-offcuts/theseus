@@ -221,7 +221,12 @@ class MessageLinkCase(ReaderCase):
 
         with patch.object(store_module, "_connect", side_effect=tracing):
             page = self.store._view("owner", "topic_messages", {"topic_id": "t1"}, marks=False)
-        self.assertEqual(sum("SELECT m.id,a.value FROM json_each" in line for line in queries), 1)
+        # Identify the batched attachment lookup by its joins. Its selected
+        # columns also include dimensions when that metadata is available.
+        pictures = [sql for sql in queries if "json_each(m.attachments) a JOIN media_intents" in sql]
+        self.assertEqual(len(pictures), 1)
+        self.assertIn("FROM json_each(", pictures[0])
+        self.assertIn("d.value AS dimensions", pictures[0])
         by_id = {item["id"]: item for item in page["items"]}
         cover = by_id[root]["acts"]["cover"]
         self.assertEqual(cover["payload"]["image"], by_id[answer]["attachments"][1])
@@ -236,6 +241,10 @@ class MessageLinkCase(ReaderCase):
         for mid in (text, empty):
             self.assertNotIn("image", by_id[mid]["acts"]["cover"]["payload"])
         self.assertIn("image", by_id[hidden]["acts"]["cover"]["payload"])
+        other = self.store.view("agent-b", "topic_messages", {"topic_id": "t1"})
+        visible = {item["id"]: item for item in other["items"]}
+        self.assertNotIn(hidden, visible)
+        self.assertEqual(visible[root]["acts"]["cover"]["payload"]["image"]["id"], image["id"])
         self.committed(self.command("message.retract", target={"message_id": answer}))
         self.assertNotIn("image", self.store.view("owner", "dossier_cover", {"message_id": root})["cover"]["payload"])
         self.sql("INSERT INTO attachment_removals VALUES (?,'owner',1,'remove-fixture-image')", (image["id"],))

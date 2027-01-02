@@ -1,3 +1,4 @@
+import { handOf } from './thread-hands.mjs';
 import { askFor } from './feed-ask.mjs';
 import { threadList } from './thread-list.mjs';
 import { editPlacement, gather, ordered, stackCover, stackName } from '../../web/stack-order.mjs';
@@ -101,7 +102,7 @@ export function threadInfo(group, sizes) {
   return time.format(latest.sent_ms) + arrivals;
 }
 
-function threadRow(group, sizes, reader) {
+function threadRow(group, sizes, reader, hand) {
   const waiting = group.messages.some(item => {
     const ask = item.question && askFor(item, reader);
     return ask && !(ask.snoozed > Date.now());
@@ -109,7 +110,7 @@ function threadRow(group, sizes, reader) {
   const [time, arrivals] = threadInfo(group, sizes).split('\n');
   const latest = group.messages.reduce((a, b) => a.seq > b.seq ? a : b);
   const preview = group.count && !latest.withheld && !latest.removal ? openerTitle(latest) : '';
-  return { id: group.id, title: group.title, newest: group.newest, waiting, count: group.count, time, arrivals, ms: latest.sent_ms, preview };
+  return { id: group.id, title: group.title, hand, newest: group.newest, waiting, count: group.count, time, arrivals, ms: latest.sent_ms, preview };
 }
 
 // Keep display fields and action boundaries from additional pages. They
@@ -117,13 +118,14 @@ function threadRow(group, sizes, reader) {
 function previewRows(page, reader) {
   const sizes = new Map(page.dossiers.map(row => [row.root_id,
     row.message_cursor == null ? 0 : (row.reply_total ?? Infinity) + 1]));
+  const hands = new Map(page.dossiers.map(row => [row.root_id, handOf(row)]));
   const groups = threadsOf({ reader, messages: page.items });
   return groups.filter(group => sizes.has(group.id)).map(group => {
     const root = group.messages.find(item => item.id === group.id);
     const through = Math.max(...group.messages.map(item => item.seq));
     // Day headings clone the row on every paint. Keep the action fields
     // independent of the display object, dates and unread counts.
-    return { ...threadRow(group, sizes, reader), menuTarget: {
+    return { ...threadRow(group, sizes, reader, hands.get(group.id)), menuTarget: {
       id: group.id, through, revision: root?.revision, aside: root?.stack_position?.aside_revision,
       cover: root?.acts?.cover_revision, canMove: root?.stack_position?.can_move,
       blocked: !!(root?.removal || root?.withheld || root?.withdrawal || root?.acts?.trashed || root?.stack_position?.trashed),
@@ -199,7 +201,8 @@ export function mountThreads(host, signal, session) {
     host.dataset.threadId = active ?? '';
     heading.hidden = actions.hidden = people.hidden = !thread;
     if (thread) boundary = visitBoundary(thread, views.reader, boundary);
-    const showCount = list(views, groups.filter(activeThread).map(group => threadRow(group, views.threadSizes, views.reader)), active);
+    const showCount = list(views, groups.filter(activeThread).map(group =>
+      threadRow(group, views.threadSizes, views.reader, views.threadHands?.get(group.id))), active, nameOf);
     end.hidden = !thread || !!thread.count;
     if (!thread) return null;
     thread.showCount = showCount;

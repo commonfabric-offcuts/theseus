@@ -193,7 +193,7 @@ class PeopleCase(ReaderCase):
             self.assertEqual((item["asks_waiting"], item["new"]), (2, 2))
         self.committed(self.command("ask.snooze", {"until_ms": _now_ms() + 600000}, {"message_id": private}))
         item = self.people()["other-reader"]
-        self.assertEqual((item["asks_waiting"], item["new"]), (1, 2))
+        self.assertEqual((item["asks_waiting"], item["new"]), (1, 1))
         self.assertEqual(self.people("third")["other-reader"]["asks_waiting"], 0)
 
     def test_new_follows_access_even_when_a_direct_delivery_stays_pending(self):

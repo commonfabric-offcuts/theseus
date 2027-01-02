@@ -105,13 +105,14 @@ async function exercise(browser, origin, width, post) {
       assert(hit.inside && hit.visible && hit.menu && hit.separate, JSON.stringify({ width, id, hit }));
       if (phone) assert(hit.width === 44 && hit.height >= 44, JSON.stringify(hit));
     }
-    async function checkCopy(id) {
+    async function checkCopy(id, suffix = '') {
+      await find('[role=menu]').waitFor({ state: 'hidden' });
       await page.evaluate(() => { window.copied = null; });
       await press(row(id).locator('.rail-actions'));
       const copy = find('[role=menu] [data-command=link]');
       await copy.waitFor();
-      assert.equal(await row(id).getAttribute('aria-expanded'), 'true');
-      await picture(id === newest ? 'first-menu' : 'last-menu');
+      await row(id).and(find('[aria-expanded=true]')).waitFor();
+      await picture((id === newest ? 'first-menu' : 'last-menu') + suffix);
       await press(copy);
       await page.waitForFunction(() => window.copied);
       assert.equal(await page.evaluate(() => window.copied), origin + '/clew/?' + new URLSearchParams({ topic: garden, message: id }));
@@ -123,11 +124,31 @@ async function exercise(browser, origin, width, post) {
       await checkTopic();
       await row(id).waitFor();
     }
-    await go(garden, oldest);
-    await ready(oldest);
-    await press(arrow);
-    await checkTopic();
-    await rows.nth(2).waitFor();
+    // A confirmed grouped row has a holder or an empty state slot instead
+    // of a date. Keep the date hit check on the existing calendar fallback.
+    const calendar = async route => {
+      const request = route.request().postDataJSON();
+      const { name, args } = request;
+      if (args?.topic_id !== garden || !['topic_opening', 'topic_dossiers', 'topic_open_dossiers'].includes(name))
+        return route.fallback();
+      const response = await route.fetch(), json = await response.json();
+      const dossiers = name === 'topic_open_dossiers' ? json.items : (json.feed ?? json).dossiers;
+      for (const dossier of dossiers ?? []) delete dossier.hands;
+      await route.fulfill({ response, json });
+    };
+    async function openList() {
+      await go(garden, oldest);
+      await ready(oldest);
+      await press(arrow);
+      await checkTopic();
+      await rows.nth(2).waitFor();
+    }
+    await page.route('**/api/view', calendar);
+    try { await openList(); }
+    catch (error) {
+      await page.unroute('**/api/view', calendar);
+      throw error;
+    }
     assert.equal(await rows.first().getAttribute('data-thread-id'), newest);
     assert.equal(await rows.last().getAttribute('data-thread-id'), oldest);
     assert.equal(await row(oldest).locator('small').innerText(), 'Yesterday');
@@ -145,6 +166,7 @@ async function exercise(browser, origin, width, post) {
       assert.equal(await first.getAttribute('aria-expanded'), 'true');
       assert(await page.evaluate(() => document.getSelection().isCollapsed));
       await page.keyboard.press('Escape');
+      await find('[role=menu]').waitFor({ state: 'hidden' });
       await checkTopic();
     } else {
       const visibleMenus = () => rows.evaluateAll(links => links.filter(link =>
@@ -166,6 +188,15 @@ async function exercise(browser, origin, width, post) {
     for (const id of [newest, oldest]) {
       await checkCopy(id);
       await openAndClose(id, 'small');
+      await openAndClose(id, 'span');
+    }
+    await page.unroute('**/api/view', calendar);
+    await openList();
+    for (const id of [newest, oldest]) {
+      await row(id).and(find('[data-hands=none]')).waitFor();
+      assert.equal(await row(id).locator('small').textContent(), '');
+      await checkTargets(id, false);
+      await checkCopy(id, '-grouped');
       await openAndClose(id, 'span');
     }
     // Filed rows have no timestamp. Check the menu bounds and title independently.
@@ -202,7 +233,8 @@ async function exercise(browser, origin, width, post) {
     assert.deepEqual(await order(rows), [latest, kept, prior]);
     assert(await focused(row(prior)));
     assert.equal(await toast.count(), 0);
-    assert(await row(latest).locator('small').isVisible());
+    assert.equal(await row(latest).getAttribute('data-hands'), 'none');
+    assert.equal(await row(latest).locator('small').textContent(), '');
     await picture('active');
     await press(row(kept));
     await ready(kept);
@@ -431,9 +463,25 @@ async function exercise(browser, origin, width, post) {
       const shown = await order(rows);
       await press(more);
       await find('#topic-active [data-more=Open]:disabled').waitFor({ state: 'hidden' });
-      assert.deepEqual((await order(rows)).slice(0, shown.length), shown);
+      // An older page can add rows to a group above the last visible
+      // group. Keep the old rows in order and append within each group.
+      const expanded = await order(rows);
+      assert.deepEqual(expanded.filter(id => shown.includes(id)), shown);
+      assert.equal(new Set(expanded).size, expanded.length);
+      for (const hands of ['yours', 'theirs', 'answered', 'none']) {
+        const ids = await order(find('#topic-active a[data-hands="' + hands + '"]'));
+        const prior = ids.filter(id => shown.includes(id));
+        assert.deepEqual(ids.slice(0, prior.length), prior);
+      }
     }
     await row(oldest).waitFor();
+    assert.equal(await row(oldest).getAttribute('data-hands'), 'yours');
+    // The self-reply puts the oldest row first, above Other threads.
+    // Filing follows the visible neighbour. Storage stays at the end.
+    const grouped = await order(rows);
+    assert.equal(grouped[0], oldest);
+    assert.equal(grouped.at(-1), second);
+    const neighbour = grouped[1];
     const lookup = req => req.url() === origin + '/api/view' &&
       req.postDataJSON().args?.message_ids?.[0] === oldest;
     const reads = [];
@@ -451,11 +499,15 @@ async function exercise(browser, origin, width, post) {
     reads.length = 0;
     await page.keyboard.press('Shift+Meta+ArrowRight');
     await row(oldest).waitFor({ state: 'detached' });
-    await untilFocused(row(second));
+    await untilFocused(row(neighbour));
     assert.equal(reads.length, 1);
     assert.equal(writes.at(-1).args.through, through);
     assert.equal(writes.at(-1).args.done, true);
     await page.keyboard.press('Control+Meta+ArrowRight');
+    await row(neighbour).waitFor({ state: 'detached' });
+    assert.equal(writes.at(-1).target.message_id, neighbour);
+    assert.equal(writes.at(-1).args.done, undefined);
+    await row(second).press('Control+Meta+ArrowRight');
     await row(second).waitFor({ state: 'detached' });
     assert.equal(writes.at(-1).target.message_id, second);
     assert.equal(writes.at(-1).args.done, undefined);

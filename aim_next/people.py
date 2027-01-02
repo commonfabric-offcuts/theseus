@@ -320,7 +320,8 @@ class People:
         # Asks as if all were awake, then apply the actual reader's access.
         snoozed = None if waiting_on_me else {}
         waiting = list(self._waiting_dossiers(
-            db, recipient, ask_authors=(author,), public_only=True, snoozed=snoozed))
+            db, recipient, ask_authors=(author,), public_only=True, snoozed=snoozed,
+            include_snoozed=not waiting_on_me))
         places = {row["topic_id"] for row, _, _ in waiting}
         if not waiting_on_me:
             places = {row[0] for row in db.execute(

@@ -24,25 +24,31 @@ class WaitSource770Case(CoverCase):
     def wait(self, **fields):
         return dict(text="Choose a date", default="Keep the current date", **fields)
 
+    def projected(self, wait):
+        seq, author, sent = self.sql("SELECT seq,author_id,sent_ms FROM messages WHERE id=?",
+                                     (wait.get("ask_id") or wait["message_id"],))[0]
+        return dict(wait, source_seq=seq, author_id=author, sent_ms=sent)
+
     def test_recorded_source_roundtrips_all_cover_views_and_partial_updates(self):
         root, source, _ = self.dossier()
         wait = self.wait(message_id=source)
         self.committed(self.cover(root, {"waiting": [wait]}))
         self.assertEqual(self.rows()[-1][0]["waiting"], [wait])
         for actor in ("owner", "agent-a", "agent-b"):
-            self.assertEqual(self.shown(root, actor)["waiting"], [wait])
-            self.assertEqual(self.store.view(actor, "dossier_cover", {"message_id": source})["cover"]["waiting"], [wait])
+            expected = [self.projected(wait) if actor == "owner" else wait]
+            self.assertEqual(self.shown(root, actor)["waiting"], expected)
+            self.assertEqual(self.store.view(actor, "dossier_cover", {"message_id": source})["cover"]["waiting"], expected)
             placed = self.store.view(actor, "stack_positions", {"topic_id": "t1", "message_ids": [source]})
-            self.assertEqual(placed["items"][0]["stack_position"]["cover"]["waiting"], [wait])
+            self.assertEqual(placed["items"][0]["stack_position"]["cover"]["waiting"], expected)
         self.committed(self.cover(root, {"stands": "A date is pending"}, revision=1))
         self.assertEqual(self.rows()[-1][0]["waiting"], [wait])
 
     def test_cli_records_the_supplied_reply_before_resolving_its_root(self):
         root, source, _ = self.dossier()
-        code, out, err = self.run_cli("cover", source, "--nature", "Question",
+        code, out, err = self.run_cli("cover", source, "--nature", "Question", "--stands", "A date is pending.",
                                       "--waits", "Choose a date", "--default", "Keep the current date")
         self.assertEqual((code, err), (0, ""), out)
-        self.assertEqual(self.shown(root)["waiting"], [self.wait(message_id=source)])
+        self.assertEqual(self.shown(root)["waiting"], [self.projected(self.wait(message_id=source))])
 
     def test_cli_refuses_to_link_a_manual_wait_to_the_owners_own_root(self):
         root, _, _ = self.dossier()
@@ -95,9 +101,19 @@ class WaitSource770Case(CoverCase):
             db.row_factory = sqlite3.Row
             owner = shown(db, "owner", value, "agent-a", 1, "owner", root=root)["waiting"]
             outsider = shown(db, "agent-b", value, "agent-a", 1, "owner", root=root)["waiting"]
-        self.assertEqual(owner, waits)
+        # The visible source is an ordinary reply. Its recovered ask_id
+        # must not turn it into a question or offer a Check action.
+        self.assertNotIn("check", owner[0])
+        self.assertEqual(owner, [self.projected(wait) for wait in waits])
         self.assertEqual(outsider, [self.wait(ask_id=public), self.wait(), self.wait(message_id=public)])
         self.assertEqual(value["waiting"], waits, "reader projection never edits stored values")
+
+        # Recreate the stale link in this fixture so a direct Check request
+        # cannot post a follow-up question about the ordinary reply either.
+        self.committed(self.cover(root, {"waiting": [self.wait()]}))
+        self.sql("UPDATE message_acts SET value=json_set(value,'$.waiting[0].ask_id',?) "
+                 "WHERE message_id=? AND kind='cover' AND revision=1", (public, root))
+        self.rejected(self.command("for_you.check", target={"ask_id": public}), "ASK_NOT_WAITING")
 
     def test_existing_ask_and_answer_fence_survive_manual_wait_writes(self):
         root, source, _ = self.dossier()

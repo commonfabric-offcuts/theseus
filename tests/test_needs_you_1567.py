@@ -123,7 +123,9 @@ class NeedsYouCase(ReaderCase):
         self.assertEqual(len(scans), 1, scans)
         with closing(storage._connect(self.path)[0]) as db:
             plan = [row[3] for row in db.execute("EXPLAIN QUERY PLAN " + scans[0])]
-        self.assertTrue(any("SEARCH d USING INDEX pending_group_topic_deliveries" in row for row in plan), plan)
+        # SQLite can satisfy either branch directly from its index.
+        for index in ("pending_group_topic_deliveries", "pending_directed_group_deliveries"):
+            self.assertRegex("\n".join(plan), rf"SEARCH d USING (?:COVERING )?INDEX {index} \(group_id=\?")
         self.assertFalse(any("SCAN d" in row or "SCAN m" in row or "SCAN parent" in row for row in plan), plan)
         archive = [query for query in queries if "FROM json_each(" in query and "SELECT roots.value" in query]
         self.assertEqual(len(archive), 1, archive)

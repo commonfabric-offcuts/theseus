@@ -16,6 +16,16 @@ const host = spawn('/usr/bin/python3', ['-IB', fileURLToPath(new URL('./check-fo
 const exited = once(host, 'exit');
 const lines = createInterface({ input: host.stdout })[Symbol.asyncIterator]();
 
+// Keep the app's CSP intact. The browser driver can otherwise compile
+// polling strings with eval, which is disabled on this page.
+async function until(page, predicate, value, { timeout = 6500 } = {}) {
+  const end = Date.now() + timeout;
+  while (!await page.evaluate(predicate, value)) {
+    if (Date.now() > end) throw Error('Condition not reached: ' + predicate);
+    await page.waitForTimeout(30);
+  }
+}
+
 // Opening in a background People tab can put the first badge read behind
 // identity confirmation. Nothing else should have to wake it, even when
 // the server refuses more reads than the ordinary retry budget allows.
@@ -48,7 +58,7 @@ async function checkReturn(browser, { origin, instance }, changed) {
       assert(await page.locator('#for-you').isHidden());
       assert.equal(reads, 0);
     } else {
-      await page.waitForFunction(() => document.querySelector('#for-you-waiting').textContent.trim() === '3',
+      await until(page, () => document.querySelector('#for-you-waiting').textContent.trim() === '3',
         null, { timeout: 12000 });
       assert.equal(reads, 5);
     }
@@ -69,7 +79,7 @@ async function check(browser, width, { origin, instance, ask, second, preview, a
     const path = new URL(request.url()).pathname;
     if (/\/(?:for-you\.(?:mjs|css)|ask\.css)$/.test(path)) assets.push(path);
   });
-  const gate = Promise.withResolvers(), scopeGate = Promise.withResolvers(), sessionGate = Promise.withResolvers();
+  const gate = Promise.withResolvers(), sessionGate = Promise.withResolvers();
   let bootstrapReads = 0, changedAsk = false, pendingSource;
   const sendAttempts = [];
   page.on('request', request => {
@@ -79,7 +89,6 @@ async function check(browser, width, { origin, instance, ask, second, preview, a
   try {
     await page.route(origin + '/api/view', async route => {
       const { name, args } = route.request().postDataJSON();
-      if (name === 'for_you' && args.workspace_id) await scopeGate.promise;
       if (name === 'source' && args.source_ref?.id === ask && pendingSource) {
         const pending = pendingSource;
         pending.started.resolve();
@@ -116,7 +125,7 @@ async function check(browser, width, { origin, instance, ask, second, preview, a
     await page.locator('#reply[data-journal=ready] textarea').waitFor();
     assert.deepEqual(assets.map(path => path.split('/').at(-1)), ['ask.css']);
     assert(!requests.some(name => ['coming_up', 'deliveries'].includes(name)));
-    const waitCount = count => page.waitForFunction(expected =>
+    const waitCount = count => until(page, expected =>
       document.querySelector('#for-you-waiting').textContent.trim() === expected, count ? String(count) : '');
     await waitCount(3);
     assert.equal((await trigger.textContent()).trim(), 'For you 3');
@@ -130,7 +139,8 @@ async function check(browser, width, { origin, instance, ask, second, preview, a
     const overlay = page.getByRole('dialog', { name: 'For you' });
     const row = id => overlay.locator('article[data-message="' + id + '"]');
     await trigger.click();
-    const heading = overlay.getByRole('heading', { name: 'For you', exact: true });
+    const heading = overlay.locator('#for-you-title');
+    const line = id => row(id).locator('..').locator('.for-you-line-button');
     assert(await heading.evaluate(node => node === document.activeElement));
     await heading.press('Enter');
     assert(await overlay.isVisible());
@@ -146,14 +156,14 @@ async function check(browser, width, { origin, instance, ask, second, preview, a
       await trigger.click();
     }
     await row(ask).waitFor();
-    await row(second).waitFor();
-    await row(preview).waitFor();
+    await line(second).waitFor();
+    await line(preview).waitFor();
+    assert.equal(await heading.innerText(), 'For you 3');
     await row(arrival).waitFor();
     await row(elsewhere).waitFor();
     const snippet = await row(arrival).locator('.for-you-snippet').textContent();
     assert.match(snippet, /The evening ferry will be ten minutes late\. The last boat still calls at the island\. Wait at the east dock\./);
     assert(!/Earlier ferry schedule|Beyond the preview|\*\*/u.test(snippet));
-    assert.equal(await row(preview).locator('.for-you-description').textContent(), 'The new seed packet labels are ready.');
     assert.deepEqual(assets.map(path => path.split('/').at(-1)).sort(), ['ask.css', 'for-you.css', 'for-you.mjs']);
     const geometry = await overlay.boundingBox();
     assert.equal(geometry.width, width === 390 ? 390 : 442);
@@ -169,24 +179,11 @@ async function check(browser, width, { origin, instance, ask, second, preview, a
       }
     }
     const initialAttention = requests.filter(name => name === 'attention').length;
-    const local = overlay.getByRole('button', { name: /Made-up field notes/ });
-    await Promise.all([
-      page.waitForRequest(request => request.url() === origin + '/api/view' &&
-        request.postDataJSON().name === 'for_you' && Boolean(request.postDataJSON().args.workspace_id)),
-      local.click(),
-    ]);
-    assert.equal(await local.getAttribute('aria-pressed'), 'false');
-    assert(await row(elsewhere).evaluate(node => node.closest('section').inert));
-    scopeGate.resolve();
-    await row(elsewhere).waitFor({ state: 'detached' });
-    assert.equal(await local.getAttribute('aria-pressed'), 'true');
-    await row(ask).waitFor();
-    for (const name of ['South wall', 'East wall']) assert(await row(ask).getByRole('button', { name }).isVisible());
-    assert.equal(await row(ask).locator('.clew-ask-alternatives').count(), 0);
+    assert.equal(await overlay.locator('.for-you-scope').count(), 0);
+    assert.equal(await overlay.locator('.for-you-waiting article[data-message]:visible').count(), 1);
+    await line(preview).click();
+    assert.equal(await row(preview).locator('.for-you-description').textContent(), 'The new seed packet labels are ready.');
     assert.equal((await trigger.textContent()).trim(), 'For you 3');
-    await overlay.getByRole('button', { name: 'Everywhere' }).click();
-    await row(elsewhere).waitFor();
-    assert.equal(requests.filter(name => name === 'attention').length, initialAttention);
     if (width === 1440) {
       const order = () => overlay.locator('.for-you-new-row').evaluateAll(rows => rows.map(row => row.dataset.message));
       const original = await order();
@@ -208,6 +205,10 @@ async function check(browser, width, { origin, instance, ask, second, preview, a
     gate.resolve();
     await row(preview).waitFor({ state: 'detached' });
     await waitCount(2);
+    await overlay.getByText('Accepted', { exact: true }).waitFor();
+    assert(await line(second).evaluate(el => el === document.activeElement));
+    assert.equal(await heading.innerText(), 'For you 2');
+    await line(ask).click();
     await row(arrival).getByRole('button', { name: 'Seen', exact: true }).click();
     await row(arrival).waitFor({ state: 'detached' });
     assert(await row(elsewhere).isVisible());
@@ -243,10 +244,12 @@ async function check(browser, width, { origin, instance, ask, second, preview, a
     assert.equal(await writing.inputValue(), 'The soil survey also needs to finish.');
     await writing.fill('I’ll take the south wall after the survey.');
     const secondWriter = row(second).getByRole('textbox', { name: 'Write a reply' });
+    await line(second).click();
     await row(second).getByRole('button', { name: 'Answer in your own words' }).click();
     await secondWriter.waitFor();
     assert.equal(await secondWriter.inputValue(), '');
     await secondWriter.fill('Leave this second reply unsent.');
+    await line(ask).press('Enter');
     await answer.click();
     await writing.waitFor();
     assert.equal(await writing.inputValue(), 'I’ll take the south wall after the survey.');
@@ -267,7 +270,7 @@ async function check(browser, width, { origin, instance, ask, second, preview, a
     }
     await dismiss.click();
     await overlay.waitFor({ state: 'detached' });
-    await page.waitForFunction(() => document.querySelector('#reply textarea')?.value === 'I’ll take the south wall after the survey.');
+    await until(page, () => document.querySelector('#reply textarea')?.value === 'I’ll take the south wall after the survey.');
     const switchTopic = async id => {
       if (width === 390) await page.locator('#phone-nav [aria-controls=topic-panel]').click();
       await page.locator('#outline a[data-topic-id=' + id + ']').click();
@@ -285,10 +288,15 @@ async function check(browser, width, { origin, instance, ask, second, preview, a
     assert.equal(await writing.inputValue(), 'I’ll take the south wall after the survey.');
     await writing.press('Meta+Enter');
     await row(ask).waitFor({ state: 'detached' });
+    await line(second).click();
     await row(second).getByRole('button', { name: 'Later', exact: true }).click();
     await page.getByRole('dialog', { name: 'Snooze until' }).getByRole('button', { name: /In 1 hour/ }).click();
     await row(second).waitFor({ state: 'detached' });
     await waitCount(0);
+    assert(await dismiss.evaluate(el => el === document.activeElement));
+    assert.equal(await heading.innerText(), 'For you');
+    await overlay.getByText('Nothing waiting for you', { exact: true }).waitFor();
+    assert.deepEqual(await overlay.locator('.for-you-done strong').allTextContents(), ['Answered', 'Later']);
     await overlay.locator('.for-you-upcoming').filter({ hasText: /next seed delivery/ }).waitFor();
     assert.deepEqual(errors, []);
     return { width, coldAssets: 0, forYouAssets: assets.length, countReads: initialAttention,
@@ -300,7 +308,6 @@ async function check(browser, width, { origin, instance, ask, second, preview, a
     throw error;
   } finally {
     gate.resolve();
-    scopeGate.resolve();
     sessionGate.resolve();
     pendingSource?.release.resolve();
     await page.close();
