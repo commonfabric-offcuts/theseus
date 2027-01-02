@@ -15,6 +15,113 @@ assert(fixture && scratch && AIM_PLAYWRIGHT_CORE && AIM_CHROME?.endsWith(
   '/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing'));
 const { chromium, webkit } = createRequire(import.meta.url)(AIM_PLAYWRIGHT_CORE);
 
+// Exercise touch even at desktop width without changing the mouse checks.
+async function checkDelayedFocus(browser, origin, width, { garden, oldest, newest }) {
+  const phone = width === 390;
+  const page = await browser.newPage({ viewport: { width, height: phone ? 844 : 900 },
+    colorScheme: 'dark', hasTouch: true, isMobile: phone });
+  page.setDefaultTimeout(7000);
+  const visits = watchPage(page);
+  const find = selector => page.locator(selector);
+  const focused = node => node.evaluate(el => el === document.activeElement);
+  const rows = find('#topic-active a');
+  const pending = request => {
+    if (request.url() !== origin + '/api/view') return false;
+    const { name, args } = request.postDataJSON();
+    return name === 'topic_open_dossiers' && args.topic_id === garden &&
+      request.headers()['x-aim-read-class'] === 'foreground';
+  };
+  // Closing starts a new visit. The main list waits for Keep rows,
+  // but the rail and the phone's Threads view already have links.
+  async function delayed(check) {
+    await visits.goto(origin + '/clew/?' + new URLSearchParams({ topic: garden, message: oldest }));
+    await find('#reply[data-journal=ready] textarea').waitFor();
+    const gate = Promise.withResolvers();
+    const delay = async route => {
+      if (pending(route.request())) await gate.promise;
+      await route.continue();
+    };
+    await page.route('**/api/view', delay);
+    try {
+      await Promise.all([page.waitForRequest(pending), find('#close-thread').tap()]);
+      await find('#topic-active button:disabled').waitFor();
+      await check(async () => {
+        gate.resolve();
+        await rows.nth(2).waitFor({ state: 'attached' });
+        await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+      });
+    } finally {
+      gate.resolve();
+      await page.unroute('**/api/view', delay);
+    }
+  }
+  try {
+    await page.addInitScript(inspectClipboard);
+    await delayed(async finish => {
+      await finish();
+      assert(await focused(rows.last()));
+      assert.equal(await rows.last().getAttribute('data-thread-id'), oldest);
+    });
+    for (const keyboard of [false, true]) await delayed(async finish => {
+      if (phone) await find('#phone-nav [aria-controls=all-threads]').tap();
+      const link = find((phone ? '#day-list' : '#threads') + ' a[data-thread-id="' + newest + '"]');
+      if (keyboard) await link.press('Shift+F10');
+      else await link.locator('.rail-actions').tap();
+      const copy = find('[role=menu] [data-command=link]');
+      await copy.waitFor();
+      const selected = await find('[role=menuitem]:focus').elementHandle();
+      await finish();
+      assert(await copy.isVisible(), 'Completing the thread list dismissed the menu');
+      assert(await selected.evaluate(node => node === document.activeElement));
+      if (process.env.CLEW_PICTURES) await page.screenshot({ path: join(process.env.CLEW_PICTURES,
+        [browser.browserType().name(), width, keyboard ? 'delayed-keyboard' : 'delayed-tap'].join('-') + '.png') });
+      if (keyboard) {
+        const count = await find('[role=menuitem]').count();
+        for (let i = 0; i < count && !await focused(copy); i++) await page.keyboard.press('ArrowDown');
+        assert(await focused(copy));
+        await page.keyboard.press('Enter');
+      } else await copy.tap();
+      await page.waitForFunction(() => window.copied);
+      assert.equal(await page.evaluate(() => window.copied), origin + '/clew/?' + new URLSearchParams({ topic: garden, message: newest }));
+    });
+    await delayed(async finish => {
+      if (phone) await find('#phone-nav [aria-controls=topic-panel]').tap();
+      await find('#new-topic').tap();
+      const name = find('#topic-name');
+      await find('#topic-name:focus').waitFor();
+      await page.keyboard.type('Garden');
+      await finish();
+      assert(await focused(name));
+      await page.keyboard.type(' plans');
+      assert.equal(await name.inputValue(), 'Garden plans');
+    });
+    await delayed(async finish => {
+      await find('#clew-search').tap();
+      const field = page.getByRole('dialog', { name: 'Search' }).getByRole('combobox');
+      await field.waitFor();
+      assert(await focused(field));
+      await finish();
+      assert(await focused(field));
+    });
+    // A press still counts if it leaves no control focused.
+    for (const press of [() => page.keyboard.press('Escape'), () => find('#topic-title').tap()]) {
+      await delayed(async finish => {
+        await press();
+        await finish();
+        assert.equal(await find('#topic-list :focus').count(), 0);
+      });
+    }
+    assert.deepEqual(visits.failures(), []);
+  } finally { await page.close(); }
+}
+
+// Inspect the destination of the real command without touching the host clipboard.
+function inspectClipboard() {
+  Object.defineProperty(navigator, 'clipboard', {
+    value: { writeText: async url => { window.copied = url; } },
+  });
+}
+
 async function exercise(browser, origin, width, post) {
   const { active, prior, kept, latest, none, last, archive, done, never, former, only,
     many, oldest, second, through } = await post(String(width));
@@ -74,10 +181,8 @@ async function exercise(browser, origin, width, post) {
   const focused = node => node.evaluate(element => element === document.activeElement);
   async function checkRowMenus() {
     const { garden, newest, oldest, filed } = await post('menus-' + width);
-    // Inspect the destination of the real command without touching the host clipboard.
-    await page.addInitScript(() => Object.defineProperty(navigator, 'clipboard', {
-      value: { writeText: async url => { window.copied = url; } },
-    }));
+    await checkDelayedFocus(browser, origin, width, { garden, oldest, newest });
+    await page.addInitScript(inspectClipboard);
     async function checkTargets(id, withTime) {
       const link = row(id);
       await link.evaluate(el => el.scrollIntoView({ block: 'center' }));
