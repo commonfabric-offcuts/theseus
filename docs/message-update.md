@@ -28,15 +28,16 @@ only its author. It publishes no message or reply and grants no source reach.
 Only the addressed agent sees its instruction words. No route or running agent
 is required. An offline author leaves the typed delivery pending; no work is attributed to a
 running agent until it happens. Self, human, disabled/unreachable author,
-closed outcome and stale revision are honest refusals. No timer, cancel,
-reassign or automatic resend is added.
+closed outcome and stale revision are honest refusals.
 
-Core coalesces pending requests per target across viewers/tabs. Exact operation
-retry preserves the receipt. Only a qualifying later ordinary edit of that
-same message completes its activity, atomically with the revision. Reply,
-acknowledgement, another message's edit, cover write, no-op/refused edit and
-elapsed time do not complete it. An older revision cannot request again after
-completion. A deliberate new request on the current revision can.
+The same [live status, Ask again and explicit no-change completion](cover-refresh.md)
+apply to message refreshes, including pinned messages and pictures. Core coalesces
+live or recently asked refreshes across viewers and tabs. A deliberate new request
+on the current revision re-wakes the agent after the quiet interval or an explicit
+no-change completion. Exact operation retry preserves its original receipt.
+A qualifying ordinary edit closes the request atomically with the revision.
+Reply, acknowledgement, another message's edit, cover write, a no-op or refused
+edit and elapsed time cannot complete it.
 
 The existing738 browser owner stores the exact unconfirmed envelope before
 sending, with instance/actor/type/message identity and captured authority.

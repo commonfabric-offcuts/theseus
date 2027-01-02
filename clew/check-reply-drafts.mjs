@@ -219,9 +219,9 @@ async function run(browser, width, surface, scenario) {
       assert.equal(await b.field.inputValue(), second);
       assert.match(await b.root.getByRole('status').textContent(), /session changed/);
       assert((await paste(b.field, 'text')).native);
-      assert.doesNotMatch(await b.root.textContent(), /picture wasn't added/);
+      assert.doesNotMatch(await b.root.textContent(), /picture wasn’t added/);
       assert.equal((await paste(b.field)).native, false);
-      assert.match(await b.root.getByRole('status').textContent(), /The picture wasn't added\..*session changed/);
+      assert.match(await b.root.getByRole('status').textContent(), /The picture wasn’t added\..*session changed/);
       assert.equal(await b.root.locator('.reply-files img').count(), 0);
       const saved = b.wait('draft.save');
       await press(resume);

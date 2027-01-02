@@ -754,6 +754,48 @@ html { overflow-anchor: none; }
   .stack-run, .message-card, .message-words { animation: none; transition: none; scroll-behavior: auto; }
 }
 
+#clew[data-thread-renaming] :is(#thread-title-heading, #thread-more) { display: none; }
+#clew[data-thread-renaming] :is(#thread-line, #close-thread, #held) { visibility: hidden; }
+#clew[data-thread-renaming] #thread-head > .thread-rename { visibility: visible; }
+.thread-rename { margin: 0; }
+.thread-rename button {
+  border: 1px solid var(--way);
+  border-radius: 6px;
+  background: var(--room);
+  color: var(--ink);
+  padding: 5px 8px;
+}
+.thread-rename textarea {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 25px;
+  max-height: 100px;
+  field-sizing: content;
+  resize: none;
+  padding: 0;
+  border: 0;
+  outline: 1px solid var(--way);
+  outline-offset: 3px;
+  border-radius: 2px;
+  background: var(--room);
+  color: var(--ink);
+  font: inherit;
+  font-weight: 600;
+  font-size: 20px;
+  line-height: 25px;
+  letter-spacing: -.018em;
+  overflow-wrap: anywhere;
+  scrollbar-width: thin;
+}
+.thread-rename-actions { display: flex; gap: 6px; margin-top: 8px; }
+.thread-rename .thread-rename-save { background: var(--ink); color: var(--room); border-color: var(--ink); }
+.thread-rename .thread-rename-save:disabled { opacity: .55; }
+#thread-rename-notice { margin-top: 8px; color: var(--read); overflow-wrap: anywhere; }
+#thread-rename-notice:empty, #clew[data-new-thread] .thread-rename { display: none; }
+@media (max-width: 760px) {
+  .thread-rename button { min-height: 44px; }
+}
 #threads a[data-thread-id], #all-threads a[data-thread-id], #outline a[data-topic-id]:not([data-conversation]) {
   position: relative;
   -webkit-touch-callout: none;
@@ -763,6 +805,11 @@ html { overflow-anchor: none; }
 #clew { --rail-action-width: 26px; }
 #topic-scroll #outline [data-folder], #topic-scroll #outline > a, #topic-scroll #people > a,
 #all-threads a[data-thread-id] { padding-right: var(--rail-action-width); }
+#topic-list a[data-thread-id] {
+  position: relative;
+  padding-right: var(--rail-action-width);
+  -webkit-touch-callout: none;
+}
 .rail-actions {
   position: absolute;
   inset: 0 0 0 auto;
@@ -794,8 +841,8 @@ html { overflow-anchor: none; }
     column-gap: 4px;
     padding-right: var(--rail-action-width);
   }
-  :is(#threads, #all-threads, #outline) a:hover,
-  #clew:not([data-rail-hover]) :is(#threads, #all-threads, #outline) a:focus-visible { --rail-menu: 1; }
+  :is(#threads, #topic-list, #all-threads, #outline) a:hover,
+  #clew:not([data-rail-hover]) :is(#threads, #topic-list, #all-threads, #outline) a:focus-visible { --rail-menu: 1; }
 }
 .toast-tray {
   position: fixed;
@@ -886,7 +933,10 @@ html { overflow-anchor: none; }
   #thread-title, #threads a[data-thread-id], #outline a[data-topic-id] { box-sizing: border-box; min-height: 44px; min-width: 44px; }
   #clew { --rail-action-width: 44px; }
   .rail-actions { opacity: 1; }
-  #threads a[data-thread-id], #outline a[data-topic-id] { -webkit-user-select: none; user-select: none; }
+  #threads a[data-thread-id], #topic-list a[data-thread-id], #outline a[data-topic-id] {
+    -webkit-user-select: none;
+    user-select: none;
+  }
   .menu-recovery {
     inset: auto 8px calc(8px + env(safe-area-inset-bottom));
     width: auto;

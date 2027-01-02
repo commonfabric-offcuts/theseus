@@ -277,3 +277,12 @@
 #clew-team-cards .team-additions:has(.team-candidates:empty):not(:has(> button:not([hidden]))) .team-outside-heading {
   display: none;
 }
+
+.clew-team-opening-retry:not([hidden]) {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.clew-team-opening-retry p { margin: 0; }
+.clew-team-opening-retry button { padding: 6px 12px; }

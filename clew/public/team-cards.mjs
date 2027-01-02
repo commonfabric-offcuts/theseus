@@ -39,19 +39,24 @@ async function openTeamCards(host, options) {
   signal.throwIfAborted();
   if (!current()) throw new Error('Team is no longer open.');
 
-  const request = async (name, args, readClass) => {
+  const request = async (name, args, readClass, initial = false) => {
     signal.throwIfAborted();
-    const result = checkedView(await api.view(name, args, { signal, readClass }), bootstrap.instance_id);
+    const result = checkedView(await api.view(name, args, { signal, readClass,
+      ...(initial && options.openingReadOptions) }), bootstrap.instance_id);
     signal.throwIfAborted();
     if (!current()) throw new Error('Team is no longer open.');
     return result;
   };
   async function read(name, args) {
     if (name !== 'workspace_team') return request(name, args, 'foreground');
-    const [header, answer] = await Promise.all([
-      request('topic', { topic_id: topicId }, 'foreground'),
-      request(name, { ...args, topic_id: topicId }, 'foreground'),
-    ]);
+    const roster = initial => request(name, { ...args, topic_id: topicId }, 'foreground', initial);
+    const topic = initial => request('topic', { topic_id: topicId }, 'foreground', initial);
+    const [header, answer] = !painted && opening
+      ? await opening.read(async () => {
+          const answer = await roster(true);
+          return [await topic(true), answer];
+        })
+      : await Promise.all([topic(false), roster(false)]);
     if (header.topic.id !== topicId || answer.topic_id !== topicId ||
         header.topic.workspace_id !== workspace || answer.workspace_id !== workspace)
       throw new Error('Team topic could not be confirmed.');
@@ -74,7 +79,28 @@ async function openTeamCards(host, options) {
   pencilSource.innerHTML = '<svg data-pencil-glyph viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" d="M4 20h4L19 9a2.1 2.1 0 0 0-4-4L4 16z M13.5 6.5l4 4"/></svg>';
   const cardHost = doc.createElement('div');
   cardHost.className = 'clew-agent-cards topic-agents-page';
-  host.replaceChildren(pencilSource, cardHost);
+  const status = doc.createElement('p'), retry = doc.createElement('button');
+  const retryLine = doc.createElement('div');
+  retryLine.className = 'clew-team-opening-retry';
+  status.setAttribute('role', 'status');
+  retryLine.hidden = true;
+  retry.type = 'button';
+  retry.textContent = 'Retry';
+  retry.onclick = () => {
+    if (opening?.retry()) return;
+    stopped = false;
+    retryLine.hidden = true;
+    void update();
+  };
+  retryLine.append(status, retry);
+  host.replaceChildren(pencilSource, retryLine, cardHost);
+  const opening = options.openingRetries?.(signal, value => {
+    if (signal.aborted) return;
+    status.textContent = value ? options.openingTeamWords : '';
+    retryLine.hidden = !value;
+    page.note.hidden = Boolean(value);
+  });
+  let painted = false, stopped = false;
   function openOriginal(target) {
     if (current()) doc.defaultView.open('/' + routeHref(target), '_blank', 'noopener,noreferrer');
   }
@@ -205,11 +231,12 @@ async function openTeamCards(host, options) {
 
   let loading = false, waiting = false;
   async function update() {
-    if (!current()) return;
+    if (stopped || !current()) return;
     if (loading) { waiting = true; return; }
     loading = true;
     try {
       if (await page.load()) {
+        painted = true;
         for (const { card, name, view, buttons, header, status } of cards.mounts.values()) {
           if (header.lastElementChild !== status && !status.contains(doc.activeElement)) header.append(status);
           const latest = card.querySelector('.agent-card-messages');
@@ -220,6 +247,11 @@ async function openTeamCards(host, options) {
           if (pill) pill.dataset.initials = name.trim().split(/\s+/u).slice(0, 2)
             .map(word => Array.from(word)[0]).join('').toLocaleUpperCase();
         }
+      } else if (!painted && opening && current()) {
+        stopped = true;
+        status.textContent = page.note.textContent;
+        page.note.hidden = true;
+        retryLine.hidden = false;
       }
     } finally {
       loading = false;

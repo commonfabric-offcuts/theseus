@@ -11,6 +11,7 @@ import { messageBar } from './message-bar.mjs';
 import { presentMenu } from './menu.mjs';
 import { menuActions } from './menu-actions.mjs';
 import { closeThread, threadWindows } from './thread-window.mjs';
+import { mountThreadRename } from './thread-rename.mjs';
 export { windowView } from './thread-window.mjs';
 
 const option = (key, text, shortcut) => ({ key, text, shortcut });
@@ -96,7 +97,7 @@ export function checkedOpener(answer, topic, row) {
       (row.aside == null || item.stack_position.aside_revision === row.aside)) return item;
 }
 
-export function mountMenus(page, signal, session, { reply, refresh, list, room, life, navigate, closed, threadRows, explain, request }) {
+export function mountMenus(page, signal, session, { reply, refresh, list, room, life, navigate, renamePlace, closed, threadRows, explain, request }) {
   const { api, bootstrap } = session;
   const doc = page.ownerDocument, win = doc.defaultView;
   const current = () => !signal.aborted && !api.peopleChecking && !page.hidden;
@@ -106,6 +107,14 @@ export function mountMenus(page, signal, session, { reply, refresh, list, room, 
     if (tools) tools.tell(text);
     else doc.getElementById('reader-status').textContent = text;
   };
+  const rename = mountThreadRename(page, signal, session, current, id => {
+    const item = messages?.get(id);
+    const position = item?.stack_position;
+    const revision = position?.name_revision ?? item?.acts?.name_revision;
+    if (hasMessageActions(item) && !item.whisper && item.topic_id === page.dataset.topic &&
+        (!position?.root_id || position.root_id === id) && Number.isSafeInteger(revision) && revision >= 0 &&
+        threadId(doc.getElementById('thread-title')) === id) return { revision };
+  }, () => refresh(true), renamePlace);
   let removeNotice;
   const actions = menuActions(session, signal, current, tell, refresh, list, undo => {
     removeNotice?.();
@@ -285,12 +294,20 @@ export function mountMenus(page, signal, session, { reply, refresh, list, room, 
       if (choice === 'reader') return tools.openReader(card);
       if (choice === 'wiki') return file(root, anchor, fetched ? valid : undefined);
       const address = new URLSearchParams({ topic: item.topic_id, message: id });
+      if (choice === 'rename') {
+        if (threadId(doc.getElementById('thread-title')) === id && doc.getElementById('all-threads').hidden) {
+          return rename.begin(id, anchor);
+        }
+        const url = new URL('/clew/?' + address, win.location.href);
+        if (session.windowView) url.hash = win.location.hash;
+        return navigate(url.href, { renameTo: id });
+      }
       if (choice === 'window') {
         session.windows ??= threadWindows(session, life, navigate);
         void session.windows.open(item, room(), dialog || page, current, tell);
       } else if (choice === 'tab') {
         win.open('/clew/?' + address, '_blank', 'noopener');
-      } else if (['rename', 'Start a new dossier', 'Start a topic from this', 'Move dossier to a new topic',
+      } else if (['Start a new dossier', 'Start a topic from this', 'Move dossier to a new topic',
         'Move to topic…', 'join-up', 'join-down', 'move-up', 'move-down', 'trash'].includes(choice)) {
         // The full editor owns quote selection, destinations and the confirmed
         // neighbour order. A sparse opening cannot safely infer an adjacent thread.
@@ -364,12 +381,12 @@ export function mountMenus(page, signal, session, { reply, refresh, list, room, 
   signal.addEventListener('abort', dismiss, { once: true });
   doc.addEventListener('visibilitychange', () => { if (doc.hidden) dismiss(); }, { signal });
   return {
-    dismiss, invoke: open, finish,
+    dismiss, invoke: open, finish, rename: rename.begin,
     more(event, card) { open(event, null, card); },
     light: bar.show, point,
     controls: bar.update,
     get open() { return menu?.open || sheet?.open || bar.open; },
     topics(rows) { topics = rows; check(); },
-    messages(rows, handlers) { messages = rows; tools = handlers; check(); },
+    messages(rows, handlers) { messages = rows; tools = handlers; check(); rename.update(); },
   };
 }
