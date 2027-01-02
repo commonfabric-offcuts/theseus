@@ -163,6 +163,15 @@ quotes remain separate from addressees. A later Notebook revision does not
 replace the selected one. `delivery.ack` settles only the named incoming
 delivery; it does not mean the topic is complete or that a wake was accepted.
 
+For `draft.save`, include `"check_draft_revision": true` alongside
+`draft_revision` in `expected` to save only if the stored revision still
+matches. Revision zero requires a new draft. If two tabs start from zero
+for the same actor, source and topic, the first save wins even when the
+tabs chose different draft IDs. A mismatch returns `REVISION_CONFLICT`
+and leaves the saved words intact. Keep the unsaved words and read
+`editor_state` to reconcile. Omitting the flag or setting it to `false`
+keeps the existing behavior, including joining an existing draft by source.
+
 ## Passage required on agent replies
 
 Every agent reply, including raw `command`, prepared sends, `reply`,

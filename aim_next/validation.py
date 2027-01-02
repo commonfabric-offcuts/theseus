@@ -224,7 +224,7 @@ COMMANDS = {
     "stack.cover_refresh": "_command_stack_cover_refresh",
     "tool.use": "_command_tool_use", "tool.link": "_command_tool_link", "tool.record": "_command_tool_record",
 }
-EXPECTED = {"agent_invitation.sign_in": set(), "release_card.create": set(), "release_card.update": {"message_revision"}, "current_rule.update": {"rule_revision", "item_revision"},"workspace.link_set": {"link_revision"},**{"assessment."+name:set() for name in ("request","attach","finish","renew","abandon")},"agent.execution": {"execution_revision"}, "agent.retire": set(), "agent.retire_undo": set(), "workspace.create": {"workspace_revision"}, "draft.save": {"draft_revision", "reply_through"},
+EXPECTED = {"agent_invitation.sign_in": set(), "release_card.create": set(), "release_card.update": {"message_revision"}, "current_rule.update": {"rule_revision", "item_revision"},"workspace.link_set": {"link_revision"},**{"assessment."+name:set() for name in ("request","attach","finish","renew","abandon")},"agent.execution": {"execution_revision"}, "agent.retire": set(), "agent.retire_undo": set(), "workspace.create": {"workspace_revision"}, "draft.save": {"draft_revision", "reply_through", "check_draft_revision"},
             "note.save": {"note_revision"}, "topic_pin.set": set(), "image.star": {"star_revision"}, "submission.prepare": {"draft_revision", "reply_archive_confirmed", "reply_through", "reply_edit_commit"},
             "submission.resolve": set(), "submission.set_aside": set(), "submission.keep_discarded_reply": {"reply_through"},
             "reply_draft_history.clear": set(), "reply_draft_history.restore": set(),
@@ -662,6 +662,10 @@ def _command_envelope(envelope):
                 raise Refusal("INVALID_ARGUMENT", "An open destination is a topic or Conversation")
             continue
         if key == "authority" or (kind, key) == ("topic.update", "topic_fields"):
+            continue
+        if (kind, key) == ("draft.save", "check_draft_revision"):
+            if type(value) is not bool:
+                raise Refusal("INVALID_ARGUMENT", "check_draft_revision must be true or false")
             continue
         if (kind, key) == ("submission.prepare", "reply_archive_confirmed"):
             if type(value) is not bool:

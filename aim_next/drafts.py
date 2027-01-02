@@ -267,6 +267,9 @@ class Drafts:
         if row and (row["source_key"] != source_key or row["topic_id"] != topic_id or row["generation"] != generation or
                     not self._keeps_source(db, actor, prior, ref)):
             raise Refusal("REVISION_CONFLICT", "The draft source or generation has changed")
+        # A new id can resolve to a draft another tab saved first.
+        if envelope["expected"].get("check_draft_revision"):
+            _revision(envelope["expected"], "draft_revision", revision)
         payload = self._writing(args)
         destination = args.get("pencil_destination")
         if destination is not None:
