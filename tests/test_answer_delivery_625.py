@@ -40,6 +40,75 @@ class AnswerDelivery625(ReaderCase):
     def ack(self, item):
         return self.committed(self.command("delivery.ack", target={"delivery_id": item["id"]}, actor="agent-a"))
 
+    def test_reply_flags_for_answer_deliveries(self):
+        def check(mid, author, expected):
+            for reader in ("owner", "agent-a"):
+                page = self.store.view(reader, "topic_messages", {"topic_id": "t1", "message_ids": [mid]})
+                item, = page["items"]
+                self.assertEqual((item["awaiting_reply"], item.get("awaiting_ask_reply"), item["no_agent_notified"]),
+                                 expected if reader == author else (False, None, False), (mid, reader))
+
+        # A person's thumbs-up delivers the original Ask to its author.
+        # A written reply has its own delivery instead.
+        alone = (False, False, True)
+        received = (True, False, False)
+        thumb = self.ask()
+        check(thumb, "agent-a", alone)
+        self.committed(self.thumb(thumb))
+        check(thumb, "agent-a", received)
+        written = self.ask()
+        check(written, "agent-a", alone)
+        self.committed(self.post(actor="owner", parent=written, ask=False))
+        check(written, "agent-a", alone)
+
+        # An ordinary delivery and an answer delivery can name the same Ask.
+        self.participation("agent-b", True)
+        both = self.ask()
+        check(both, "agent-a", received)
+        self.committed(self.thumb(both))
+        check(both, "agent-a", received)
+
+        human = self.ask(actor="owner", addressees=["agent-a"])
+        check(human, "owner", (True, True, False))
+        self.committed(self.command("message.thumb", {"thumbed": True}, target={"message_id": human},
+                                    expected={"thumb_revision": 0}, actor="agent-a"))
+        check(human, "owner", (False, False, False))
+
+    def test_reply_delivery_plan(self):
+        from aim_next.stacks import awaiting_fields
+        from aim_next.store import _connect
+
+        ids = [self.ask() for _ in range(6)]
+        self.committed(self.thumb(ids[-1]))
+        page = self.store.view("agent-a", "topic_messages", {"topic_id": "t1", "message_ids": ids})
+        rows = page["items"]
+        self.assertEqual(len(rows), 6)
+        db, _ = _connect(self.path)
+        self.addCleanup(db.close)
+        for count in (0, 1, 6):
+            with self.subTest(count=count):
+                items = list(reversed(rows))[:count]
+                order = [item["id"] for item in items]
+                queries = []
+                db.set_trace_callback(queries.append)
+                try:
+                    awaiting_fields(db, "agent-a", {"id": "t1"}, items)
+                finally:
+                    db.set_trace_callback(None)
+                self.assertEqual([item["id"] for item in items], order)
+                self.assertEqual([item["id"] for item in items if not item["no_agent_notified"]],
+                                 [mid for mid in order if mid == ids[-1]])
+                lookups = [q for q in queries if " deliveries " in q]
+                if not count:
+                    self.assertFalse(lookups)
+                    continue
+                lookup, = lookups
+                plan = [r[3] for r in db.execute("EXPLAIN QUERY PLAN " + lookup)]
+                for index in ("ordinary_message_delivery", "answer_receipt_message"):
+                    self.assertTrue(any("SEARCH " in step and index in step for step in plan), plan)
+                for step in plan:
+                    self.assertNotIn(step.split()[:2], (["SCAN", "d"], ["SCAN", "r"]), plan)
+
     def test_answering_thumb_is_delivered_without_public_writing_and_survives_restart(self):
         ask = self.ask()
         before = self.sql("SELECT count(*) FROM messages")[0][0]
