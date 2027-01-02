@@ -81,20 +81,24 @@ async function check(browser, width) {
       assert((await find('#topic-active').boundingBox()).y >= (await find('#topic-new').boundingBox()).y);
       assert(!await find('#topic-active a[data-thread-id="' + asks[0][0] + '"]').count());
       await find('#for-you:visible').waitFor();
-      await page.evaluate(() => {
-        const composer = document.getElementById('topic-new').getBoundingClientRect();
-        const fixed = document.getElementById('for-you').getBoundingClientRect();
-        window.scrollBy(0, composer.top - fixed.top - 4);
-      });
       const tapTargets = () => {
         const start = document.getElementById('topic-new'), forYou = document.getElementById('for-you');
         const a = start.getBoundingClientRect(), b = forYou.getBoundingClientRect();
         const intersects = a.top < b.bottom && a.bottom > b.top && a.right > b.left;
         const hit = document.elementFromPoint(a.right - 5, (a.top + a.bottom) / 2);
-        return { intersects, startTap: start.contains(hit), forYouTap: forYou.contains(hit), start: a.toJSON(), forYou: b.toJSON() };
+        const original = document.elementFromPoint(320, 860);
+        const originalTarget = start.contains(original) ? 'New thread' : forYou.contains(original) ? 'For you' : null;
+        return { intersects, originalTarget, startTap: start.contains(hit), forYouTap: forYou.contains(hit),
+          start: a.toJSON(), forYou: b.toJSON(), scroll: window.scrollY };
       };
+      const before = process.env.HOME_COMPOSER_PROBE && await page.evaluate(tapTargets);
+      await page.evaluate(() => {
+        const composer = document.getElementById('topic-new').getBoundingClientRect();
+        const fixed = document.getElementById('for-you').getBoundingClientRect();
+        window.scrollBy(0, composer.top - fixed.top - 4);
+      });
       if (process.env.HOME_COMPOSER_PROBE) {
-        console.log(browser.browserType().name(), width, JSON.stringify(await page.evaluate(tapTargets)));
+        console.log(browser.browserType().name(), width, JSON.stringify({ before, aligned: await page.evaluate(tapTargets) }));
         return;
       }
       await page.waitForFunction(() => {
