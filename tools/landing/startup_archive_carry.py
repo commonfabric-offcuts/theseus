@@ -161,6 +161,22 @@ def materialize(repo, commit, destination, env):
             stream.write(raw)
 
 
+def preload_inputs(repo, tree, env):
+    """Read the page and top-level styles from the tree the bundler will check."""
+    objects = {}
+    for row in git(repo, "ls-tree", "-z", tree, "--", "clew/public/", env=env).split(b"\0"):
+        if not row:
+            continue
+        entry, path = row.split(b"\t", 1)
+        if path == b"clew/public/index.html" or path.endswith(b".css"):
+            mode, kind, oid = entry.split()
+            name = os.fsdecode(path)
+            require(kind == b"blob" and mode in (b"100644", b"100755"),
+                    f"Expected regular Clew preload input {name}")
+            objects[name] = oid
+    return dict(blobs(repo, objects, env))
+
+
 def identity(files, pin):
     proof = {"bundler_tree": pin}
     if ARCHIVE in files:
@@ -190,9 +206,18 @@ def bundle(repo, tree, base, env, generated, *, build):
         if generated & CLEW:
             public = folder / "clew/public"
             public.mkdir()
+            inputs = preload_inputs(repo, tree, env)
+            for name, raw in inputs.items():
+                with (folder / name).open("xb") as stream:
+                    stream.write(raw)
             run(["node", CLEW_BUNDLER], cwd=folder)
-            require({p.relative_to(folder).as_posix() for p in public.iterdir()} == CLEW,
+            require(not public.is_symlink() and public.is_dir(), "Expected regular Clew output directory")
+            require({p.relative_to(folder).as_posix() for p in public.iterdir()} == CLEW | inputs.keys(),
                     "The Clew bundler must emit the exact 17 generated files")
+            for name, raw in inputs.items():
+                target = folder / name
+                require(not target.is_symlink() and target.is_file() and target.read_bytes() == raw,
+                        f"The Clew bundler changed preload input {name}")
             for name in sorted(CLEW):
                 target = folder / name
                 require(target.is_file() and not target.is_symlink(), f"Expected regular output {name}")
