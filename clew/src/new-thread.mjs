@@ -1,3 +1,4 @@
+import { timingCall } from '../../web/action-timing.mjs';
 import { pencilShortcut } from '../../web/pencil-keys.mjs';
 import { openJournal } from '../../web/journal.mjs';
 import { mountReply } from './reply.mjs';
@@ -8,6 +9,7 @@ import { editorKey } from '../../web/editor.mjs';
 // Window listeners at the event target can run in registration order.
 // Flush and close each live writer before app teardown aborts their signals.
 const departure = new EventTarget();
+const reloading = () => performance.getEntriesByType('navigation')[0]?.type === 'reload';
 export function closeWriting() {
   departure.dispatchEvent(new Event('pagehide'));
 }
@@ -37,7 +39,7 @@ async function openAttempt(bootstrap, topicId, signal) {
 // A popup takes the whole writer lock, including any other draft on it.
 // Keep replies in different threads on distinct writers from the outset.
 // New thread has a topic-wide writer, opened only when used.
-export async function writingJournal({ bootstrap, windows }, topicId, root, item, signal, expected) {
+export async function writingJournal({ bootstrap, windows, windowView, transfer }, topicId, root, item, signal, expected) {
   let journal;
   // openJournal uses this argument only for the tab's return hint.
   // The editor, its persisted keys and all reads still use the real topic.
@@ -56,13 +58,27 @@ export async function writingJournal({ bootstrap, windows }, topicId, root, item
   // The generic sign-in hint can name the same writer for every new
   // thread. Seed a fresh thread hint in that case, before taking a lock.
   const hint = storage.getItem(key);
-  if (!expected && (root && bootstrap.person && !hint || windows?.reserved(hint))) {
+  const reserved = !expected && windows?.reserved(hint);
+  if (!expected && (root && bootstrap.person && !hint || reserved)) {
     storage.setItem(key, crypto.randomUUID());
   }
+  // A thread can own pictures on more than one reply. A reload or a
+  // pop-out opened from the thread list inherits the tab's writer hint.
+  // Its native close can return the same thread without a new writer ID.
+  // Let the old page drain its queue before exposing any other writer.
+  const recover = (!expected || expected === hint) && !reserved && /^[0-9a-f-]{36}$/.test(hint ?? '') &&
+    (reloading() || !expected && (windowView?.ticket.root === root || transfer?.root === root));
+  if (recover) expected = hint;
   for (let attempt = 0; ; attempt++) {
     if (expected) storage.setItem(key, expected);
     journal = await openAttempt(bootstrap, returnScope, signal);
     if (signal.aborted) return journal.close();
+    if (recover && expected === hint && journal.writerId !== hint && attempt >= 8) {
+      // Never hand off this temporary writer or replace the original
+      // pointer. The saved words can still be shown while it is locked.
+      journal.heldWriter = hint;
+      return journal;
+    }
     if (!expected || journal.writerId === expected) {
       if (!previous || previous === journal.writerId) break;
       // Do not strand an adopted draft if the tab cannot record its ID.
@@ -101,7 +117,7 @@ export async function writingJournal({ bootstrap, windows }, topicId, root, item
 
 // The topic and the selected message have distinct journal keys. Switch
 // between them only after the current writer has kept the last local edit.
-export function mountWriting(host, { editor, ...options }, { write, published, resume, remember, closePanels }) {
+export function mountWriting(host, { editor, replyEditor, ...options }, { write, published, resume, remember, closePanels }) {
   const { signal, selection, messages, bootstrap, topicId } = options;
   const page = document.getElementById('clew'), start = document.getElementById('new-thread');
   let target = selection.id, confirmAnswer;
@@ -188,6 +204,10 @@ export function mountWriting(host, { editor, ...options }, { write, published, r
       }
       target = requested;
       selection.id = target;
+      if (!create && !options.threadId) {
+        if (returning) document.getElementById('topic-new').focus({ preventScroll: true });
+        return;
+      }
       if (!create && messages().size && !target) {
         host.dataset.journal = 'read-only';
         host.textContent = 'No public message to reply to in this thread.';
@@ -206,13 +226,15 @@ export function mountWriting(host, { editor, ...options }, { write, published, r
         confirmed(result) {
           if (result?.answered_ask?.id === target && !creating) confirmAnswer?.(result);
         },
-        // The opening's topic draft predates any edits made in this visit.
         editor: openingEditor,
         selection: create ? { remember() {} } : selection,
         newThread: create ? {
           recipient,
           close: () => show(false),
-          published(id) { if (!leaving && !switching) published(id, target); },
+          published(id, timing) {
+            if (leaving || switching) return timingCall(timing, 'finish', 'incomplete', 'retired');
+            published(id, target, timing);
+          },
         } : null,
       });
       if (!signal.aborted && root && keep) completeReturn(bootstrap, topicId, root, journal.writerId, keep.target.id);
@@ -230,12 +252,13 @@ export function mountWriting(host, { editor, ...options }, { write, published, r
     }
   }
   start.addEventListener('click', () => show(true), { signal });
+  document.getElementById('topic-new').addEventListener('click', () => show(true), { signal });
   // Only our own writing field may surrender a text shortcut. Other
   // inputs, open menus and input methods keep their keystrokes.
   function shortcut(event, input) {
     if (event.defaultPrevented || event.isComposing || event.keyCode === 229 ||
         pencilShortcut(event) !== 'message' || page.hidden || start.hidden ||
-        document.documentElement.matches('.show-team, .show-knowledge') ||
+        document.documentElement.matches('.show-team, .show-knowledge, .show-pins') ||
         document.querySelector('dialog[open], .fold-menu:not([hidden])')) return;
     event.preventDefault();
     if (event.repeat || start.disabled || input?.take() === false) return;
@@ -246,7 +269,10 @@ export function mountWriting(host, { editor, ...options }, { write, published, r
       shortcut(event);
     }
   }, { signal });
-  const ready = show(write && canStart, { initial: true, openingEditor: editor });
+  // Only this first attempt receives a snapshot. A failed journal open,
+  // a different target or New thread also spends the opportunity.
+  const create = write && canStart;
+  const ready = show(create, { initial: true, openingEditor: create ? editor : replyEditor });
   // Preserve the first failure for opening timing. Reader, For you and
   // Ask need the current writer, which may have recovered through Retry.
   const settled = ready.catch(() => {});
@@ -275,7 +301,9 @@ export function mountWriting(host, { editor, ...options }, { write, published, r
     // No field exists while storage is opening (including Retry). Navigation
     // can retire that attempt, but must never skip a live field's strict save.
     handoff() {
-      if (creating || leaving || switching && keep) return null;
+      // A new window must not take a temporary ID or outrun the reload
+      // that is still waiting to find the original writer.
+      if (creating || leaving || switching && keep || journal?.heldWriter || !keep && reloading()) return null;
       return { primary: keep, target };
     },
     async answer(id, done) {
@@ -294,6 +322,13 @@ export function mountWriting(host, { editor, ...options }, { write, published, r
       if (!current() || target !== id || !input || !keep) throw Error('Reply unavailable');
       confirmAnswer = done;
       input.focus();
+    },
+    // An offered reload can still be dismissed during the strict save.
+    // Keep the writer active until the browser actually leaves.
+    async flush() {
+      const active = keep;
+      return !leaving && !switching && (!active || await active()) &&
+        !signal.aborted && !switching && active === keep;
     },
     async keep() {
       // A late receipt cannot supersede an explicit navigation while

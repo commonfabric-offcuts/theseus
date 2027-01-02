@@ -137,6 +137,8 @@ button:enabled, a[href] { cursor: pointer; }
 .md-block { display: block; }
 .md-table-wrap, .md-pre, pre { max-width: 100%; overflow-x: auto; }
 .md-table { border-collapse: collapse; }
+.md-table .short-cell { white-space: nowrap; }
+:is(.message-words, .pins-details) .md-table tr:last-child > td { border-bottom: 0; }
 .md-table :is(th, td) { padding: 4px 10px; border-bottom: 1px solid var(--ownEdge); text-align: start; }
 .md-quote { font-size: 14px; line-height: 1.4; color: var(--read); }
 .md-pre, pre { white-space: pre; }

@@ -1,12 +1,20 @@
 import { askFor } from './feed-ask.mjs';
 import { threadList } from './thread-list.mjs';
-import { gather, ordered, stackCover, stackName } from '../../web/stack-order.mjs';
+import { editPlacement, gather, ordered, stackCover, stackName } from '../../web/stack-order.mjs';
 import { parseBlocks, inlineWords } from '../../web/message-format.mjs';
 import { messagePreview } from '../../web/message-preview.mjs';
 import { messageWriter } from '../../web/message-attribution.mjs';
 
 const time = new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit' });
 const text = (node, words) => { if (node.textContent !== words) node.textContent = words; };
+
+export function movedReply(item, root) {
+  return item && item.id !== root ? editPlacement(item, root) : null;
+}
+
+export function messageTime(item, root) {
+  return movedReply(item, root)?.at_ms ?? item?.sent_ms;
+}
 
 // Interpret the original block structure once. A written link label can
 // itself begin with list, heading or quote punctuation. It is still text.
@@ -55,14 +63,21 @@ export function threadsOf(views) {
     const first = messages.indexOf(fresh[0]);
     return { id: dossier, messages, newest, title: name || excerpt || 'Thread',
       get cover() { return stackCover(group, { alone: true, provenance: true }); },
-      newAt: fresh[0]?.id, count: fresh.length, readTo: messages[first - 1]?.sent_ms };
+      newAt: fresh[0]?.id, count: fresh.length, readTo: messageTime(messages[first - 1], dossier) };
   });
+}
+
+function activeThread(group) {
+  const position = group.messages[0].stack_position;
+  return !position?.trashed && (!position?.below || position.aside_keep);
 }
 
 export function chooseThread(groups, target, active) {
   if (target) return groups.find(g => g.messages.some(item => item.id === target));
-  return groups.find(g => g.id === active) ??
-    groups.reduce((recent, g) => !recent || recent.newest < g.newest ? g : recent, null);
+  // undefined is the first visit. null is an intentional empty selection.
+  if (active === null) return null;
+  return (active && groups.find(g => g.id === active)) ??
+    groups.reduce((recent, g) => activeThread(g) && (!recent || recent.newest < g.newest) ? g : recent, null);
 }
 
 export function publicTarget(thread, preferred) {
@@ -71,10 +86,11 @@ export function publicTarget(thread, preferred) {
     entries.reduce((recent, item) => !recent || item.seq > recent.seq ? item : recent, null)?.id;
 }
 
-export function drawLine(line, count, through, wait = '') {
+export function drawLine(line, count, through, wait = '', editedOnly = false) {
   if (!line.firstChild) line.append(line.ownerDocument.createElement('span'), line.ownerDocument.createElement('small'));
   text(line.firstChild, count ? count + ' new' : 'Nothing new');
-  text(line.lastChild, [through == null ? '' : 'you read to ' + time.format(through), wait].filter(Boolean).join(', '));
+  const detail = editedOnly ? 'edited since you read it' : through == null ? '' : 'you read to ' + time.format(through);
+  text(line.lastChild, [detail, wait].filter(Boolean).join(', '));
 }
 
 export function threadInfo(group, sizes) {
@@ -93,28 +109,51 @@ function threadRow(group, sizes, reader) {
   const [time, arrivals] = threadInfo(group, sizes).split('\n');
   const latest = group.messages.reduce((a, b) => a.seq > b.seq ? a : b);
   const preview = group.count && !latest.withheld && !latest.removal ? openerTitle(latest) : '';
-  return { id: group.id, title: group.title, waiting, count: group.count, time, arrivals, ms: latest.sent_ms, preview };
+  return { id: group.id, title: group.title, newest: group.newest, waiting, count: group.count, time, arrivals, ms: latest.sent_ms, preview };
 }
 
-// Only keep display fields from additional pages. They never join the
-// reader's working set or advance its sparse message cursors.
+// Keep display fields and action boundaries from additional pages. They
+// never join the reader's working set or advance its sparse cursors.
 function previewRows(page, reader) {
   const sizes = new Map(page.dossiers.map(row => [row.root_id,
     row.message_cursor == null ? 0 : (row.reply_total ?? Infinity) + 1]));
   const groups = threadsOf({ reader, messages: page.items });
-  return groups.filter(group => sizes.has(group.id)).map(group => threadRow(group, sizes, reader));
+  return groups.filter(group => sizes.has(group.id)).map(group => {
+    const root = group.messages.find(item => item.id === group.id);
+    const through = Math.max(...group.messages.map(item => item.seq));
+    // Day headings clone the row on every paint. Keep the action fields
+    // independent of the display object, dates and unread counts.
+    return { ...threadRow(group, sizes, reader), menuTarget: {
+      id: group.id, through, revision: root?.revision, aside: root?.stack_position?.aside_revision,
+      cover: root?.acts?.cover_revision, canMove: root?.stack_position?.can_move,
+      blocked: !!(root?.removal || root?.withheld || root?.withdrawal || root?.acts?.trashed || root?.stack_position?.trashed),
+    } };
+  });
 }
 
 // Freeze the opening line and timestamp. Receipts cannot shrink the
 // visit's count, and later pages may contain replies first skipped by a
 // sparse opening. Count each other writer's visible message just once.
 export function visitBoundary(thread, reader, boundary) {
-  boundary ??= { through: thread.newest, ids: new Set(), later: new Set() };
-  const { through, ids, later } = boundary;
+  boundary ??= { through: thread.newest, ids: new Set(), later: new Set(), edited: new Set() };
+  const { through, ids, later, edited } = boundary;
   for (const item of thread.messages) {
     if (item.removal || item.withheld || item.author_id === reader) continue;
     if (item.seq > through) later.add(item.id);
-    else if (item.unread) ids.add(item.id);
+    else if (item.unread && !ids.has(item.id)) {
+      ids.add(item.id);
+      // The diff proves the person read an earlier revision. An edited
+      // message they have never seen still counts as an ordinary arrival.
+      if (item.struck) edited.add(item.id);
+      else if (item.preview && item.revision > 1) {
+        // The opening omits strike ranges beyond the displayed excerpt.
+        (boundary.editPreviews ??= new Map()).set(item.id, item.revision);
+      }
+    } else if (item.revision > 1 && boundary.editPreviews?.get(item.id) === item.revision &&
+               (item.struck || !item.preview)) {
+      boundary.editPreviews.delete(item.id);
+      if (item.struck) edited.add(item.id);
+    }
   }
   const first = thread.messages.findIndex(item => ids.has(item.id) || later.has(item.id));
   if (first >= 0) {
@@ -122,7 +161,7 @@ export function visitBoundary(thread, reader, boundary) {
     if (!boundary.newAt) {
       boundary.newAt = item.id;
       boundary.start = item.seq;
-      boundary.readTo = thread.messages[first - 1]?.sent_ms;
+      boundary.readTo = messageTime(thread.messages[first - 1], thread.id);
     } else if (item.seq > through && item.seq < boundary.start) {
       // The first live preview may have skipped the start of the run.
       // Keep New immediately after the old reading position as it fills.
@@ -133,6 +172,7 @@ export function visitBoundary(thread, reader, boundary) {
   thread.newAt = boundary.newAt;
   thread.readTo = boundary.readTo;
   thread.count = ids.size + later.size;
+  thread.editedOnly = edited.size > 0 && edited.size === thread.count;
   thread.boundary = boundary;
   return boundary;
 }
@@ -144,7 +184,7 @@ export function mountThreads(host, signal, session) {
   const actions = doc.getElementById('thread-more');
   const people = doc.getElementById('thread-people'), end = doc.getElementById('thread-end');
   const list = threadList(doc, signal, session, previewRows);
-  let active, boundary;
+  let active = session.topicOnly ? null : undefined, boundary;
   signal.addEventListener('abort', () => {
     title.firstElementChild.textContent = people.textContent = '';
     heading.hidden = actions.hidden = people.hidden = end.hidden = true;
@@ -155,18 +195,20 @@ export function mountThreads(host, signal, session) {
     const groups = threadsOf(views);
     const thread = chooseThread(groups, target, active);
     if (!thread || active !== thread.id) boundary = null;
-    active = thread?.id;
+    active = thread?.id ?? null;
     host.dataset.threadId = active ?? '';
     heading.hidden = actions.hidden = people.hidden = !thread;
     if (thread) boundary = visitBoundary(thread, views.reader, boundary);
-    const showCount = list(views, groups.map(group => threadRow(group, views.threadSizes, views.reader)), active);
+    const showCount = list(views, groups.filter(activeThread).map(group => threadRow(group, views.threadSizes, views.reader)), active);
     end.hidden = !thread || !!thread.count;
     if (!thread) return null;
     thread.showCount = showCount;
     text(title.firstElementChild, thread.title);
     const writers = new Set(thread.messages.filter(item => !item.removal && !item.withheld).map(messageWriter));
-    text(people, Array.from(writers, id => id === views.reader ? 'you' : nameOf(id)).join(', '));
-    if (!thread.count) drawLine(end, 0, thread.messages.at(-1).sent_ms);
+    const position = thread.messages[0].stack_position;
+    const state = position?.below && !position.aside_keep ? position.aside_done ? 'Done · ' : 'Archived · ' : '';
+    text(people, state + Array.from(writers, id => id === views.reader ? 'you' : nameOf(id)).join(', '));
+    if (!thread.count) drawLine(end, 0, messageTime(thread.messages.at(-1), thread.id));
     return thread;
   };
 }

@@ -1,3 +1,4 @@
+import { fullAppPath } from './full-app-links.mjs';
 import { checkedView } from '../../web/freshness.mjs';
 
 function fitHeldHeader(scroller, header) {
@@ -92,7 +93,7 @@ export function mountTeamCards(page, signal, session, actions) {
       const { openTeamCards } = await import('./team-cards.mjs');
       scope.throwIfAborted();
       const opened = await openTeamCards(surface, {
-        ...session, ...actions, checkedView, signal: scope, close, backFocus: () => focus,
+        ...session, ...actions, checkedView, fullAppPath, signal: scope, close, backFocus: () => focus,
         actionCurrent: () => !page.hidden && page.dataset.topic === actions.topicId,
         openMessage(topic, id, asReply) {
           if (close()) actions.openMessage(topic, id, asReply);

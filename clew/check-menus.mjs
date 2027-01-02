@@ -69,14 +69,14 @@ async function check(browser, origin, width) {
     return stats;
   }
   try {
-    // Pinned pieces reads one count after the writer is ready. The menu
+    // Pinned pieces reads one summary after the first paint. The menu
     // must not issue another pin read before the first interaction.
     await page.addInitScript(() => {
       const fetch = window.fetch;
       window.pinStarts = [];
       window.fetch = function (url, init) {
         if (typeof init?.body === 'string' && init.body.includes('"topic_pins"')) {
-          window.pinStarts.push(document.getElementById('reply')?.dataset.journal);
+          window.pinStarts.push(!!document.querySelector('#messages .message-card'));
         }
         return fetch.apply(this, arguments);
       };
@@ -88,7 +88,7 @@ async function check(browser, origin, width) {
     assert.equal(await page.locator('.fold-menu, [role=menu], .wiki-filing, .message-bar, .message-actions').count(), 0, 'No menu DOM before pressing');
     const countsPins = await page.locator('#open-pins').count() === 1;
     if (countsPins) await page.waitForFunction(() => window.pinStarts.length > 0);
-    assert.deepEqual(await page.evaluate(() => window.pinStarts), countsPins ? ['ready'] : []);
+    assert.deepEqual(await page.evaluate(() => window.pinStarts), countsPins ? [true] : []);
     assert.deepEqual(reads.filter(row => row.name === 'topic_pins').map(row => row.args.topic_id),
       countsPins ? ['orchard'] : []);
     assert.deepEqual([...catalogs, ...roomAssets], []);
@@ -237,12 +237,10 @@ async function check(browser, origin, width) {
       await row.scrollIntoViewIfNeeded();
       const rect = await row.boundingBox();
       if (phone) assert(rect.width >= 44 && rect.height >= 44, JSON.stringify(rect));
-      const dots = () => row.evaluate(el => {
-        const pseudo = getComputedStyle(el, '::after');
-        return pseudo.content !== 'none' && pseudo.opacity !== '0';
-      });
+      const dots = () => row.locator('.rail-actions').evaluate(el =>
+        getComputedStyle(el, '::after').content !== 'none' && getComputedStyle(el).opacity !== '0');
       await page.mouse.move(1, 1);
-      assert.equal(await dots(), false);
+      assert.equal(await dots(), phone);
       if (width === 1440) await photo(name + '-rest');
       if (phone) {
         await page.mouse.move(rect.x + 12, rect.y + rect.height / 2);
@@ -275,6 +273,9 @@ async function check(browser, origin, width) {
     assert.notEqual(secondRoot, root);
     await focus(thread);
     await press('Shift+F10');
+    const moreThread = menu.getByRole('menuitem', { name: 'More', exact: true });
+    if (phone) await moreThread.tap();
+    else await moreThread.click();
     await choose('wiki');
     await page.getByRole('dialog', { name: 'File to wiki' }).waitFor();
     await press('Escape');
@@ -490,13 +491,22 @@ async function check(browser, origin, width) {
     await save(topic, 'state', 'topic.update', { topic_id: 'trail' });
     await hidePanel('topic');
     await showPanel('thread');
-    await save(thread, 'keep-dossier', 'stack.aside', { message_id: await thread.getAttribute('data-thread-id') });
+    const active = await page.locator('#messages').getAttribute('data-thread-id');
+    const filed = [];
+    page.on('request', r => {
+      if (r.url() === origin + '/api/command' && r.postDataJSON().kind === 'stack.aside') filed.push(r);
+    });
+    await focus(thread);
+    await press('Shift+F10');
+    await choose('close-thread');
+    assert.equal(await page.locator('#messages').getAttribute('data-thread-id'), active);
+    assert.equal(filed.length, 0);
     if (phone) {
       await thread.tap();
       await page.waitForURL(/message=/);
     }
     assert.deepEqual(errors, []);
-    return { width, stats, focus: true, reader: true, filedFrom: 3, replies: 5, draft: true, committed: phone ? 15 : 17, moved: true, catalogs: catalogs.length };
+    return { width, stats, focus: true, reader: true, filedFrom: 3, replies: 5, draft: true, committed: phone ? 14 : 16, moved: true, catalogs: catalogs.length };
   } finally { await page.close(); }
 }
 const directory = await mkdtemp(join(scratch, 'menus-'));

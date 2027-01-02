@@ -10,7 +10,7 @@ from .contract import READABLE, Refusal, _bounded_page, _identifier, _json, _pag
 from .delivery import _now_ms
 from .dossier_attachment_titles import IMAGE_TYPES
 from .file_tags import FILE_AVAILABLE, FILE_CARRIER_VISIBLE
-from .message_edit import revision, words
+from .message_edit import edited, revision, words
 from .notebook_cards import pin_excerpt
 from .operation_records import NOT_RUN_NOTICE
 from .stacks import ARCHIVE_RETURN, StackRoots, dossier_members, dossier_unread_for_roots, dossier_unread_rows
@@ -94,7 +94,7 @@ def _targets(db, actor, topic, ids, *, identity_only=False):
         return {}
     fields = "m.id,m.topic_id" if identity_only else (
         "m.id,m.topic_id,m.author_id,r.kind AS removal,x.message_id IS NOT NULL AS withdrawn,"
-        "m.author_id=:actor AS own,"
+        "m.author_id=:actor AS own,m.sent_ms," + edited() + " AS edited_ms,"
         "CASE WHEN m.topic_id=:topic AND r.kind IS NULL AND (x.message_id IS NULL OR m.author_id<>:actor) THEN "
         + words(chars=512, plain=True) + " END AS excerpt,"
         "CASE WHEN m.topic_id=:topic OR " + READABLE + " THEN t.title END AS destination,"
@@ -289,12 +289,16 @@ def _affected_pins(store, db, actor, topic, rows, pins):
     Only the requesting reader's deliveries, marks and readable acts can match.
     An ordinary changes reader pays nothing for this projection.
     """
+    hits = {}
     groups, deliveries, acts, sessions = {}, {}, {}, set()
     for row in rows:
         kind, ident, seq = row["resource_kind"], row["resource_id"], row["seq"]
         if not ident:
             continue
-        if kind == "delivery":
+        if kind == "topic_pins":
+            # Removing the last pin leaves no saved target to match.
+            hits[seq] = ident == topic
+        elif kind == "delivery":
             deliveries[seq] = ident
         elif kind == "acts" and ident == topic:
             acts[seq] = row["version"]
@@ -333,7 +337,7 @@ def _affected_pins(store, db, actor, topic, rows, pins):
             """, {"acts": _json(acts), "actor": actor, "topic": topic}):
             groups.setdefault(seq, set()).add(mid)
     ids = {mid for group in groups.values() for mid in group if mid is not None}
-    hits = dict.fromkeys(groups, False)
+    hits.update((seq, False) for seq in groups)
     if not ids:
         return hits
     try:
@@ -554,6 +558,8 @@ class TopicPins:
             changed = len(kept) != len(pins)
             if changed:
                 _save_pins(db, key, kept)
+        if changed:
+            self._change(db, "actor", actor, "topic_pins", topic["id"], self._commit_seq(db) + 1)
         return dict(target, kind=kind, pinned=pinned, changed=changed), []
 
     def _view_rail_pins(self, db, actor, args):
@@ -719,6 +725,8 @@ class TopicPins:
                 summary["agent_writer"] = source["agent_writer"]
             if kind == "message":
                 summary.update(author_id=row["author_id"], author_name=row["author_name"], replies=counts[mid]["replies"])
+                if not row["removal"] and not row["withdrawn"]:
+                    summary.update(sent_ms=row["sent_ms"], edited_ms=row["edited_ms"])
             answer["pins"].append(summary)
         dossiers = [pin for pin in answer["pins"] if pin["kind"] == "dossier" and not pin.get("moved")]
         if dossiers:

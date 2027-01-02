@@ -1,5 +1,6 @@
 import { dayStart, watchDays } from '../../web/times.mjs';
-import { restoreByline } from './cards.mjs';
+import { layoutMoveMarkers, restoreByline } from './cards.mjs';
+import { messageTime } from './threads.mjs';
 import { foldLabel, historyGroup, watchTotal } from './fold-state.mjs';
 import { mountSingleFolds } from './single-fold.mjs';
 
@@ -54,7 +55,7 @@ export function mountFolds(host, signal, room, topicId, place, menus, searchTarg
   function range({ expanded, hidden, thread, total }) {
     if (expanded || !hidden.size) return '';
     const held = thread.messages.filter(item => hidden.has(item.id));
-    const start = held[0].sent_ms, end = held.at(-1).sent_ms;
+    const start = messageTime(held[0], thread.id), end = messageTime(held.at(-1), thread.id);
     // A sparse preview can name the opener without supplying the
     // other end of the interval. Never infer an omitted timestamp.
     if (held[0].id !== thread.id && total !== thread.messages.length) return '';
@@ -68,7 +69,7 @@ export function mountFolds(host, signal, room, topicId, place, menus, searchTarg
 
   // The same row always precedes the revealed cards. Neither a live
   // update nor a delayed count can replace the control under the pointer.
-  function draw(state, reason = 'update', inView) {
+  function draw(state, reason = 'update', inView, pending) {
     const { button, thread, cards, total } = state;
     const pins = new Set([reply.dataset.replyTarget, doc.activeElement?.closest('.message-card')?.dataset.id, searchTarget]);
     if (state.afterOpener) pins.add(state.root);
@@ -108,20 +109,23 @@ export function mountFolds(host, signal, room, topicId, place, menus, searchTarg
       gap.hidden = !state.page.arriving?.has(id) &&
         (total === cards.size || (count !== 0 && !state.expanded && !afterNew.has(id)));
     }
+    const markerBefore = layoutMoveMarkers(host, state.page.breaks, state.expanded ? null : hidden);
     let afterHidden = false, previous;
     for (const [id, card] of cards) {
       const hide = !state.expanded && hidden.has(id);
       if (card.hidden !== hide) card.hidden = hide;
       if (!hide) {
         state.shown.add(id);
-        const afterGap = card.previousElementSibling?.matches('.history-gap:not([hidden])') ||
+        let before = card.previousElementSibling;
+        if (markerBefore) while (before?.matches('.message-moved')) before = before.previousElementSibling;
+        const afterGap = before?.matches('.history-gap:not([hidden])') ||
           (state.afterOpener && !state.expanded && previous?.id === state.root);
-        restoreByline(card, afterHidden || afterGap, previous);
+        restoreByline(card, afterHidden || afterGap, previous, markerBefore?.get(id));
         previous = views.messages.get(id);
       }
       afterHidden = hide;
     }
-    single.update(views.messages, reply.dataset.replyTarget, cards.values(), inView);
+    single.update(views.messages, reply.dataset.replyTarget, cards.values(), inView, pending);
   }
 
   doc.documentElement.addEventListener('readingchoice', event => {
@@ -180,7 +184,7 @@ export function mountFolds(host, signal, room, topicId, place, menus, searchTarg
     states.clear();
   }, { once: true });
 
-  return (current, opening, target, page) => {
+  function render(current, opening, target, page) {
     views = current;
     const groups = new Map();
     for (const card of host.querySelectorAll('.message-card')) {
@@ -194,6 +198,9 @@ export function mountFolds(host, signal, room, topicId, place, menus, searchTarg
       state.button.remove();
       state.thread = state.cards = state.shown = null;
     }
+    if (!groups.size) single.update(views.messages, reply.dataset.replyTarget, []);
+    // Measure all newly drawn threads in the same layout pass.
+    const pending = [];
     const { rows, commit } = opening;
     for (const [id, cards] of groups) {
       const state = states.get(id) ?? create(id);
@@ -206,7 +213,15 @@ export function mountFolds(host, signal, room, topicId, place, menus, searchTarg
       if (target && cards.has(target) && historyGroup(messages, views.reader, state.total, undefined, page).hidden.has(target)) {
         state.expanded = true;
       }
-      draw(state);
+      draw(state, 'update', undefined, pending);
     }
+    single.finish(pending);
+  }
+  render.reveal = id => {
+    const state = states.get(host.dataset.threadId);
+    if (!state?.cards?.get(id)?.hidden) return;
+    state.expanded = true;
+    draw(state, 'press');
   };
+  return render;
 }

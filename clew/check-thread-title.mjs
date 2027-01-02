@@ -1,3 +1,4 @@
+import { expandPositions } from '../web/dossier-positions.mjs';
 import assert from 'node:assert/strict';
 import { watchPage } from './check-page-errors.mjs';
 import { spawn } from 'node:child_process';
@@ -45,6 +46,7 @@ async function exercise(browser, origin, width) {
       const { name, args } = route.request().postDataJSON();
       if (name !== 'topic_opening' || args.topic_id !== 'orchard') return route.continue();
       const response = await route.fetch(), json = await response.json();
+      json.feed = expandPositions(json.feed);
       const yesterday = new Date();
       yesterday.setDate(yesterday.getDate() - 1);
       if (!withCover) for (const row of json.feed.dossiers ?? []) {
@@ -198,10 +200,26 @@ async function exercise(browser, origin, width) {
       assert(await info.isVisible(), 'Canceling rename keeps the info card open');
       await open();
     }
-    await at(page.locator('#close-thread'));
-    await page.locator('#all-threads').waitFor();
-    await page.keyboard.press('Escape');
-    await page.locator('#all-threads').waitFor({ state: 'hidden' });
+    async function closeAndReturn(button) {
+      const id = await page.locator('#messages').getAttribute('data-thread-id');
+      assert(id);
+      const words = await draft.inputValue();
+      assert(words, 'Exercise Close with a saved reply');
+      assert.equal(await button.getAttribute('aria-controls'), 'topic-list');
+      assert.equal(await button.getAttribute('aria-keyshortcuts'), 'Meta+ArrowRight');
+      await at(button);
+      await page.locator('#topic-list:visible').waitFor();
+      assert(await page.locator('#all-threads').isHidden());
+      assert.equal(await page.locator('#messages').getAttribute('data-thread-id'), '');
+      assert.equal(await page.locator('#messages .message-card, #reply textarea').count(), 0);
+      const row = page.locator('#topic-list a[data-thread-id="' + id + '"]');
+      await row.waitFor();
+      await page.waitForFunction(link => link === document.activeElement, await row.elementHandle());
+      await at(row);
+      await page.locator('#messages[data-thread-id="' + id + '"] ~ #reply[data-journal=ready] textarea').waitFor();
+      assert.equal(await draft.inputValue(), words);
+    }
+    await closeAndReturn(page.locator('#close-thread'));
     await at(title);
     await info.waitFor();
     await at(title);
@@ -227,6 +245,8 @@ async function exercise(browser, origin, width) {
     }
     await at(title);
     await cover.waitFor({ state: 'hidden' });
+    await draft.fill('Keep these words when closing a scrolled thread.');
+    await draft.blur();
     async function scrollToHeld() {
       const history = page.locator('#messages button.stack-run[aria-expanded=false]:visible');
       if (await history.count()) await at(history);
@@ -273,8 +293,7 @@ async function exercise(browser, origin, width) {
       await at(page.locator('#topic-panel .panel-back'));
       await page.evaluate(() => scrollTo({ top: 0, behavior: 'instant' }));
     }
-    await at(page.locator(phone ? '#close-thread' : '#held-close-thread'));
-    await page.locator('#all-threads').waitFor();
+    await closeAndReturn(page.locator(phone ? '#close-thread' : '#held-close-thread'));
     assert.deepEqual(visits.failures(), []);
     console.log(engine, width, 'inline title, info, cover, menus, selection, held title and close');
   } finally {

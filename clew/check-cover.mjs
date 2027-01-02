@@ -1,4 +1,5 @@
 // Cover projections and receipts are synthetic and confined to the loopback fixture.
+import { expandPositions } from '../web/dossier-positions.mjs';
 import assert from 'node:assert/strict';
 import { watchPage } from './check-page-errors.mjs';
 import { spawn } from 'node:child_process';
@@ -47,6 +48,7 @@ async function exercise(browser, origin, engine, width, update) {
     const { name, args } = route.request().postDataJSON();
     if (name !== 'topic_opening' || args.topic_id !== 'orchard') return route.continue();
     const response = await route.fetch(), json = await response.json();
+    json.feed = expandPositions(json.feed);
     const feed = json.feed, first = feed.items[0], reply = feed.items.at(-1);
     destination ??= reply.id;
     const facts = { name: { text: 'While the garden bed waits' }, cover: sample(long), cover_revision: 4 };

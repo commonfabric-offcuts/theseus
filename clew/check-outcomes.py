@@ -14,7 +14,13 @@ def prepare(board):
     board.topic("seedlings")
     board.topic("notes")
     garden = board.command("folder.create", {"name": "Garden", "topic_ids": ["trail"]}, target)["folder"]["id"]
-    next_id = board.command("folder.create", {"name": "Next", "topic_ids": ["seedlings"]}, target)["folder"]["id"]
+    next_id = board.command("folder.create", {"name": "Next"}, target)["folder"]["id"]
+    deep = [next_id]
+    for level in range(2, 9):
+        args = {"name": f"Bed {level}", "parent_id": deep[-1]}
+        if level == 8:
+            args["topic_ids"] = ["seedlings"]
+        deep.append(board.command("folder.create", args, target)["folder"]["id"])
     nested = board.command("folder.create", {"name": "Field notes", "parent_id": garden,
                                               "topic_ids": ["notes"]}, target)["folder"]["id"]
     order = [{"kind": kind, "id": key} for kind, key in [
@@ -47,7 +53,8 @@ def prepare(board):
     first = board.post("orchard", "Water the oak", addressees=["reader"])
     board.post("orchard", "The soil is drying out.", first, ["reader"])
     lemon = board.post("orchard", "Where will we plant the lemon tree before the opening of the new garden?")
-    return dict(conversation=board.view("workspace", target)["workspace"]["conversation_id"], garden=garden, next=next_id, nested=nested, retired=retired,
+    return dict(conversation=board.view("workspace", target)["workspace"]["conversation_id"],
+                garden=garden, next=next_id, nested=nested, deep=deep, retired=retired,
                 water=first, lemon=lemon, east=other["conversation_id"])
 
 
@@ -65,7 +72,16 @@ def main():
             action = line.strip()
             if action == "stop":
                 return
-            if action == "ask":
+            if action == "folder-keys":
+                target = {"workspace_id": "w"}
+                board.topic("pond")
+                board.topic("grove")
+                board.topic("oak")
+                board.topic("elm")
+                empty = board.command("folder.create", {"name": "Empty"}, target)
+                trees = board.command("folder.create", {"name": "Trees", "topic_ids": ["oak", "elm"]}, target)
+                result = {"empty": empty["folder"]["id"], "trees": trees["folder"]["id"]}
+            elif action == "ask":
                 board.command("message.post", {"body": "Is there space for another boat?", "intent": "ask",
                                                "addressees": ["reader"]}, {"topic_id": data["east"]})
                 counts = board.view("workspace_counts", {"workspace_ids": ["east"]})["items"][0]

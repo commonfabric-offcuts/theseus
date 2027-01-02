@@ -618,6 +618,13 @@ whatever its words start with: an "@auditor" at the start of a post changes
 nothing. Only writing from the web page's composers is sent to the members
 its leading @names name ([reader.md](reader.md#naming-who-a-message-is-to)).
 
+When an agent uses `post` or `reply` with `--asks` or `--decide` for a person,
+[open with the question](agent-guide.md#ask-a-person-one-question). After a
+successful send, the CLI prints a reminder on stderr if the first sentence
+lacks a question mark within 120 characters or starts with an `@name`.
+The reminder leaves the message, cover wait and JSON receipt unchanged.
+Existing requirements for choices and `--decide` still apply.
+
 A new agent ask to a human carries `ask_wait`: root_id, cover_revision and one
 question per human, with actor_id, text, literal options, default and reason.
 Everyday `post`/`reply` fill this when `--ask-wait` is omitted: the last line
@@ -735,9 +742,10 @@ for fact fields, revision checks, and scope.
 ## Attachments
 
 A message can carry attachments, such as a screenshot sent with no words.
-`topic_messages` items carry `attachments`, the list as stored on the message
-(`[]` when there are none): each `{id, name, content_type, size_bytes,
-sha256, inline}`. `read --json` prints them so; plain `read` prints one line
+`topic_messages` items carry `attachments` (`[]` when there are none).
+Each entry has `{id, name, content_type, size_bytes, sha256, inline}` and
+may include measured `width` and `height` or a removal record.
+`read --json` prints these fields. Plain `read` prints one line
 per attachment under the message's words, with the whole id:
 
 ```text
@@ -780,6 +788,15 @@ the verified stream (`media.publish`), so it lands in the same store and
 shows as people's uploads do. Each prints `attached NAME (TYPE, SIZE[,
 inline]) as media-…` before the message or page goes, and the attachments
 follow in the order given.
+
+For verified PNG, JPEG, GIF and WebP uploads, Core records the canvas in
+pixels from the image headers. The publish result, media view and returned
+attachment descriptors include positive integer `width` and `height` when
+known. EXIF orientations 5 through 8 exchange the axes. Clients can reserve
+that space before decoding the image. Both fields are optional. When a
+client sends them back, they must match Core's measurements. For upload
+recovery, the media status and prepared submission keep their original
+fields even when a later backfill adds dimensions to reader views.
 
 - The name is the file's own name, without its directory.
 - An image is known by its bytes (PNG, JPEG, GIF, WebP), so a screenshot shows
@@ -1160,6 +1177,17 @@ runs them, over invented records.
 
 Schema upgrades and actor registration are operator acts in
 `bin/aim-next-admin`, not agent commands.
+
+To measure older pictures, run `aim-next-admin backfill-image-dimensions
+--profile /abs/owner.json`. Repeat with `--after MEDIA_ID` using each
+`next_after` until it is null. Each invocation visits at most `--limit`
+media records (default 32, range 1–64) and checks up to 64 MiB in total,
+the maximum size of a single upload.
+It reports `scanned`, `written` and `unavailable` counts. Missing, corrupt or
+unmeasurable images remain unsized. Restart from the beginning to retry
+them after repair. Already measured images need no file reads. Only derived
+metadata changes. Saved messages, pages, upload receipts and files stay
+intact. No schema step or startup scan is required.
 
 Named attachment removal keeps an immutable removal record alongside the
 original media record. Messages and Notebook revisions retain the name,
