@@ -97,21 +97,22 @@ for (const first of [true, false]) {
   test('a delayed ' + action + ' preserves the newer opposite retry and suppresses duplicate presses', async t => {
     const { send, sends, events } = pinWriter(t, 'retry-' + action);
     const earlier = send(first);
+    assert.equal(await send(first), undefined);
     const later = send(!first);
     assert.deepEqual(sends.map(s => s.request.args.pinned), [first, !first]);
-    assert.equal(await send(first), undefined);
     assert.equal(await send(!first), undefined);
     assert.equal(sends.length, 2);
     sends[1].lose();
     await assert.rejects(later, /Unconfirmed/);
     sends[0].commit();
-    await earlier;
+    assert.equal(await earlier, undefined);
+    assert.deepEqual(events, []);
     const retry = send(!first);
     assert.equal(sends[2].request.operation_id, sends[1].request.operation_id);
     sends[2].commit();
     await retry;
-    assert.deepEqual(events.map(e => e.order), sends.slice(0, 2).map(s => pinAttempt(s.request)));
-    assert(events[0].order < events[1].order);
+    assert.deepEqual(events.map(e => e.order), [pinAttempt(sends[1].request)]);
+    assert(events[0].order > pinAttempt(sends[0].request));
   });
 }
 
@@ -125,7 +126,9 @@ test('after Unpin commits, a new Pin survives the old Pin receipt', async t => {
   assert.equal(sends.length, 3);
   assert.notEqual(sends[2].request.operation_id, sends[0].request.operation_id);
   sends[0].commit();
-  await old;
+  assert.equal(await old, undefined);
+  assert.equal(await send(true), undefined);
+  assert.equal(sends.length, 3);
   assert.deepEqual(events.map(e => e.pinned), [false]);
   sends[2].lose();
   await assert.rejects(again, /Unconfirmed/);
@@ -135,3 +138,34 @@ test('after Unpin commits, a new Pin survives the old Pin receipt', async t => {
   await retry;
   assert.deepEqual(events.map(e => e.pinned), [false, true]);
 });
+
+for (const first of [true, false]) {
+  test('two lost replies need a fresh ' + (first ? 'Pin' : 'Unpin') + ' on reversal', async () => {
+    const receipts = new Map();
+    let state = !first;
+    const bootstrap = { instance_id: 'board', actor: 'reader',
+      authority: { authority_id: 'authority', authority_epoch: 1 } };
+    const api = { async command(request) {
+      // Core replays an old receipt without repeating its state change.
+      const { operation_id, instance_id, kind, args, target } = request;
+      if (receipts.has(operation_id)) return receipts.get(operation_id);
+      const changed = state !== args.pinned;
+      state = args.pinned;
+      const receipt = { operation_id, instance_id, kind, recorded: true, status: 'committed',
+        result: { ...target, ...args, changed } };
+      receipts.set(operation_id, receipt);
+      if (receipts.size <= 2) throw Error('Lost after commit');
+      return receipt;
+    } };
+    const press = () => writePin({ bootstrap, api }, new AbortController().signal, () => true,
+      't', { kind: 'message', id: 'replay-' + first }, !state);
+    await assert.rejects(press(), /Unconfirmed/);
+    assert.equal(state, first);
+    await assert.rejects(press(), /Unconfirmed/);
+    assert.equal(state, !first);
+    const saved = await press();
+    assert.equal(saved.pinned, state);
+    assert.equal(state, first);
+    assert.equal(receipts.size, 3);
+  });
+}

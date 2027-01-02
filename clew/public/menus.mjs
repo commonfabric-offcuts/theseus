@@ -2612,11 +2612,11 @@ async function writePin({ bootstrap, api }, signal, current, topicId, pin, pinne
   const { instance_id, actor, authority: binding } = bootstrap;
   const authority = { authority_id: binding.authority_id, authority_epoch: binding.authority_epoch };
   const target = pinTarget(topicId, pin), args = { kind: pin.kind, pinned };
-  const scope = JSON.stringify([instance_id, actor, authority, target, pin.kind]);
-  const key = JSON.stringify([scope, pinned]);
-  const request = attempts$1.get(key) ?? { v: 1, instance_id, kind: 'topic_pin.set',
+  const key = JSON.stringify([instance_id, actor, authority, target, pin.kind]);
+  // Retry only the latest intent. A reversal may have committed even if its reply was lost.
+  const latest = attempts$1.get(key);
+  const request = latest?.args.pinned === pinned ? latest : { v: 1, instance_id, kind: 'topic_pin.set',
     target, args, operation_id: crypto.randomUUID(), expected: { authority } };
-  // A confirmed reversal can retire a request while its reply is still in flight.
   if (inFlight.has(request)) return;
   inFlight.add(request);
   attempts$1.set(key, request);
@@ -2637,9 +2637,6 @@ async function writePin({ bootstrap, api }, signal, current, topicId, pin, pinne
       throw Error(unconfirmed);
     }
     attempts$1.delete(key);
-    const opposite = JSON.stringify([scope, !pinned]);
-    const pending = attempts$1.get(opposite);
-    if (pending && pinAttempt(pending) < order) attempts$1.delete(opposite);
     if (current() && globalThis.window) {
       const event = new CustomEvent('clew:pins', { detail: topicId });
       event.pinChange = { pin, pinned, changed: receipt.result.changed, order };
