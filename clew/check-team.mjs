@@ -1,4 +1,5 @@
 // Functional checks on a disposable loopback board. No timings or speed verdict.
+import { checkTeamActivity, checkTeamButtons } from './check-team-activity.mjs';
 import { beforePreload } from './check-cold.mjs';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -15,10 +16,10 @@ assert(fixture && scratch && AIM_PLAYWRIGHT_CORE && AIM_CHROME?.endsWith(
   '/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing'));
 const { chromium, webkit } = createRequire(import.meta.url)(AIM_PLAYWRIGHT_CORE);
 
-async function exercise(engine, browser, width) {
+async function exercise(engine, browser, width, { agents, holdList } = {}) {
   const dir = await mkdtemp(join(scratch, 'team-'));
   const host = spawn('/usr/bin/python3', ['-IB', fileURLToPath(new URL('./check-team.py', import.meta.url)),
-    fixture, checkout, dir], { stdio: ['pipe', 'pipe', 'inherit'] });
+    fixture, checkout, dir, ...(agents === 20 ? ['--busy'] : [])], { stdio: ['pipe', 'pipe', 'inherit'] });
   const exited = once(host, 'exit');
   const lines = createInterface({ input: host.stdout })[Symbol.asyncIterator]();
   const members = async () => {
@@ -80,6 +81,17 @@ async function exercise(engine, browser, width) {
     assert.equal(assets.length, 0);
     assert.equal(requests.some(read => read.name === 'actors' || read.args.window_snapshot), false);
     assert.equal(await entry.count(), 1, 'Team entry must exist');
+    if (holdList) {
+      await checkTeamButtons(page, origin, press, capture);
+      assert.deepEqual(errors, []);
+      return;
+    }
+    if (agents) {
+      await open();
+      await checkTeamActivity(page, origin, instance, agents, press, capture);
+      assert.deepEqual(errors, []);
+      return;
+    }
     const layout = () => find('.topic-tabs').evaluate(nav => [...nav.children].map(el => {
       const { x, y, height } = el.getBoundingClientRect();
       return [el.textContent, Math.round(x), Math.round(y), Math.round(height)];
@@ -258,5 +270,9 @@ for (const engine of [chromium, webkit]) {
   const browser = await engine.launch(engine === chromium ? { executablePath: AIM_CHROME } : {});
   try {
     for (const width of [1440,1280,1200,390]) await exercise(engine, browser, width);
+    for (const width of [1280, 390]) {
+      for (const agents of [1, 20]) await exercise(engine, browser, width, { agents });
+    }
+    for (const width of [1440, 1280, 390]) await exercise(engine, browser, width, { holdList: true });
   } finally { await browser.close(); }
 }

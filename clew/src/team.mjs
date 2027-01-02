@@ -77,7 +77,8 @@ export async function openTeam(host, options) {
   node(modes, 'strong', '', 'List').setAttribute('aria-current', 'page');
   outside(modes, 'Cards', { topic: topicId, view: 'agents' });
   const add = button(modes, 'Add', () => toggleAdd(picker.hidden));
-  add.hidden = true;
+  // Reserve Add's space so a press on Cards keeps its target during load.
+  add.inert = true;
   add.setAttribute('aria-expanded', 'false');
   const picker = node(host, 'section', 'team-picker');
   add.setAttribute('aria-controls', picker.id = 'team-picker');
@@ -125,8 +126,8 @@ export async function openTeam(host, options) {
     if (unread) node(summary, 'strong', '', unread + ' new');
     if (activity.last != null) summary.append((unread ? ', last ' : 'Last ') + shownTime(activity.last));
     heading.textContent = teamHeading(rows);
-    add.hidden = !mayAdd(topic);
-    if (add.hidden && !picker.hidden) toggleAdd(false);
+    add.inert = !mayAdd(topic);
+    if (add.inert && !picker.hidden) toggleAdd(false);
     admin.replaceChildren();
     if (bootstrap.people_admin) outside(admin, 'Invite someone new', { people: '' });
     if ([topic.owner_id, topic.coordinator_id].includes(actor)) outside(admin, 'New agent', { team: topic.workspace_id, new: 'agent' });
@@ -152,7 +153,7 @@ export async function openTeam(host, options) {
       if (asks) node(meta, 'strong', 'team-ask', 'Asks you');
       const actions = node(meta, 'div', 'team-actions');
       if (added.has(id) && added.get(id) !== person.epoch) added.delete(id);
-      if (added.has(id) && topic.reader_manages && !add.hidden)
+      if (added.has(id) && topic.reader_manages && !add.inert)
         button(actions, 'Undo', () => change(id, false, person.epoch));
       if (!own) {
         if (person.receiving && !person.seat_ended && !topic.archived && !topic.replaced_by &&
@@ -227,7 +228,8 @@ export async function openTeam(host, options) {
       toggleAdd(false);
       summary.replaceChildren();
       heading.textContent = 'Team';
-      add.hidden = older.hidden = true;
+      add.inert = true;
+      older.hidden = true;
       status.textContent = 'Couldn’t refresh Team.';
       retry.hidden = false;
     } finally {
