@@ -254,18 +254,29 @@ async function exercise(browser, width, scenario) {
     const frozen = page.waitForRequest(r => r.url() === command && r.postDataJSON().kind === 'submission.prepare');
     await press(send);
     await frozen;
-    assert(!await field.isEditable());
+    // The next thought is editable. Neither the picker nor another paste
+    // can change the picture in the submission awaiting its receipt.
+    const outgoing = root.locator('.send-preview');
+    assert(await field.isEditable());
+    assert.equal(await field.inputValue(), '');
+    assert(await send.isDisabled());
+    assert(await root.locator('[data-add]').isDisabled());
+    assert.equal(await outgoing.locator('.send-words').textContent(), words);
+    assert.equal(await outgoing.locator('img').count(), picked.count);
+    assert.equal(await outgoing.locator('[aria-live]').textContent(), 'Sending…');
     await paste(field);
     const warning = await status.textContent();
+    assert.equal(await outgoing.locator('img').count(), picked.count);
     gate.resolve();
     assert.match(warning, /The picture wasn’t added\./);
     await status.filter({ hasText: 'Synthetic refusal' }).waitFor();
+    assert.equal(await outgoing.count(), 0);
     assert.equal(await field.inputValue(), words);
     assert.equal(await images.count(), picked.count);
     assert.equal(sends, 0);
     if (scenario === 'clipboard') await shot('refusal');
     const sent = page.waitForResponse(r => r.url() === command && r.request().postDataJSON().kind === 'message.send');
-    await press(send);
+    await press(root.getByRole('button', { name: 'Try again', exact: true }));
     const receipt = await (await sent).json();
     assert.equal(receipt.status, 'committed');
     const row = page.locator('.message-card[data-id="' + receipt.result.message_id + '"]');

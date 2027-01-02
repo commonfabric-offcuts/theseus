@@ -151,8 +151,9 @@ Close or Escape keeps the draft.
 
 After the picture and recipient checks finish, a pending row shows the
 words and pictures with “Sending…” and the empty field accepts more text.
-The next message waits for a separate Send. A committed receipt changes
-the pending row to “Sent” until the matching message appears in the reader.
+The next message waits for a separate Send. A committed receipt removes
+“Sending…” and shows “Sent.” below the field. The preview gives way to
+the matching message when it appears in the reader.
 If the send fails, the original writing and pictures return to the field.
 Try again checks an interrupted submission by its original operation ID
 before resuming. The local copies panel keeps any later writing separate.

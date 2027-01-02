@@ -49,7 +49,7 @@ async function exercise(browser, width, scenario) {
     if (CLEW_PICTURES) await page.screenshot({ path: CLEW_PICTURES + '/' + [engine, width, name].join('-') + '.png' });
   };
   const prepared = [], sent = [], checked = [], held = [], refused = [];
-  const opening = Promise.withResolvers(), checkedSource = Promise.withResolvers();
+  const opening = Promise.withResolvers(), released = Promise.withResolvers(), checkedSource = Promise.withResolvers();
   let checkSource = false;
   const committed = Promise.withResolvers(), rereading = Promise.withResolvers();
   const receipt = Promise.withResolvers(), refresh = Promise.withResolvers(), refusal = Promise.withResolvers();
@@ -66,7 +66,9 @@ async function exercise(browser, width, scenario) {
       if (scenario === 'blocked' && name === 'editor_state' && args.source_ref.kind === 'message') {
         opening.resolve();
         await refresh.promise;
-        return route.fulfill({ status: 503, json: { error: { code: 'DATABASE_BUSY', retryable: true } } });
+        await route.fulfill({ status: 503, json: { error: { code: 'DATABASE_BUSY', retryable: true } } });
+        released.resolve();
+        return;
       }
       if (scenario === 'new' && block) {
         refused.push(name === 'editor_state' && args.source_ref.kind === 'topic' ? 'topic editor' : name);
@@ -132,10 +134,15 @@ async function exercise(browser, width, scenario) {
       assert(result.openMs < 1500);
       assert(!refused.includes('topic editor'));
       assert(await field.isEditable());
+      const savedDraft = scenario === 'blocked' && page.waitForResponse(r =>
+        r.url() === origin + '/api/command' && r.request().postDataJSON().kind === 'draft.save');
       await field.fill(next);
       await shot(scenario + '-reads');
       if (scenario === 'blocked') {
         refresh.resolve();
+        await until(released, 'The stalled reply route did not finish');
+        assert.equal((await (await savedDraft).json()).status, 'committed');
+        await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
         assert.equal(await field.inputValue(), next);
         return;
       }
