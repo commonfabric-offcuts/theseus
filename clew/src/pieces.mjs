@@ -22,8 +22,9 @@ function hint(doc, file) {
 export function warmRelease(doc, stamp, signal) {
   if (typeof stamp !== 'string' || !/^[0-9a-f]{20}$/.test(stamp)) return;
   const files = ['app.mjs', 'clew.css', 'messages.css', 'reply.css', 'topics.css', 'ask.css'];
-  // WebKit cancels pending hints before pagehide aborts the session.
-  // A prevented unload can leave this document open for real failures.
+  // WebKit cancels hints before pagehide aborts the session. The file
+  // warning fires for both Leave and Stay, so let a continuing page
+  // recover on its next frame, even if the error arrives during the dialog.
   let unloading, pending = files.length;
   const leaving = event => { unloading = event; };
   doc.defaultView.addEventListener('beforeunload', leaving, { signal });
@@ -33,15 +34,19 @@ export function warmRelease(doc, stamp, signal) {
       link.remove();
       if (--pending === 0) doc.defaultView.removeEventListener('beforeunload', leaving);
     }
-    link.onload = finish;
-    link.onerror = () => {
-      finish();
-      if (signal.aborted || (unloading && !unloading.defaultPrevented)) return;
+    function retry() {
+      if (signal.aborted) return;
       // WebKit can reuse a failed hint on Reload, leaving a dead script
       // or an empty stylesheet. Bypass that entry once, even if the file
       // is still unavailable. The next navigation can then fetch normally.
       void fetch(link.href, { cache: 'reload', priority: 'low', mode: 'same-origin',
         redirect: 'error', signal }).catch(() => {});
+    }
+    link.onload = finish;
+    link.onerror = () => {
+      finish();
+      if (!unloading) retry();
+      else if (unloading.defaultPrevented) doc.defaultView.requestAnimationFrame(retry);
     };
     doc.head.append(link);
   }
