@@ -6665,6 +6665,101 @@ function readingOptions(win, { instance_id, actor }) {
   };
 }
 
+// Option-Up and Option-Down while writing (item 78), as the AIM editor did:
+// the list item the cursor is on, with the lines indented under it, moves past
+// the item before or after it at the same depth in the same list; a plain line
+// moves past the plain line next to it in its paragraph; and a paragraph that
+// is wholly the cursor's (a line of its own, or every line of it selected)
+// moves past the paragraph before or after it, the blank lines between staying
+// where they are. A selection moves every block it touches, when they are of
+// one kind and stand together. No line's words change, only where they stand,
+// and only a move that moving back undoes exactly is made: anything else is
+// no move, and the key does what it normally does.
+//
+// lineMove(value, start, end, dir) gives the edit, {from, to, text, start,
+// end} (replace value[from, to) with text, then select start..end), or null.
+// dir is -1 for up and 1 for down.
+
+const BULLET = /^[ \t]*(?:[-*+•]|\((?:\d{1,2}|[a-z])\)|(?:\d{1,2}|[a-z])\)|\d{1,2}\.)[ \t]/;
+
+function plan(value, start, end, dir) {
+  const lines = value.split('\n'), n = lines.length, at = [];
+  for (let i = 0, offset = 0; i < n; offset += lines[i].length + 1, i++) at.push(offset);
+  const lineOf = index => { let lo = 0, hi = n - 1; while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (at[mid] <= index) lo = mid; else hi = mid - 1; } return lo; };
+  const blank = lines.map(line => !/\S/.test(line));
+  // Depth in columns, a tab to the next eighth, as a textarea draws it.
+  const depth = lines.map(line => { let c = 0; for (const ch of /^[ \t]*/.exec(line)[0]) c = ch === '\t' ? c + 8 - c % 8 : c + 1; return c; });
+  const bullet = lines.map(line => BULLET.test(line));
+  // The innermost item each line stands in (-1: none), each item's last line
+  // and the item it stands in. An item holds the lines indented deeper than
+  // it, never past a blank line.
+  const inItem = new Array(n).fill(-1), last = new Array(n).fill(-1), up = new Array(n).fill(-1), stack = [];
+  let previous = -1;
+  for (let k = 0; k <= n; k++) {
+    if (k === n || blank[k]) { while (stack.length) last[stack.pop()] = previous; continue; }
+    while (stack.length && depth[k] <= depth[stack.at(-1)]) last[stack.pop()] = previous;
+    if (bullet[k]) { up[k] = stack.at(-1) ?? -1; stack.push(k); }
+    inItem[k] = stack.at(-1) ?? -1;
+    previous = k;
+  }
+  // A block: its first and last lines, the item it stands in, and its kind.
+  const blockAt = k => inItem[k] >= 0 ? { first: inItem[k], last: last[inItem[k]], up: up[inItem[k]], kind: 'item' + depth[inItem[k]] }
+    : { first: k, last: k, up: -1, kind: 'line' };
+  const lift = block => blockAt(block.up);
+  const nest = block => { let d = 0; for (let b = block.up; b >= 0; b = up[b]) d++; return d; };
+  const neighbour = (block, step) => {
+    const k = step > 0 ? block.last + 1 : block.first - 1;
+    if (k < 0 || k >= n || blank[k]) return null;
+    let other = blockAt(k);
+    while (other.up !== block.up && other.up >= 0 && nest(other) > nest(block)) other = lift(other);
+    return other.up === block.up && other.kind === block.kind && (step > 0 ? other.first === k : other.last === k) ? other : null;
+  };
+  let k1 = lineOf(start), k2 = lineOf(end > start && at[lineOf(end)] === end ? end - 1 : end);
+  while (k1 <= k2 && blank[k1]) k1++;
+  while (k2 >= k1 && blank[k2]) k2--;
+  if (k1 > k2) return null;
+  let a = blockAt(k1), b = blockAt(k2);
+  while (a.up !== b.up) { const na = nest(a), nb = nest(b); if (na >= nb) a = lift(a); if (nb >= na) b = lift(b); }
+  for (let block = a; block.first !== b.first;) {
+    block = neighbour(block, 1);
+    if (!block || block.first > b.first) return null;
+  }
+  let first = a.first, lastLine = b.last, other = dir > 0 ? neighbour(b, 1) : neighbour(a, -1);
+  if (!other && a.kind === 'line') {
+    // Plain lines with nothing next to them in their paragraph: when they are
+    // whole paragraphs, they move past the paragraph beyond the blank lines.
+    const whole = (first === 0 || blank[first - 1]) && (lastLine === n - 1 || blank[lastLine + 1]);
+    let k = dir > 0 ? lastLine + 1 : first - 1;
+    while (k >= 0 && k < n && blank[k]) k += dir;
+    if (!whole || k < 0 || k >= n || k === (dir > 0 ? lastLine + 1 : first - 1)) return null;
+    let from = k, to = k;
+    while (from > 0 && !blank[from - 1]) from--;
+    while (to < n - 1 && !blank[to + 1]) to++;
+    other = { first: from, last: to };
+  }
+  if (!other) return null;
+  // Preserve the entire separator in the gap, even next to a line
+  // that has a different ending or no ending at all.
+  const endOf = k => k + 1 === n ? value.length : at[k + 1] - (lines[k].endsWith('\r') ? 2 : 1);
+  const [p0, p1, q0, q1] = dir > 0 ? [first, lastLine, other.first, other.last] : [other.first, other.last, first, lastLine];
+  const upper = value.slice(at[p0], endOf(p1)), gap = value.slice(endOf(p1), at[q0]), lower = value.slice(at[q0], endOf(q1));
+  const shift = dir > 0 ? lower.length + gap.length : -(upper.length + gap.length);
+  // The selection, held to the blocks it moves.
+  const lo = at[first], hi = endOf(lastLine), cs = Math.min(Math.max(start, lo), hi), ce = Math.min(Math.max(end, lo), hi);
+  return { from: at[p0], to: endOf(q1), text: lower + gap + upper, start: cs + shift, end: ce + shift, cs, ce };
+}
+
+function lineMove(value, start, end, dir) {
+  if (typeof value !== 'string' || !Number.isInteger(start) || !Number.isInteger(end) || start > end || ![-1, 1].includes(dir)) {
+    throw TypeError('lineMove needs the text, an ordered selection and a direction of -1 or 1.');
+  }
+  const move = plan(value, start, end, dir);
+  if (!move) return null;
+  const moved = value.slice(0, move.from) + move.text + value.slice(move.to), back = plan(moved, move.start, move.end, -dir);
+  if (!back || moved.slice(0, back.from) + back.text + moved.slice(back.to) !== value || back.start !== move.cs || back.end !== move.ce) return null;
+  return { from: move.from, to: move.to, text: move.text, start: move.start, end: move.end };
+}
+
 // Resolve page @mentions against active participants and enabled outcome
 // members. Keep the prose and token rules in step with aim_next/addressing.py.
 // The initial run also serves saved legacy whispers and the name picker.
@@ -7079,6 +7174,21 @@ class MentionPick {
   }
 }
 
+// A repaint that leaves in place every node it would draw again (docs/targets.md, "Checks").
+//
+// The outcome page's panels read again after every commit anywhere. Replacing their nodes each time would lose a
+// press held across a commit: a click needs its down and its up on the same node. So a panel builds its nodes
+// afresh and repaint() carries what differs onto the nodes already shown: attributes, text and handlers. A node
+// is the same one again when its tag, its data-key (or data-fold) and, without a key, its class match; anything
+// else is replaced. What the reader typed in a box, a box's caret and the focus stay where they are, since their
+// nodes do. A handler is set with on(), so the shown node takes the newest one.
+
+// Compare with the live control. Another painter, or the person typing,
+// may have changed it since this surface last drew it.
+function paintValue(node, name, value) {
+  if (node[name] !== value) node[name] = value;
+}
+
 // Whether the page runs on a Mac, where ⌘ is the command key and Ctrl-A moves
 // to the start of a line; elsewhere Ctrl is the command key.
 const onMac = (nav = globalThis.navigator) => /mac|iphone|ipad|ipod/i.test(nav?.userAgentData?.platform || nav?.platform || '');
@@ -7088,12 +7198,202 @@ const onMac = (nav = globalThis.navigator) => /mac|iphone|ipad|ipod/i.test(nav?.
 const latinLetter = key => /^[a-z]$/i.test(key ?? '');
 const commandLetter = (event, letter, mac) => (latinLetter(event.key) ? event.key.toLowerCase() === letter : event.code === 'Key' + letter.toUpperCase()) &&
   !event.altKey && !event.shiftKey && (mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey);
+// Select All: ⌘A on a Mac, Ctrl-A elsewhere. Copy: ⌘C on a Mac, Ctrl-C elsewhere.
+const selectAllKey = (event, mac) => commandLetter(event, 'a', mac);
 
 // A field the person types words into: a textarea, an editable element, or an
 // input that takes typed text. A checkbox, radio, button, range, colour or
 // file control is not, nor is a select: those are pressed, not typed in.
 const TYPED_INPUTS = new Set(['text', 'search', 'email', 'url', 'tel', 'password', 'number', 'date', 'datetime-local', 'month', 'time', 'week']);
 const typingField = node => Boolean(node && (node.tagName === 'TEXTAREA' || node.isContentEditable || node.tagName === 'INPUT' && TYPED_INPUTS.has(node.type)));
+
+// A textarea normalizes CRLF to LF. A Markdown-backed field keeps both
+// characters, so an edit of the line itself stops before the pair.
+function lineEndAt(value, at) {
+  const lf = value.indexOf('\n', at);
+  return lf < 0 ? value.length : lf - Number(value[lf - 1] === '\r');
+}
+
+// Text field interaction only. Editor and EditorSession own writing and its acts;
+// the surface keeps context-level send, quote, note and focus routing. A
+// surface without an Editor, as the cards page's box is, gives none, and its
+// field alone holds what is written.
+class WritingInput {
+  constructor({field,editor=null,admits=()=>true,readOnly=()=>false,beforeEdit=()=>{},changed=()=>{},members=null,mentions=()=>true,broadcast=null,mac=onMac(),
+    fieldWords=current=>current.draft.body, draftBody=(_current,words)=>words}) {
+    Object.assign(this,{field,currentEditor:editor??(()=>null),editorless:!editor,admits,surfaceReadOnly:readOnly,beforeEdit,changed,mac});
+    field.setReadOnlyCheck?.(() => this.readOnly());
+    // Each line move as the field's Undo has it: Undo of a move puts the
+    // cursor back where it was (the browser would select both blocks), Redo
+    // where the move left it. Any other edit ends what Redo could bring back.
+    this.moves={done:[],at:0};
+    field.addEventListener('input',event=>{
+      const moves=this.moves,back=event.inputType==='historyUndo'&&moves.done[moves.at-1],again=event.inputType==='historyRedo'&&moves.done[moves.at];
+      if(back&&field.value===back.before){moves.at--;field.setSelectionRange(back.start,back.end);}
+      else if(again&&field.value===again.after){moves.at++;field.setSelectionRange(again.movedStart,again.movedEnd);}
+      else if(!this.moving&&!['historyUndo','historyRedo'].includes(event.inputType))moves.done.length=moves.at;
+    });
+    if(!editor)return;
+    field.addEventListener('input',event=>{
+      const current=this.currentEditor();
+      if(this.readOnly()) { if(current)field.value=fieldWords(current);this.mentions?.close();return; }
+      this.beforeEdit();current.edit({body:draftBody(current,field.value),caret:this.caret()});
+      if(!event?.isComposing)this.mentions?.update();
+      this.changed(current);
+    });
+    field.addEventListener('select',()=>{
+      const current=this.currentEditor();
+      if(current&&this.admits())current.draft.caret=this.caret();
+      if(this.mentions?.open)this.mentions.update();
+    });
+    if (members) this.mentions = new MentionPick({ field, members, broadcast,
+      admits: () => !this.readOnly() && mentions(), insert: text => this.insertText(text),
+      onQueryChange: () => {
+        if (this.mentionProblem?.kind === 'unmatched') paintValue(this.mentionStatus, 'hidden', this.editingMention());
+      } });
+  }
+  // Use the picker's actual results, including late roster changes and dismissal.
+  editingMention() {
+    return this.mentions?.open && this.mentions.query.start === this.mentionStart;
+  }
+  paintMentionProblem(problem, openChoices, start) {
+    this.mentionProblem = problem;
+    this.mentionStart = start;
+    const editor = this.currentEditor(), choice = this.mentionChoice;
+    if (problem?.kind === 'ambiguous' && !problem.leading && editor && choice?.editor === editor &&
+        choice.token === problem.token.toLowerCase() && problem.matches.includes(choice.name)) {
+      const named = editor.draft.addressees.filter(name => problem.matches.includes(name) &&
+        (name !== choice.kept || name === choice.name));
+      if (named.length === 1 && named[0] === choice.name) problem = null;
+    }
+    let status = this.mentionStatus;
+    if (!status && !problem) return;
+    if (!status) {
+      const doc = this.field.ownerDocument;
+      status = this.mentionStatus = doc.createElement('p');
+      status.className = 'mention-issue';
+      this.mentionWords = doc.createElement('span');
+      this.mentionWords.setAttribute('role', 'status');
+      this.mentionButton = doc.createElement('button');
+      this.mentionButton.type = 'button';
+      this.mentionButton.textContent = 'Choose…';
+      status.append(this.mentionWords, ' ', this.mentionButton);
+      this.field.after(status);
+    }
+    const words = !problem ? '' : problem.kind === 'ambiguous'
+      ? `More than one person matches ${problem.token}.${problem.leading ? ' Remove the earlier leading names to choose a recipient.' : ''}`
+      : `${problem.token} isn’t anyone in this topic.`;
+    paintValue(status, 'hidden', !words || (problem.kind === 'unmatched' && this.editingMention()));
+    if (this.mentionWords.textContent !== words) this.mentionWords.textContent = words;
+    paintValue(this.mentionButton, 'hidden', !(problem?.kind === 'ambiguous' && !problem.leading && openChoices));
+    this.mentionButton.onclick = () => {
+      if (!this.readOnly() && !this.mentionButton.hidden) openChoices(problem.matches);
+    };
+  }
+  chooseMention(name, kept) {
+    const problem = this.mentionProblem;
+    if (problem?.kind !== 'ambiguous' || problem.leading || !problem.matches.includes(name) || this.readOnly()) return false;
+    const editor = this.currentEditor();
+    editor.offerAddressees([]);
+    editor.edit({ addressees: kept && kept !== name ? [kept, name] : [name] });
+    this.mentionChoice = { editor, token: problem.token.toLowerCase(), name, kept };
+    return true;
+  }
+  caret() { return {start:this.field.selectionStart,end:this.field.selectionEnd}; }
+  readOnly() {
+    const editor=this.currentEditor();
+    if(this.editorless)return Boolean(!this.admits()||this.field.readOnly||this.surfaceReadOnly());
+    return Boolean(!editor||!this.admits()||this.field.readOnly||editor.adopting||this.surfaceReadOnly());
+  }
+  insertText(text) {
+    if(this.readOnly())return;
+    // Native insertion keeps the browser's Undo history, including deletions.
+    // A rendered field owns its Markdown range. execCommand could mutate
+    // its DOM without a cancelable beforeinput, bypassing the source map.
+    if(this.field.isContentEditable||!this.field.ownerDocument.execCommand('insertText',false,text)) {
+      this.field.setRangeText(text,this.field.selectionStart,this.field.selectionEnd,'end');
+      this.field.dispatchEvent(new Event('input',{bubbles:true}));
+    }
+  }
+  terminalKey(event) {
+    if(this.readOnly()||event.isComposing||event.keyCode===229)return false;
+    if(!event.ctrlKey||event.metaKey||event.altKey||event.shiftKey||!['w','u','k','a','e'].includes(event.key))return false;
+    // Off a Mac, Ctrl-A is Select All, which the field does natively: its own text, nothing else.
+    if(event.key==='a'&&!this.mac)return false;
+    const value=this.field.value,start=this.field.selectionStart,end=this.field.selectionEnd;
+    const lineStart=value.slice(0,start).lastIndexOf('\n')+1;
+    const lineEnd=lineEndAt(value,end);
+    event.preventDefault();
+    if(event.key==='a'||event.key==='e') {
+      const point=event.key==='a'?lineStart:lineEnd;this.field.setSelectionRange(point,point);return true;
+    }
+    const from=event.key==='u'?lineStart:event.key==='w'?start-(value.slice(lineStart,start).match(/\S+\s*$|\s+$/)?.[0].length??0):start;
+    const to=event.key==='k'?lineEnd:end;
+    if(this.field.applyRangeEdit)this.field.applyRangeEdit('',from,to);
+    else {this.field.setSelectionRange(from,to);this.deleteSelection();}
+    return true;
+  }
+  // ⌥↑ and ⌥↓ (Alt elsewhere): the line, list item or paragraph the cursor is
+  // on, or those selected, moved past its neighbour (line-move.mjs), as one
+  // edit the field's Undo takes back. Where nothing can move, the key is the
+  // browser's. A phone's keyboard has no such key; a hardware keyboard on a
+  // tablet sends it as any other does.
+  moveKey(event) {
+    if(!event.altKey||event.metaKey||event.ctrlKey||event.shiftKey||event.isComposing||event.keyCode===229||event.defaultPrevented)return false;
+    if(!['ArrowUp','ArrowDown'].includes(event.key)||this.readOnly())return false;
+    const field=this.field,value=field.value,start=field.selectionStart,end=field.selectionEnd;
+    const move=lineMove(value,start,end,event.key==='ArrowDown'?1:-1);
+    if(!move)return false;
+    event.preventDefault();
+    this.lineEdit(move);return true;
+  }
+  // A surface that keeps Tab in its writing box uses this shared line rule (cards, item 866).
+  // Indent each touched line by two spaces; outdent by up to two spaces or one leading tab.
+  // A selection ending at the next line's start does not include that line.
+  indentKey(event) {
+    if(event.key!=='Tab'||event.metaKey||event.ctrlKey||event.altKey||event.isComposing||event.keyCode===229||event.defaultPrevented||this.readOnly())return false;
+    event.preventDefault();
+    const field=this.field,value=field.value,start=field.selectionStart,end=field.selectionEnd;
+    const from=value.slice(0,start).lastIndexOf('\n')+1, last=end>start?end-1:end, to=lineEndAt(value,last);
+    let offset=from, movedStart=start, movedEnd=end;
+    const text=value.slice(from,to).split('\n').map(line=>{
+      const remove=event.shiftKey?(line.match(/^(?:\t| {1,2})/)?.[0].length??0):0, add=event.shiftKey?0:2;
+      if(start>=offset)movedStart+=add-Math.min(remove,start-offset);
+      if(end>=offset)movedEnd+=add-Math.min(remove,end-offset);
+      offset+=line.length+1;
+      return ' '.repeat(add)+line.slice(remove);
+    }).join('\n');
+    if(text!==value.slice(from,to))this.lineEdit({from,to,text,start:movedStart,end:movedEnd});
+    return true;
+  }
+  // A line edit uses one insertion, the normal input/save path, and the field's existing Undo/Redo caret record.
+  lineEdit(move) {
+    const field=this.field,value=field.value,start=field.selectionStart,end=field.selectionEnd;
+    if(field.applySourceEdit) {
+      field.applySourceEdit({body:value.slice(0,move.from)+move.text+value.slice(move.to),
+        caret:{start:move.start,end:move.end}});
+      return true;
+    }
+    field.setSelectionRange(move.from,move.to);
+    this.moving=true;
+    try{this.insertText(move.text);}finally{this.moving=false;}
+    if(field.value===value){field.setSelectionRange(start,end);return true;}
+    field.setSelectionRange(move.start,move.end);
+    const current=this.currentEditor();if(current&&this.admits())current.draft.caret=this.caret();
+    const moves=this.moves;moves.done.length=moves.at;
+    moves.done.push({before:value,after:field.value,start,end,movedStart:move.start,movedEnd:move.end});moves.at=moves.done.length;
+    return true;
+  }
+  // Every key the writing itself answers before the surface's own keys.
+  writingKey(event) { return this.terminalKey(event)||this.moveKey(event); }
+  deleteSelection() {
+    if(this.readOnly()||this.field.selectionStart===this.field.selectionEnd)return;
+    // Chrome's delete command keeps native Undo without the stray line-break
+    // placeholder that insertText('') leaves when the text then ends in a
+    // newline; after Undo that placeholder shifts every later selection by one.
+    if(this.field.isContentEditable||!this.field.ownerDocument.execCommand('delete'))this.insertText('');
+  }
+}
 
 // The topic's pencil owns these keys, including before a mode button's native
 // Return activation. Sending still goes through InlineComposer's normal guards.
@@ -21043,6 +21343,136 @@ function mountKeys(page, signal, actions) {
   }, { signal });
 }
 
+// Only the open Notebook card's field. Browser history groups replacements
+// differently in WebKit and Chrome; these snapshots give both the same steps.
+// Other writing surfaces keep their own history owners.
+const CARD_EDIT_HISTORY_LIMIT = 50;
+const snapshot$1 = field => ({ text: field.value,
+  selection: [field.selectionStart, field.selectionEnd, field.selectionDirection ?? 'none'] });
+const collapsed = state => state.selection[0] === state.selection[1];
+const sameSelection = (a, b) => a.selection.every((value, i) => value === b.selection[i]);
+const word = /^[\p{L}\p{N}\p{M}_]+$/u;
+
+class NotebookEditHistory {
+  constructor({ field, readOnly = () => field.readOnly, mac = onMac(), limit = CARD_EDIT_HISTORY_LIMIT }) {
+    Object.assign(this, { field, readOnly, mac, limit });
+    this.entries = []; this.position = 0; this.current = snapshot$1(field);
+    this.listeners = [];
+    const listen = (type, fn) => { field.addEventListener(type, fn); this.listeners.push([type, fn]); };
+    listen('beforeinput', event => {
+      if (event.defaultPrevented || event.isComposing || this.composing) return;
+      if (['historyUndo', 'historyRedo'].includes(event.inputType)) {
+        event.preventDefault(); this.replay(event.inputType === 'historyUndo' ? -1 : 1); return;
+      }
+      // The final commit may follow compositionend before its microtask.
+      if (this.composition) return;
+      this.before = this.keyBefore ?? snapshot$1(field); this.inputType = event.inputType;
+    });
+    listen('input', event => {
+      if (this.replaying || this.closed || this.readOnly()) return;
+      if (this.composition) {
+        this.before = null;
+        if (!this.composing && !event.isComposing) this.flushComposition();
+        return;
+      }
+      this.record(this.keyBefore ?? this.before ?? this.current, snapshot$1(field), event.inputType ?? this.inputType);
+      this.before = null;
+    });
+    listen('compositionstart', () => {
+      this.flushComposition(); this.breakTyping(); this.before = null;
+      this.composing = true; this.composition = snapshot$1(field);
+    });
+    listen('compositionend', () => {
+      this.composing = false;
+      // Some engines deliver the final input after compositionend in this task.
+      queueMicrotask(() => { if (!this.closed && !this.composing) this.flushComposition(); });
+    });
+    listen('blur', () => this.breakTyping());
+    listen('cut', () => this.breakTyping());
+    listen('paste', () => this.breakTyping());
+  }
+  breakTyping() { this.typing = false; }
+  reset(state) {
+    this.entries = []; this.position = 0; this.current = state; this.breakTyping();
+  }
+  record(before, after, inputType) {
+    if (before.text !== this.current.text) this.reset(before);
+    if (before.text === after.text) return;
+    const at = before.selection[0], inserted = after.text.slice(at, after.selection[0]);
+    const insertion = inputType === 'insertText' && collapsed(before) && collapsed(after) &&
+      after.text === before.text.slice(0, at) + inserted + before.text.slice(at) && inserted.length > 0;
+    const last = this.entries[this.position - 1];
+    // A word and its trailing whitespace are one typing step. The next word,
+    // punctuation, selection replacement and every deletion start a new step.
+    const join = insertion && this.typing && last && this.position === this.entries.length &&
+      sameSelection(before, last.after) && (word.test(inserted) || /^\s+$/u.test(inserted));
+    this.entries.length = this.position;
+    const entry = join ? last : { before, after };
+    entry.after = after;
+    if (!join) this.entries.push(entry);
+    if (this.entries.length > this.limit) this.entries.splice(0, this.entries.length - this.limit);
+    this.position = this.entries.length; this.current = after;
+    this.typing = insertion && word.test(inserted);
+  }
+  flushComposition() {
+    if (!this.composition || this.composing) return;
+    const before = this.composition; this.composition = null;
+    if (!this.readOnly()) this.record(before, snapshot$1(this.field), 'composition');
+    this.breakTyping();
+  }
+  // Shared line keys set their replacement range before input, and their
+  // final caret afterwards. Retain the person's original and final selection.
+  aroundKey(event, act) {
+    if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || this.composing) return act();
+    this.flushComposition();
+    if (event.key.length !== 1 && !['Shift', 'Control', 'Meta', 'Alt'].includes(event.key)) this.breakTyping();
+    this.keyBefore = snapshot$1(this.field);
+    const position = this.position, last = this.entries[position - 1];
+    try { return act(); }
+    finally {
+      this.keyBefore = null;
+      if (!this.closed && (this.position !== position || this.entries[this.position - 1] !== last)) {
+        const after = snapshot$1(this.field); this.entries[this.position - 1].after = after; this.current = after;
+      }
+    }
+  }
+  key(event) {
+    if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || this.composing) return false;
+    const plain = { ...event, key: event.key, code: event.code, altKey: event.altKey,
+      metaKey: event.metaKey, ctrlKey: event.ctrlKey, shiftKey: false };
+    const undo = commandLetter(plain, 'z', this.mac);
+    const redo = !this.mac && !event.shiftKey && commandLetter(event, 'y', false);
+    if (!undo && !redo) return false;
+    event.preventDefault(); this.replay(redo || event.shiftKey ? 1 : -1); return true;
+  }
+  replay(direction) {
+    this.flushComposition(); this.before = null; this.breakTyping();
+    if (this.closed || this.readOnly()) return;
+    const field = this.field;
+    if (field.value !== this.current.text) { this.reset(snapshot$1(field)); return; }
+    const entry = this.entries[direction < 0 ? this.position - 1 : this.position];
+    if (!entry) return;
+    const next = direction < 0 ? entry.before : entry.after;
+    this.position += direction; this.current = next; field.value = next.text;
+    field.setSelectionRange(...next.selection);
+    this.replaying = true;
+    try {
+      const Input = field.ownerDocument.defaultView.InputEvent;
+      field.dispatchEvent(new Input('input', { bubbles: true, inputType: direction < 0 ? 'historyUndo' : 'historyRedo' }));
+    } finally {
+      this.replaying = false;
+      // WritingInput's native line-move caret helper also sees this event;
+      // the card history owns the exact snapshot selection being restored.
+      field.setSelectionRange(...next.selection);
+    }
+  }
+  close() {
+    this.closed = true;
+    for (const [type, fn] of this.listeners) this.field.removeEventListener(type, fn);
+    this.listeners = []; this.entries = []; this.before = this.composition = this.keyBefore = null;
+  }
+}
+
 // Core resolves over the topic and the outcome, without the writer. A
 // display name and its fallback handle must both be safe. Two handles that
 // differ only by case cannot be distinguished by typing their spelling.
@@ -21300,26 +21730,48 @@ class InlineMentions extends MentionPick {
   }
 }
 
-function mountMentions(field, options, target) {
+// Native insertText emits a separate input for each line and separator.
+// Apply the shared line move once, with its final caret already in place,
+// so history and autosave both see one complete edit.
+class ClewWritingInput extends WritingInput {
+  lineEdit({ text, from, to, start, end }) {
+    const { field } = this;
+    field.setRangeText(text, from, to);
+    field.setSelectionRange(start, end);
+    field.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertReplacementText' }));
+    return true;
+  }
+}
+
+function mountWritingField(field, options, target) {
   const { signal, api } = options;
+  const input = new ClewWritingInput({ field });
+  // WebKit can undo the preceding typing together with a replacement. Use
+  // the same bounded textarea history as Notebook, including its caret
+  // snapshots. Replays fire input so each surface still owns its draft.
+  const history = new NotebookEditHistory({ field, readOnly: () => field.disabled || field.readOnly });
   const picker = new InlineMentions({
     field, admits: () => field === field.ownerDocument.activeElement && !field.readOnly && !signal.aborted &&
       !api.peopleChecking && !api.signedOut,
     members: () => picker.choices(),
     broadcast: () => null, // Reserve broadcast words without offering a broadcast.
-    insert(text) {
-      if (!field.ownerDocument.execCommand('insertText', false, text)) {
-        field.setRangeText(text, field.selectionStart, field.selectionEnd, 'end');
-        field.dispatchEvent(new Event('input', { bubbles: true }));
-      }
-    },
+    insert: text => input.insertText(text),
     // Ask the shared picker to watch for selection changes without a keyup.
     onQueryChange() {},
   });
+  // The picker takes plain arrows in capture. Modified arrows move lines.
+  field.addEventListener('keydown', event => {
+    if (event.defaultPrevented || picker.composing || field.disabled || field.readOnly) return;
+    if (!history.key(event)) history.aroundKey(event, () => input.writingKey(event));
+  }, { signal });
+  // A restored or newly cleared draft is a new Undo boundary, even when
+  // the next input is a programmatic insertion without a beforeinput.
+  picker.resetHistory = () => history.reset({ text: field.value,
+    selection: [field.selectionStart, field.selectionEnd, field.selectionDirection] });
   picker.options = options;
   picker.authors = () => threadAuthors(options.messages?.(), target);
   field.addEventListener('input', () => { picker.track(); picker.update(); }, { signal });
-  signal.addEventListener('abort', () => picker.dispose(), { once: true });
+  signal.addEventListener('abort', () => { history.close(); picker.dispose(); }, { once: true });
   return picker;
 }
 
@@ -22108,7 +22560,7 @@ async function mountReply(host, options) {
   const status = find('[role=status]'), add = find('[data-add]'), picker = find('input'), files = find('.reply-files');
   if (host.classList.contains('room-writer')) field.id = 'reader-writing-body';
   if (host.classList.contains('for-you-write')) field.id = 'for-you-writing-body';
-  const mentions = mountMentions(field, options, target);
+  const mentions = mountWritingField(field, options, target);
   const recipients = find('.reply-to strong');
   const shortcut = send.querySelector('span');
   const queue = queuedSend({ editor, uploads, signal, changed, mentions,
@@ -22269,6 +22721,7 @@ async function mountReply(host, options) {
       field.value = draft.body;
       fitText?.();
       if (draft.caret) field.setSelectionRange(draft.caret.start, draft.caret.end);
+      mentions.resetHistory();
     }
     changed();
   }
@@ -23997,4 +24450,4 @@ else connect({ timing: cold, token: document.querySelector('meta[name="aim-next-
   navigate(undefined, { transfer: session.windowView?.ticket });
 }).catch(expired);
 
-export { hasMessageActions as $, pinUpdateButton as A, glyph as B, tableSourceSpan as C, drawnText as D, drawnRevision as E, passageSpans as F, drawnDisplayRules as G, rangeOf as H, listItemSourceSpan as I, sourcePosition as J, copyDrawnPassage as K, attemptOf as L, mayReact as M, reactionChips as N, label as O, pieceFailed as P, rails as Q, reactionsOf as R, thumbed as S, orderOf as T, arrangeItems as U, moved as V, toSave as W, same$1 as X, rememberReturn as Y, openWindow as Z, pendingReturn as _, askWords as a, threadId as a0, pagedThreads as a1, readFailure as a2, menuRouteHash as a3, dossierMenuRoute as a4, dayStart as a5, nextDayStart as a6, spokenTime as a7, imageTypes as a8, fileAttachmentType as a9, cells as aA, paintEdges as aB, inheritSourceSpan as aC, markSourceDecoration as aD, caretPosition as aE, rejectedPaste as aF, WRITING_FIELDS as aG, RecoveryJournal as aH, imageBarrier as aI, editorKey as aJ, restoreEditor as aK, Editor as aL, EditorSession as aM, Uploads as aN, WaitingWrites as aO, isBusy as aP, SharedReadTiming as aQ, unconfirmed as aR, timingCall as aS, pngPicture as aT, shownSize as aU, fileSize as aV, fileGlyph as aW, afterPaint as aX, RuntimeAuthority as aY, actorId as aZ, nameForId as a_, fileDigest as aa, shownTime as ab, writtenLink as ac, actorName as ad, mountMentions as ae, messagePreview as af, watchDays as ag, initials as ah, faceTone as ai, actorChoice as aj, drawWords as ak, quoteText as al, mountReply as am, fenceOpen as an, fenceEnd as ao, opaquePersonId as ap, paintActorChoice as aq, appendOutside as ar, markSeatEnded as as, sourceSpan as at, atomicLinkSpan as au, inlineSpanAt as av, listIndentColumns as aw, hasBlockMarker as ax, parseBlocks as ay, caretRangeOf as az, mountAsk as b, laterMenu as c, checkedView as d, editMark as e, formatWords as f, routeHref as g, linkNode as h, inlineWords as i, literalTextAt as j, mayAskForUpdate as k, listLineParts as l, messageDetails as m, editCaption as n, markTableCells as o, handOffLinks as p, quoteLinePrefix as q, reloader as r, formatNodes as s, timeNode as t, literalHTMLNodes as u, sliceFormattedText as v, pinKey as w, syncPins as x, pinAttempt as y, pinHeading as z };
+export { hasMessageActions as $, pinUpdateButton as A, glyph as B, tableSourceSpan as C, drawnText as D, drawnRevision as E, passageSpans as F, drawnDisplayRules as G, rangeOf as H, listItemSourceSpan as I, sourcePosition as J, copyDrawnPassage as K, attemptOf as L, mayReact as M, reactionChips as N, label as O, pieceFailed as P, rails as Q, reactionsOf as R, thumbed as S, orderOf as T, arrangeItems as U, moved as V, toSave as W, same$1 as X, rememberReturn as Y, openWindow as Z, pendingReturn as _, askWords as a, nameForId as a$, threadId as a0, pagedThreads as a1, readFailure as a2, menuRouteHash as a3, dossierMenuRoute as a4, dayStart as a5, nextDayStart as a6, spokenTime as a7, imageTypes as a8, fileAttachmentType as a9, selectAllKey as aA, caretPosition as aB, rejectedPaste as aC, WRITING_FIELDS as aD, RecoveryJournal as aE, imageBarrier as aF, editorKey as aG, restoreEditor as aH, Editor as aI, EditorSession as aJ, Uploads as aK, fenceOpen as aL, fenceEnd as aM, WaitingWrites as aN, isBusy as aO, SharedReadTiming as aP, unconfirmed as aQ, timingCall as aR, pngPicture as aS, shownSize as aT, fileSize as aU, fileGlyph as aV, WritingInput as aW, MentionPick as aX, afterPaint as aY, RuntimeAuthority as aZ, actorId as a_, fileDigest as aa, shownTime as ab, writtenLink as ac, actorName as ad, mountWritingField as ae, messagePreview as af, watchDays as ag, initials as ah, faceTone as ai, actorChoice as aj, drawWords as ak, quoteText as al, mountReply as am, sourceSpan as an, atomicLinkSpan as ao, inlineSpanAt as ap, onMac as aq, commandLetter as ar, listIndentColumns as as, hasBlockMarker as at, parseBlocks as au, caretRangeOf as av, cells as aw, paintEdges as ax, inheritSourceSpan as ay, markSourceDecoration as az, mountAsk as b, laterMenu as c, checkedView as d, editMark as e, formatWords as f, routeHref as g, linkNode as h, inlineWords as i, literalTextAt as j, mayAskForUpdate as k, listLineParts as l, messageDetails as m, editCaption as n, markTableCells as o, handOffLinks as p, quoteLinePrefix as q, reloader as r, formatNodes as s, timeNode as t, literalHTMLNodes as u, sliceFormattedText as v, pinKey as w, syncPins as x, pinAttempt as y, pinHeading as z };

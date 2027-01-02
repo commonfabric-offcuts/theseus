@@ -1,4 +1,4 @@
-import { mountMentions } from './mentions.mjs';
+import { mountWritingField } from './mentions.mjs';
 import { writtenLink } from '../../web/links.mjs';
 import { actorName } from '../../web/actor-names.mjs';
 import { shownTime } from '../../web/times.mjs';
@@ -68,7 +68,7 @@ function addForm(parent, kind, preset, writes, finish, current, options) {
         input.id = 'knowledge-question';
         label.htmlFor = input.id;
         form.append(input);
-        mentions = mountMentions(input, options);
+        mentions = mountWritingField(input, options);
       }
       inputs.push(input);
     }

@@ -8,13 +8,16 @@ import { fileURLToPath } from 'node:url';
 const { rollup } = createRequire(new URL('../tools/web-bundle/package.json', import.meta.url))('rollup');
 const check = process.argv.includes('--check');
 const originalUI = /\/web\/(?:app|in-place-navigation|startup-app|inline-composer|stack-feed|pending-sends|for-you-window|reader|notebook(?:-[^/]*)?)\.mjs$/;
+// The plain textarea history helper has no Notebook UI or session dependencies.
+const editHistory = fileURLToPath(new URL('../web/notebook-edit-history.mjs', import.meta.url));
 // The thread imports small helpers such as revisionOf from these UI
 // modules. Give Edit its own copies so Rollup can prune the rest from
 // startup. API errors, session, journal and formatter identity stay shared.
+// The entry already includes WritingInput and MentionPick. Edit reuses them.
 const editUI = new Set([
   'message-edit', 'message-edit-writing', 'message-edit-images', 'message-edit-marks',
-  'writing-input', 'mention-pick', 'rendered-input', 'rendered-table', 'image-rows', 'image-window-links',
-  'writing-helpers', 'image-pick', 'at-names', 'line-move', 'reveal', 'repaint',
+  'rendered-input', 'rendered-table', 'image-rows', 'image-window-links',
+  'writing-helpers', 'image-pick', 'at-names', 'reveal', 'repaint',
 ].map(name => name + '.mjs'));
 const lazyEdit = {
   name: 'clew-lazy-edit',
@@ -105,7 +108,7 @@ for (const name of ['app.mjs', 'sign-in.mjs']) {
           Object.keys(catalog.modules).length !== 1 ||
           catalog.facadeModuleId !== fileURLToPath(new URL('../web/data/emoji-picker-data.mjs', import.meta.url)))) ||
         result.output.some(chunk => Object.keys(chunk.modules).some(path =>
-          originalUI.test(path) || (path.endsWith('?edit') && chunk !== edit)))) {
+          (originalUI.test(path) && path !== editHistory) || (path.endsWith('?edit') && chunk !== edit)))) {
       console.error(result.output.map(chunk => [chunk.fileName, chunk.imports, chunk.dynamicImports]));
       throw new Error('Unexpected Clew module graph for ' + name);
     }

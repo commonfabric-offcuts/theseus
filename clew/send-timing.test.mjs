@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mountMentions } from './src/mentions.mjs';
+import { mountWritingField } from './src/mentions.mjs';
 import { sendClock, sentCard, timeSend } from './src/send-timing.mjs';
 
 const build = '0123456789abcdef0123';
@@ -46,7 +46,7 @@ function record(t) {
 
 function heldMention(signal) {
   const field = Object.assign(new EventTarget(), { ownerDocument: {}, value: '@sample ' + words });
-  const picker = mountMentions(field, { api: {}, signal });
+  const picker = mountWritingField(field, { api: {}, signal });
   const check = Promise.withResolvers();
   picker.pending.add({ done: check.promise, start: 0, token: 'sample', value: field.value });
   return { field, picker, check };
