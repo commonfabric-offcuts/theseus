@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { hasMessageActions } from './src/menu-targets.mjs';
+import { starState, watchStars } from './src/message-stars.mjs';
 import { menuActions } from './src/menu-actions.mjs';
 import { checkedOpener, filingRoot, sameTopic } from './src/menus.mjs';
 
@@ -8,8 +9,9 @@ const root = { id: 'root', seq: 4, topic_id: 'garden', acts: { starred: false, s
   stack_position: { root_id: 'root', aside_revision: 10 } };
 const child = { id: 'child', seq: 7, topic_id: 'garden', stack_position: { root_id: 'root' } };
 const authority = { authority_id: 'east', authority_epoch: 2 };
-const saved = ({ instance_id, operation_id, kind }) =>
-  ({ instance_id, operation_id, kind, status: 'committed', recorded: true, result: {}, affected: [] });
+const saved = ({ instance_id, operation_id, kind, target, args, expected }) =>
+  ({ instance_id, operation_id, kind, status: 'committed', recorded: true, affected: [],
+    result: kind === 'message.star' ? { ...target, topic_id: 'garden', ...args, star_revision: expected.star_revision + 1 } : {} });
 function setup() {
   const sent = [], hints = [];
   const state = { live: true, view: {}, receipt: saved, lists: 0, refreshes: 0 };
@@ -20,7 +22,7 @@ function setup() {
   };
   const actions = menuActions({ bootstrap, api }, new AbortController().signal, () => state.live,
     hint => hints.push(hint), () => state.refreshes++, () => state.lists++, undo => { state.undo = undo; });
-  return { ...actions, sent, hints, state, viewer: bootstrap.actor };
+  return { ...actions, sent, hints, state, bootstrap, viewer: bootstrap.actor };
 }
 
 test('filing a reply requires a visible public root in this topic and a human reader', () => {
@@ -270,4 +272,48 @@ test('More reads just the advertised opener and files only through the visible b
   const { message, sent } = setup();
   await message(root, 'aside', new Map([[root.id, root]]), undefined, row.through);
   assert.deepEqual(sent[0].args, { through: 9, clear_new: true });
+});
+
+test('both star actions paint before the receipt, then restore the confirmed choice on failure', async () => {
+  for (const starred of [true, false]) {
+    const { bootstrap, message, sent, hints, state } = setup();
+    const item = { ...root, acts: { starred, star_revision: 8 } };
+    const updates = [], view = new AbortController();
+    watchStars(bootstrap, view.signal, id => {
+      assert.equal(id, item.id);
+      updates.push(starState(bootstrap, item).starred);
+    });
+    const save = Promise.withResolvers();
+    state.receipt = () => save.promise;
+    const waiting = message(item, 'star');
+    assert.deepEqual(updates, [!starred]);
+    assert.equal(starState(bootstrap, item).pending, true);
+    assert.equal(item.acts.starred, starred);
+    save.resolve({ ...saved(sent[0]), status: 'rejected', result: null, error: { code: 'REFUSED', message: 'Read only.' } });
+    await waiting;
+    assert.deepEqual(updates, [!starred, starred]);
+    assert.match(hints[0], /Couldn’t save the star.*Read only/);
+    view.abort();
+    state.receipt = () => { throw Error('offline'); };
+    await message(item, 'star');
+    assert.equal(starState(bootstrap, item).starred, starred);
+    assert.match(hints[1], /Unconfirmed/);
+    assert.equal(updates.length, 2);
+  }
+});
+
+test('stale reads cannot undo a receipt and late receipts cannot undo a newer live choice', async () => {
+  const { bootstrap, message, sent, state } = setup();
+  await message(root, 'star');
+  assert.equal(starState(bootstrap, root).starred, true);
+  const save = Promise.withResolvers();
+  state.receipt = () => save.promise;
+  const waiting = message(root, 'star');
+  assert.equal(sent[1].expected.star_revision, 9);
+  assert.equal(starState(bootstrap, root).starred, false);
+  const live = { ...root, acts: { starred: true, star_revision: 11 } };
+  assert.equal(starState(bootstrap, live), live.acts);
+  save.resolve(saved(sent[1]));
+  await waiting;
+  assert.equal(starState(bootstrap, live), live.acts);
 });

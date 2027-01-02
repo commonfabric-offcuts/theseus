@@ -1,3 +1,4 @@
+import { starState, watchStars } from './message-stars.mjs';
 import { faceTone, initials } from './face.mjs';
 import { handoff } from './thread-hands.mjs';
 export { faceTone, initials } from './face.mjs';
@@ -104,6 +105,26 @@ export function restoreByline(card, afterHidden, previous, priorMarker) {
   run.paint(afterHidden, previous, priorMarker);
 }
 
+function paintStar(entry, bootstrap) {
+  const { item, link, meta, time } = entry;
+  const starred = !item.removal && !item.withheld && !item.withdrawal && !!starState(bootstrap, item)?.starred;
+  const hide = entry.sameMinute && !starred;
+  if (meta.hidden !== hide) meta.hidden = hide;
+  if (starred === !!entry.star) return;
+  link.classList.toggle('starred', starred);
+  if (starred) {
+    const mark = entry.star = link.ownerDocument.createElement('span');
+    mark.className = 'message-star';
+    mark.setAttribute('role', 'img');
+    mark.setAttribute('aria-label', 'Starred');
+    mark.textContent = '★';
+    time.before(mark);
+  } else {
+    entry.star.remove();
+    entry.star = null;
+  }
+}
+
 function paintRow(entry, item, reader, nameOf, gap, session, onExpanded, handlers) {
   const { card, divider, day, wait, meta, link, time, face, name, words } = entry;
   const own = item.author_id === reader;
@@ -124,10 +145,10 @@ function paintRow(entry, item, reader, nameOf, gap, session, onExpanded, handler
   }
   const hideDivider = !gap.day && !gap.wait;
   const revised = !item.removal && !item.withheld && Boolean(item.edited_ms || item.struck || item.revision > 1);
-  const hideMeta = gap.sameMinute && !revised;
+  entry.sameMinute = gap.sameMinute && !revised;
   meta.classList.toggle('was-edited', revised);
   if (divider.hidden !== hideDivider) divider.hidden = hideDivider;
-  if (meta.hidden !== hideMeta) meta.hidden = hideMeta;
+  paintStar(entry, session.bootstrap);
   if (wait.textContent !== gap.wait) wait.textContent = gap.wait;
   if (day.textContent !== gap.day) day.textContent = gap.day;
   const sent = entry.placement?.at_ms ?? item.sent_ms;
@@ -296,6 +317,10 @@ export function layoutMoveMarkers(host, breaks, folded) {
 // the byline without replacing selected text, a focused link or a code block.
 export function mountCards(host, signal, session, onRead, handlers) {
   const cards = new Map();
+  watchStars(session.bootstrap, signal, id => {
+    const entry = cards.get(id);
+    if (entry) paintStar(entry, session.bootstrap);
+  });
   const choose = mountThreads(host, signal, session);
   const cover = mountCover(host.ownerDocument, signal, session);
   const doc = host.ownerDocument;

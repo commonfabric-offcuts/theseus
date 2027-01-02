@@ -40,6 +40,19 @@ changing the page or its scroll position. The Pinned gallery stays open
 under the sheet until the reader follows a result through the usual topic
 navigation. On desktop, the existing Search button and shortcut still apply.
 
+## Stars
+
+A filled star sits immediately before the message time, including on
+same-minute replies. The menu and Reader show the choice while the save is
+pending. A refusal restores the last confirmed choice and explains the
+failure. Retrying an unconfirmed change reuses its exact operation until a
+newer revision arrives.
+
+Run `node clew/check-stars.mjs "$FIXTURE" "$SCRATCH"` with the disposable
+fixture and browser settings below. It holds requests open, checks refused
+saves, and exercises cross-tab changes in Reader, reload and desktop
+windows. Set `CLEW_PICTURES` to save the views.
+
 ## Reader
 
 The page owns a session and one cancellable visit. The session follows the

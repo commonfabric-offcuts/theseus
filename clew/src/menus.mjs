@@ -9,6 +9,7 @@ import { dossierMenuRoute, menuRouteHash } from '../../web/menu-route.mjs';
 import { sentenceLight } from './sentence-light.mjs';
 import { messageBar } from './message-bar.mjs';
 import { presentMenu } from './menu.mjs';
+import { starState } from './message-stars.mjs';
 import { menuActions } from './menu-actions.mjs';
 import { closeThread, threadWindows } from './thread-window.mjs';
 import { mountThreadRename } from './thread-rename.mjs';
@@ -30,7 +31,7 @@ function filed(item) {
     { words: 'Already archived', label: 'Bring back' };
 }
 
-function choices(item, card, root, actor, inReader) {
+function choices(item, card, root, actor, inReader, star) {
   const link = option('link', 'Copy link'), file = root && option('wiki', 'File to wiki…', '⌥K');
   const where = [option('tab', 'Tab')];
   if (!window.matchMedia('(max-width: 760px)').matches && !document.getElementById('clew').hasAttribute('data-thread-window')) {
@@ -39,7 +40,7 @@ function choices(item, card, root, actor, inReader) {
   if (card) {
     const other = item.author_id !== actor;
     return [
-      [option('star', item.acts?.starred ? 'Unstar' : 'Star'),
+      [{ ...option('star', star?.starred ? 'Unstar' : 'Star'), disabled: !!star?.pending },
         !item.whisper && option('reply', 'Reply', 'R'),
         other && item.author_kind === 'agent' && option('update', 'Ask for update'),
         other && option('unread', 'Mark unread'),
@@ -288,6 +289,7 @@ export function mountMenus(page, signal, session, { reply, refresh, list, room, 
         return finish(id, choice, rail, threadRows.get(rail), fetched);
       }
       if (choice === 'pin' && pinned === undefined) return;
+      if (dialog && choice === 'star') return dialog.querySelector('.room-star:not([hidden])')?.click();
       if (dialog && choice === 'reply') return dialog.querySelector('.room-side textarea')?.focus();
       if (choice === 'reply') return reply(id);
       if (choice === 'fold') return tools.toggle(card);
@@ -321,7 +323,7 @@ export function mountMenus(page, signal, session, { reply, refresh, list, room, 
         key, label: label.replace('Mark Done', 'Mark done').replace('Copy Link', 'Copy link').replace('Back to Active', 'Back to active'),
       }));
     const groups = topic ? [topicChoices(topic, true).map(t => ({ ...option(t.key, t.label),
-      disabled: !['settings', 'copy'].includes(t.key) }))] : choices(item, card, root, bootstrap.actor, Boolean(dialog));
+      disabled: !['settings', 'copy'].includes(t.key) }))] : choices(item, card, root, bootstrap.actor, Boolean(dialog), starState(bootstrap, item));
     if (!groups[0].length) return;
     event.preventDefault();
     menu?.close();

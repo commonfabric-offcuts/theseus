@@ -41,6 +41,12 @@
   text-decoration: none;
   color: var(--read);
 }
+.message-star { margin-inline-end: 3px; color: var(--ink); font-size: 13px; }
+/* Keep the mark and two-digit hours inside the 78px desktop/window gutter. */
+@media (min-width: 580px) {
+  .message-link.starred { left: -76px; min-width: 70px; }
+  .message-star + time { font-size: 12.5px; letter-spacing: -.025em; }
+}
 .message-link:hover, .message-link:focus-visible { text-decoration: underline; }
 .message-face {
   flex: none;
