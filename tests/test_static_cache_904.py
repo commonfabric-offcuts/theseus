@@ -53,11 +53,11 @@ class CacheHTTPCase(unittest.TestCase):
         conn = http.client.HTTPConnection(*self.server.server_address, timeout=3)
         self.addCleanup(conn.close)
         conn.request('GET', '/')
-        response = conn.getresponse()
-        response.read()
-        self.assertEqual((response.status, response.version), (200, 11))
-        self.assertTrue(response.will_close)
-        self.assertEqual(response.getheader('Cache-Control'), 'no-store')
+        with conn.getresponse() as response:
+            self.assertEqual((response.status, response.version), (200, 11))
+            self.assertTrue(response.will_close)
+            self.assertEqual(response.getheader('Cache-Control'), 'no-store')
+            self.assertIsNone(conn.sock)
 
     def test_explicit_close_and_http10_do_not_hold_connections(self):
         conn = http.client.HTTPConnection(*self.server.server_address, timeout=3)
