@@ -118,12 +118,15 @@ export function visibleDetails({ overlay, signal, loaded, session, read, usable,
     observer.unobserve(task.entry.node);
     task.started = true;
     const next = joinDetails(task.row, item) ? signature(item) : null;
+    const { afterDetails } = task.entry;
+    task.entry.afterDetails = null;
     if (next === task.signature) return;
     hold(overlay, () => {
       task.clear?.();
       task.clear = next ? show(task.entry, item, session) : null;
       task.signature = next;
     });
+    afterDetails?.();
   }
 
   async function fetchGroup(topic, tasks, request) {
@@ -151,6 +154,7 @@ export function visibleDetails({ overlay, signal, loaded, session, read, usable,
     entry.retireDetails = () => {
       entry.signal.removeEventListener('abort', entry.retireDetails);
       entry.retireDetails = null;
+      entry.afterDetails = null;
       entries.delete(entry.node);
       waiting.delete(task);
       observer.unobserve(entry.node);

@@ -27,7 +27,7 @@ async function until(page, predicate, value, { timeout = 6500 } = {}) {
 
 // Use the original screen coordinates for the entire gesture. The card's
 // topic link can end up under the second press when its line disappears.
-async function gestures(browser, width, { origin, ask, followup, gate }) {
+async function gestures(browser, width, { origin, ask, followup, gate, preview }) {
   assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/);
   const phone = width === 390, engine = browser.browserType().name();
   const page = await browser.newPage({ viewport: { width, height: phone ? 844 : 900 },
@@ -42,11 +42,20 @@ async function gestures(browser, width, { origin, ask, followup, gate }) {
       if (['message.choose', 'message.answer', 'message.send', 'ask.snooze', 'message.thumb'].includes(kind)) actions.push(kind);
     }
   });
+  let file;
   const today = Date.parse('2027-01-01T19:04:00Z');
   try {
     await page.clock.setFixedTime(today);
     await page.route(origin + '/api/view', async route => {
       const { name, args } = route.request().postDataJSON();
+      if (file && name === 'topic_messages' && args.message_ids?.includes(preview)) {
+        const response = await route.fetch(), result = await response.json();
+        result.items.find(item => item.id === preview).attachments = [
+          { id: 'media-packet', name: 'Packet.pdf', content_type: 'application/pdf', size_bytes: 128 },
+        ];
+        await file.promise;
+        return route.fulfill({ response, json: result });
+      }
       if (name !== 'for_you' || !args.window) return route.continue();
       const response = await route.fetch(), result = await response.json();
       for (const { wait } of result.items) {
@@ -127,9 +136,76 @@ async function gestures(browser, width, { origin, ask, followup, gate }) {
     assert(await yes.isVisible());
     assert.equal(page.url(), url);
     assert.deepEqual(actions, []);
+
+    // Near the bottom, move only enough to bring the actions into view.
+    const last = dialog.locator('.for-you-line-button:visible').last();
+    const id = await last.locator('..').locator('article').getAttribute('data-message');
+    const bounds = () => dialog.evaluate(el => ({
+      header: el.querySelector('header').getBoundingClientRect().bottom,
+      bottom: el.getBoundingClientRect().top + el.clientTop + el.clientHeight,
+    }));
+    const { header, bottom } = await bounds();
+    await last.evaluate((el, bottom) => {
+      el.closest('dialog').scrollTop += el.getBoundingClientRect().bottom - bottom + 3;
+    }, bottom);
+    const target = await last.boundingBox();
+    assert(Math.abs(target.y + target.height - bottom + 3) <= 1);
+    const tap = () => page.touchscreen.tap(target.x + target.width / 2, target.y + target.height / 2);
+    await tap();
+    await tap();
+    await card(id).waitFor();
+    const opened = await card(id).boundingBox();
+    assert(opened.y >= header - 1 && Math.abs(opened.y + opened.height - bottom) <= 1,
+      JSON.stringify({ header, bottom, target, opened }));
+    assert.equal(page.url(), url);
+    assert.equal(page.context().pages().length, 1);
+    assert.equal(await page.locator('dialog[open]').count(), 1);
+    assert.deepEqual(actions, []);
+    if (CLEW_PICTURES) {
+      await page.waitForTimeout(300);
+      await page.screenshot({ path: join(CLEW_PICTURES, engine + '-' + width + '-bottom.png') });
+    }
+    // A card taller than the available space starts below the sticky title.
+    await page.setViewportSize({ width, height: 265 });
+    const other = dialog.locator('.for-you-line-button:visible').last();
+    const otherId = await other.locator('..').locator('article').getAttribute('data-message');
+    await other.press('Enter');
+    const small = await bounds(), tall = await card(otherId).boundingBox();
+    assert(tall.height > small.bottom - small.header && Math.abs(tall.y - small.header) <= 1);
+    // A file can arrive after the Ready card opens. Make space once,
+    // but do not pull a reader who has scrolled back to the card.
+    await page.setViewportSize({ width, height: phone ? 380 : 465 });
+    const files = [];
+    for (const scroll of [false, true]) {
+      // Each open gets its own budget of detail reads.
+      await dialog.locator('.for-you-close').click();
+      await dialog.waitFor({ state: 'detached' });
+      await page.locator('#for-you').click();
+      await dialog.locator('.for-you-content:not([aria-busy])').waitFor();
+      await line(gate).press('Enter');
+      const limits = await bounds();
+      await line(preview).evaluate((el, bottom) => {
+        el.closest('dialog').scrollTop += el.getBoundingClientRect().bottom - bottom + 3;
+      }, limits.bottom);
+      file = Promise.withResolvers();
+      await line(preview).tap();
+      const ready = card(preview);
+      const before = await ready.boundingBox();
+      assert(Math.abs(before.y + before.height - limits.bottom) <= 1, JSON.stringify({ before, limits }));
+      if (scroll) await dialog.evaluate(el => { el.scrollTop -= 35; });
+      const at = await dialog.evaluate(el => el.scrollTop);
+      file.resolve();
+      await ready.locator('.message-file').waitFor();
+      const after = await ready.boundingBox();
+      assert(after.height > before.height && after.height < limits.bottom - limits.header);
+      const end = await dialog.evaluate(el => el.scrollTop);
+      files.push({ scroll, at, end, cardBottom: after.y + after.height, bottom: limits.bottom });
+      if (scroll) assert.equal(end, at);
+      else assert(Math.abs(after.y + after.height - limits.bottom) <= 1, JSON.stringify(files));
+    }
     assert.deepEqual(errors, []);
-    console.log(JSON.stringify({ engine, width, positions, actions, stamps }));
-  } finally { await page.close(); }
+    console.log(JSON.stringify({ engine, width, positions, files, actions, stamps, bottom, cardBottom: opened.y + opened.height, header: small.header, tallTop: tall.y }));
+  } finally { file?.resolve(); await page.close(); }
 }
 
 async function check(browser, width, { origin, instance, ask, second: original, preview, followup, gate: second }) {

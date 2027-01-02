@@ -138,7 +138,7 @@ export async function openForYou({ parent, opener, session, workspace, waitingRa
   const details = visibleDetails({ overlay, signal, loaded, session, read, usable });
   const rows = new Map(), seenDuringRead = new Set();
   let reading, cursor, pages = 1, writing = false, closing = false;
-  let pressedSlot, reply, concealedFocus, expanded;
+  let pressedSlot, reply, concealedFocus, expanded, placeOnLift;
   let recheckOnLift = false, fallbackPending = false;
   let refreshPending = false, pageFailed = false, loadedWaits = false;
   let count, counts = new Map(), pendingRows = [], schedule = [], news = [];
@@ -205,6 +205,15 @@ export async function openForYou({ parent, opener, session, workspace, waitingRa
     if (event.key === 'Enter') heldReturn = false;
   }, { signal });
 
+  // Keep the line in place unless the actions would be below the edge.
+  // A card too tall to fit starts just below the sticky header.
+  function placeCard(node, top) {
+    const card = node.getBoundingClientRect();
+    const header = head.getBoundingClientRect().bottom;
+    const bottom = overlay.getBoundingClientRect().top + overlay.clientTop + overlay.clientHeight;
+    overlay.scrollTop += card.top - Math.max(header, Math.min(top, bottom - card.height));
+  }
+
   function expand(entry, press) {
     if (expanded === entry || writing || closing || entry.signal.aborted) return;
     const top = press && entry.line.getBoundingClientRect().top;
@@ -222,9 +231,17 @@ export async function openForYou({ parent, opener, session, workspace, waitingRa
       if (press.detail) openingPress = { at: press.timeStamp, x: press.clientX, y: press.clientY };
       const field = reply?.entry === entry && reply.keep.field;
       (field || entry.node.querySelector('button:not([hidden]), a[href]') || entry.node).focus({ preventScroll: true });
-      // Closing a taller card above can move this row by hundreds of
-      // pixels. The scroll range clamps the correction at either end.
-      overlay.scrollTop += entry.node.getBoundingClientRect().top - Math.max(top, head.getBoundingClientRect().bottom);
+      placeCard(entry.node, top);
+      // Files can arrive after the card opens. Don't undo a reader's scroll.
+      const position = overlay.scrollTop;
+      const fit = () => {
+        if (overlay.scrollTop === position && entry.node.contains(doc.activeElement))
+          placeCard(entry.node, top);
+      };
+      entry.afterDetails = () => {
+        if (pressedSlot) placeOnLift = fit;
+        else fit();
+      };
     }
   }
 
@@ -797,6 +814,10 @@ export async function openForYou({ parent, opener, session, workspace, waitingRa
     if (!slot) return;
     setTimeout(() => {
       if (slot === pressedSlot) pressedSlot = null;
+      if (!pressedSlot && placeOnLift) {
+        placeOnLift();
+        placeOnLift = null;
+      }
       if (!recheckOnLift || pressedSlot || signal.aborted || !overlay.open) return;
       recheckOnLift = false;
       void load(true, { quiet: true });
