@@ -1,7 +1,12 @@
-from test_wiki_timeline_questions_1105 import DAY, WikiTimelineQuestionCase
+from __future__ import annotations
+
+import test_wiki_timeline_questions_1105 as timeline
 
 
-class WikiFirstTabPreviewTests(WikiTimelineQuestionCase):
+DAY = timeline.DAY
+
+
+class WikiFirstTabPreviewTests(timeline.WikiTimelineQuestionCase):
     test_questions_page_between_past_and_future_in_both_orders = None
 
     def words(self, answer):

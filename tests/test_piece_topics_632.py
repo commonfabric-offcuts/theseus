@@ -11,20 +11,20 @@ from unittest import mock
 from aim_next import cli, Store
 from aim_next.contract import Refusal
 from aim_next.profile import write_profile
-from test_build_topics import BuildTopicsCase
-from test_pipeline_stages import StagesCase, STAGES
-from test_pipeline_steering import PipelineCase
+import test_build_topics as topics
+import test_pipeline_stages as stages
+import test_pipeline_steering as steering
 
 
-class PieceTopics632Case(PipelineCase):
-    create_topic = BuildTopicsCase.create_topic
-    topic = BuildTopicsCase.topic
-    start = StagesCase.start
+class PieceTopics632Case(steering.PipelineCase):
+    create_topic = topics.BuildTopicsCase.create_topic
+    topic = topics.BuildTopicsCase.topic
+    start = stages.StagesCase.start
 
     def setUp(self):
         super().setUp()
         self.committed(self.on(ships_in_releases=False))
-        self.stages(*STAGES)
+        self.stages(*stages.STAGES)
         for number in range(1, 4):
             self.add("Work %d" % number, section="now", size="small")
         self.topic("human", "Person's writing", actor="owner")

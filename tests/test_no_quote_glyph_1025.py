@@ -2,10 +2,10 @@ from __future__ import annotations
 
 from unittest.mock import patch
 from aim_next import reply_passages
-from test_agent_reply_passages import ReplyPassageCase
+import test_agent_reply_passages as passages
 
 
-class NoQuoteGlyph1025(ReplyPassageCase):
+class NoQuoteGlyph1025(passages.ReplyPassageCase):
     def test_new_reason_keeps_exact_basis_and_quote_without_the_generated_heading(self):
         parent = self.parent()
         reason = "Whole assignment. 🪴"

@@ -5,10 +5,11 @@ from unittest.mock import patch
 
 from aim_next import store as core
 from fixtures.scale_1250 import construction_batch
-from test_store import StoreCase
+import test_store
 
 
-class ReplyPassageCase(StoreCase):
+# Keep the inherited checks here with their ReplyPassageCase identities.
+class ReplyPassageCase(test_store.StoreCase):
     def test_quoted_post_work_is_bounded_as_unrelated_deliveries_grow(self):
         self.create_topic()
         body = "Which measurements were included?"
@@ -461,9 +462,3 @@ class ReplyPassageCase(StoreCase):
         core = Core(SimpleNamespace(store=lambda: self.store, actor_id="agent-b", instance_id="test-instance"))
         readback = core.readback(core.record(identity))
         self.assertTrue(readback["body"].endswith("Synthetic assessment"))
-
-
-def load_tests(loader, tests, pattern):
-    import unittest
-    return unittest.TestSuite(ReplyPassageCase(name) for name in loader.getTestCaseNames(ReplyPassageCase)
-                              if name in ReplyPassageCase.__dict__)
