@@ -132,7 +132,9 @@ export function reader({ api, bootstrap, live, topicId, messageId, selection, si
     if (signal.aborted) return;
     changed({ views, opening, initial });
     confirmed = ticket;
-    state = { commit: opening.commit, version: views.topic.version, ids: views.messages,
+    const ids = new Set(views.messages.keys());
+    for (const hand of views.threadHands.values()) if (hand?.message) ids.add(hand.message);
+    state = { commit: opening.commit, version: views.topic.version, ids,
       cursors: [opening.checkpoint, opening.actorCheckpoint] };
   }
   const reload = reloader(async () => {

@@ -28,9 +28,11 @@ async function exercise(browser, origin, width, post) {
   const ready = id => find('#messages[data-thread-id="' + id + '"] ~ #reply[data-journal=ready] textarea').waitFor();
   const press = node => phone ? node.tap() : node.click();
   const frame = () => page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
-  const rows = find('#topic-active a'), past = find('#topic-past a');
+  const activeList = phone ? '#topic-active' : '#threads';
+  const shelfList = phone ? '#topic-past' : '#threads';
+  const rows = find(activeList + ' a[data-hands]'), past = find(shelfList + ' a:not([data-hands])');
   const box = find('#inline-writing-body'), arrow = find('#close-thread'), create = find('#topic-new');
-  const row = id => find('#topic-list a[data-thread-id="' + id + '"]');
+  const row = id => find((phone ? '#topic-list' : '#threads') + ' a[data-thread-id="' + id + '"]');
   const toast = find('.release-toast'), undo = toast.getByText('Undo');
   const order = node => node.evaluateAll(rows => rows.map(row => row.dataset.threadId));
   const writes = [];
@@ -45,13 +47,23 @@ async function exercise(browser, origin, width, post) {
       [browser.browserType().name(), width, name].join('-') + '.png') });
   }
   async function checkTopic() {
-    await find('#topic-list:visible').waitFor();
+    await find('#topic-list[data-topic-home]:visible').waitFor();
     await frame();
     assert.equal(await find('#messages').getAttribute('data-thread-id'), '');
     assert.equal(await find('#messages .message-card, #reply textarea').count(), 0);
     assert(await find('#topic-title').isVisible() && await find('#topic-views').isVisible());
     assert(!await find('#thread-line').getAttribute('d'));
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  }
+  async function openShelf(label) {
+    const heading = find(shelfList + ' [data-group="' + label + '"]');
+    await heading.waitFor();
+    if (await heading.getAttribute('aria-expanded') === 'false') await press(heading);
+  }
+  async function openFiled() {
+    await openShelf('Done');
+    await openShelf('Archived');
+    await past.nth(19).waitFor();
   }
   async function menu(key, node = find('#thread-title:visible, #held-more:visible').first()) {
     await frame();
@@ -115,7 +127,7 @@ async function exercise(browser, origin, width, post) {
     await go(former);
     await checkTopic();
     await row(only).waitFor();
-    assert(await focused(row(only)));
+    assert(await focused(create));
     assert(!await find('#topic-finished').isVisible());
     await press(row(only));
     await ready(only);
@@ -135,15 +147,20 @@ async function exercise(browser, origin, width, post) {
     await page.keyboard.press('Shift+Meta+ArrowRight');
     await toast.getByText('Marked done').waitFor();
     await checkTopic();
-    await past.nth(19).waitFor();
     assert(await focused(create));
+    assert.equal(await past.count(), 0);
+    await openFiled();
     assert.deepEqual(await order(past), [last, ...done.slice(0, 9), ...archive.slice(0, 10)]);
-    assert.equal(await find('#topic-past a small:visible').count(), 0);
-    assert(await past.evaluateAll(links => links.every(link => {
-      const title = link.firstElementChild.getBoundingClientRect();
-      const box = link.getBoundingClientRect(), style = getComputedStyle(link);
-      return Math.abs(title.width - box.width + parseFloat(style.paddingLeft) + parseFloat(style.paddingRight)) < 1;
-    })), 'Filed titles should use the full row');
+    if (phone) {
+      assert.equal(await find('#topic-past a small:visible').count(), 0);
+      assert(await past.evaluateAll(links => links.every(link => {
+        const title = link.firstElementChild.getBoundingClientRect();
+        const box = link.getBoundingClientRect(), style = getComputedStyle(link);
+        return Math.abs(title.width - box.width + parseFloat(style.paddingLeft) + parseFloat(style.paddingRight)) < 1;
+      })), 'Filed titles should use the full row on the phone');
+    } else {
+      assert.equal(await past.locator('small:visible').count(), 20);
+    }
     await picture('finished');
     await press(undo);
     await ready(last);
@@ -173,13 +190,13 @@ async function exercise(browser, origin, width, post) {
     await toast.getByText('Marked done').waitFor();
     const since = Date.now();
     await checkTopic();
-    await past.nth(19).waitFor();
+    await openFiled();
     const firstPage = await order(past);
     assert.deepEqual(firstPage, [last, ...done.slice(0, 9), ...archive.slice(0, 10)]);
-    await press(find('#topic-past [data-more=Done]'));
+    await press(find(shelfList + ' [data-more=Done]'));
     await row(done.at(-1)).waitFor();
     assert.deepEqual(await order(past), [...firstPage.slice(0, 10), ...done.slice(9), ...firstPage.slice(10)]);
-    await press(find('#topic-past [data-more=Archived]'));
+    await press(find(shelfList + ' [data-more=Archived]'));
     await row(archive.at(-1)).waitFor();
     assert.deepEqual(await order(past), [last, ...done, ...archive]);
     await toast.waitFor({ state: 'detached', timeout: 10500 });
@@ -187,13 +204,13 @@ async function exercise(browser, origin, width, post) {
     assert(duration > 7300 && duration < 10000, String(duration));
     await go(none);
     await checkTopic();
+    await openShelf('Done');
     await press(row(last));
     await ready(last);
     assert.match(await find('#thread-people').innerText(), /^Done/);
     await press(arrow);
     await checkTopic();
-    await row(last).waitFor();
-    assert(await focused(row(last)));
+    assert(await focused(create));
     await go(none, done.at(-1));
     await ready(done.at(-1));
     assert.match(await find('#thread-people').innerText(), /^Done/);
@@ -204,6 +221,7 @@ async function exercise(browser, origin, width, post) {
       if (id === last) {
         await go(none);
         await checkTopic();
+        await openShelf('Done');
         await press(row(last));
       } else await go(none, id);
       await ready(id);
@@ -227,7 +245,7 @@ async function exercise(browser, origin, width, post) {
       await ready(id);
       await press(arrow);
       await checkTopic();
-      await find('#topic-active a[data-thread-id="' + id + '"]').waitFor();
+      await row(id).waitFor();
     }
     await go(never);
     await checkTopic();
@@ -304,11 +322,11 @@ async function exercise(browser, origin, width, post) {
     for (const [index, id] of activeIds.entries()) {
       const next = activeIds[index + 1];
       await page.keyboard.press('Shift+Meta+ArrowRight');
-      await find('#topic-active a[data-thread-id="' + id + '"]').waitFor({ state: 'detached' });
+      await row(id).waitFor({ state: 'detached' });
       await untilFocused(next ? row(next) : create);
       assert.equal(writes.at(-1).target.message_id, id);
     }
-    await find('#topic-finished').filter({ hasText: 'Everything here is done' }).waitFor();
+    await find('#topic-home-clear').filter({ hasText: 'Nothing here needs you.' }).waitFor();
 
     // No implicit history growth. More only fetched a preview. Its two
     // oldest threads are outside the original reader message set.
@@ -317,26 +335,27 @@ async function exercise(browser, origin, width, post) {
     await press(arrow);
     await checkTopic();
     assert.equal(await row(oldest).count(), 0);
-    const more = find('#topic-active [data-more=Open]');
+    const more = find((phone ? '#topic-home-more' : activeList) + ' [data-more=Open]');
     for (let i = 0; i < 3 && !await row(oldest).count(); i++) {
       const shown = await order(rows);
       await press(more);
-      await find('#topic-active [data-more=Open]:disabled').waitFor({ state: 'hidden' });
+      await page.waitForFunction(selector => !document.querySelector(selector)?.disabled,
+        (phone ? '#topic-home-more' : activeList) + ' [data-more=Open]');
       // An older page can add rows to a group above the last visible
       // group. Keep the old rows in order and append within each group.
       const expanded = await order(rows);
       assert.deepEqual(expanded.filter(id => shown.includes(id)), shown);
       assert.equal(new Set(expanded).size, expanded.length);
       for (const hands of ['yours', 'theirs', 'answered', 'none']) {
-        const ids = await order(find('#topic-active a[data-hands="' + hands + '"]'));
+        const ids = await order(find(activeList + ' a[data-hands="' + hands + '"]'));
         const prior = ids.filter(id => shown.includes(id));
         assert.deepEqual(ids.slice(0, prior.length), prior);
       }
     }
     await row(oldest).waitFor();
     assert.equal(await row(oldest).getAttribute('data-hands'), 'yours');
-    // The self-reply puts the oldest row first, above Other threads.
-    // Filing follows the visible neighbour. Storage stays at the end.
+    // Both layouts group a thread the reader started without an answer
+    // under In your hands, ahead of Other threads.
     const grouped = await order(rows);
     assert.equal(grouped[0], oldest);
     assert.equal(grouped.at(-1), second);

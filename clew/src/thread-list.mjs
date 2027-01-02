@@ -1,6 +1,7 @@
 import { faceTone, initials } from './face.mjs';
 import { byHands, clearHands, handOf, heldGroups, nextForYou, nextHandCheck, stateLine, watchHands } from './thread-hands.mjs';
 import { loadOverview, overview } from './overview-load.mjs';
+import { mountTopicHome } from './topic-home.mjs';
 import { checkedView } from '../../web/freshness.mjs';
 import { calendarHeadings } from '../../web/dossier-calendar.mjs';
 import { watchDays } from '../../web/times.mjs';
@@ -36,13 +37,16 @@ export function threadList(doc, signal, session, preview) {
   const topic = doc.getElementById('topic-list'), openRows = doc.getElementById('topic-active');
   const finished = doc.getElementById('topic-finished'), newThread = doc.getElementById('topic-new');
   const pastRows = doc.getElementById('topic-past');
+  const home = mountTopicHome(doc.getElementById('topic-home'), signal, session);
+  session.keepHome(home.keep);
+  const homeClear = doc.getElementById('topic-home-clear');
   let focusPending = true, includeKept;
   const overviewPage = overview(doc, signal, paint);
   const page = doc.getElementById('clew');
   const nav = doc.getElementById('threads'), current = doc.getElementById('current-thread');
   const opened = new Map(), pages = new Map(), nodes = new Map();
   const next = doc.getElementById('next-for-you');
-  const clear = doc.querySelectorAll('.hands-clear');
+  const clear = doc.querySelectorAll('.hands-clear:not(#topic-home-clear)');
   let views, items, active, counts, more, nameOf, grouped, layout, pointer, keyboard, navigating;
   const schedule = watchHands(doc, signal, session.checkHands);
   let deferred = false;
@@ -183,7 +187,7 @@ export function threadList(doc, signal, session, preview) {
     return node;
   }
   function heading(label, count, expanded, wide = false) {
-    const button = element((wide ? 'full-heading:' : 'heading:') + label, 'button');
+    const button = element((wide === 'topic' ? 'topic-fold:' : wide ? 'full-heading:' : 'heading:') + label, 'button');
     if (!button.firstChild) {
       button.type = 'button';
       button.className = 'rail-heading';
@@ -195,7 +199,7 @@ export function threadList(doc, signal, session, preview) {
     return button;
   }
   function pager(group, wide = false) {
-    const button = element((wide === 'topic' ? 'topic-more:' : wide ? 'full-more:' : 'more:') + group, 'button');
+    const button = element((wide === 'home' ? 'home-more:' : wide === 'topic' ? 'topic-more:' : wide ? 'full-more:' : 'more:') + group, 'button');
     button.type = 'button';
     button.className = 'rail-more';
     button.dataset.more = group;
@@ -205,20 +209,72 @@ export function threadList(doc, signal, session, preview) {
     return button;
   }
   let flatTopic;
-  function showTopic(all, groups, hasMore, totals, holdingRows) {
+  function showTopic(all, hasMore, totals, holdingRows) {
     topic.hidden = !!active;
+    const hands = active ? null : byHands(all.values());
+    const homeRows = home.paint(views, hands && [...all.values()], nameOf);
     if (active) return;
-    // The plain topic follows page order, which can differ from the
-    // calendar. Keep its own slots across arrivals and ownership changes.
-    if (grouped) flatTopic = undefined;
-    else flatTopic = holdingRows && flatTopic ? heldGroups(flatTopic, all) : [{ items: [...all.values()] }];
-    const rows = [];
-    for (const { group, items } of flatTopic ?? groups) {
-      if (grouped) {
+    topic.toggleAttribute('data-topic-home', Boolean(hands));
+    const emptyCopy = hands && !homeRows.size && !hasMore ? clearHands(
+      [...all.values()].filter(row => row.hand.reason !== 'no_answer')) : undefined;
+    const unanswered = hands ? [...all.values()].filter(row => row.hand.reason === 'no_answer').length : 0;
+    homeClear.hidden = emptyCopy === undefined;
+    if (!homeClear.hidden) {
+      const header = unanswered ? 'Nobody is asking you anything.' : 'Nothing here needs you.';
+      if (homeClear.firstChild.nodeValue !== header) homeClear.firstChild.nodeValue = header;
+      text(homeClear.lastElementChild, unanswered === 1 ? 'One thread has no answer yet.' :
+        unanswered ? unanswered + ' threads have no answer yet.' : emptyCopy);
+    }
+    if (hands) {
+      flatTopic = undefined;
+      // Keep the center in the same held order as the rail while rows refill.
+      // Filing uses the next surviving row in the order already on screen.
+      const groups = holdingRows && grouped ? layout : hands;
+      const rows = [];
+      for (const { group, items } of groups) {
+        const remaining = items.filter(row => !homeRows.has(row.id));
+        if (!remaining.length) continue;
         const title = element('topic-heading:' + group, 'h2');
         text(title, group);
         rows.push(title);
+        for (const row of remaining) rows.push(link(row, 'Open', 'topic'));
       }
+      newThread.hidden = doc.getElementById('new-thread').hidden;
+      text(newThread, 'Start a thread in ' + views.topic.title + '…');
+      finished.hidden = true;
+      reconcile(openRows, rows);
+      const shelves = [];
+      for (const group of ['Done', 'Archived']) {
+        if (!totals[group]) continue;
+        const show = Boolean(opened.get(group));
+        shelves.push(heading(group, totals[group], show, 'topic'));
+        const list = pages.get(group);
+        if (show && list) {
+          for (const row of list.rows) shelves.push(link(row, group, 'topic'));
+          if (list.next != null || list.loading || list.error) shelves.push(pager(group, 'topic'));
+        }
+      }
+      reconcile(pastRows, shelves);
+      const moreRows = doc.getElementById('topic-home-more');
+      reconcile(moreRows, hasMore ? [pager('Open', 'home')] : []);
+      if (focusPending && !pages.get('Open')?.loading) {
+        focusPending = false;
+        const prior = session.closed?.focus;
+        const links = [...topic.querySelectorAll('[data-thread-id]'), ...nav.querySelectorAll('[data-thread-id]')];
+        const selected = links.find(node => node.dataset.threadId === prior && node.getClientRects().length);
+        if (!page.hasAttribute('data-new-thread') && full.hidden && !doc.querySelector('dialog[open]'))
+          (selected || doc.getElementById('topic-home').querySelector('a') || newThread).focus({ preventScroll: true });
+      }
+      return;
+    }
+    doc.getElementById('topic-home-more').replaceChildren();
+    text(newThread, 'New thread');
+    flatTopic = holdingRows && flatTopic ? heldGroups(flatTopic, all) : byDay(all.values(), Date.now());
+    const rows = [];
+    for (const { group, items } of flatTopic) {
+      const title = element('topic-heading:' + group, 'h2');
+      text(title, group);
+      rows.push(title);
       for (const row of items) rows.push(link(row, 'Open', 'topic'));
     }
     const empty = !rows.length && !hasMore;
@@ -339,7 +395,6 @@ export function threadList(doc, signal, session, preview) {
       if (!holding || note !== undefined) text(node.lastElementChild, note || '');
     }
     const totals = shelfTotals(counts);
-    showTopic(all, layout, hasMore, totals, holdingRows);
     let first = true;
     for (const group of sections) {
       if (!totals[group]) continue;
@@ -356,6 +411,7 @@ export function threadList(doc, signal, session, preview) {
       if (more) visible.push(pager(group));
     }
     reconcile(nav, visible);
+    showTopic(all, hasMore, totals, holdingRows);
     if (!full.hidden) overviewPage.draw({
       title: views.topic.title, total: Math.max(counts?.open_dossiers ?? counts?.open ?? 0, all.size),
       groups: layout, grouped, held: holdingRows, more: hasMore, shelves,
@@ -472,7 +528,7 @@ export function threadList(doc, signal, session, preview) {
     if (changed) {
       const totals = shelfTotals(counts);
       for (const group of pages.keys()) {
-        if (group === 'Open' ? more || includeKept : (opened.get(group) || !active) && totals[group])
+        if (group === 'Open' ? more || includeKept : (opened.get(group) || !active && !byHands(items)) && totals[group])
           void load(group, true);
         else pages.delete(group);
       }

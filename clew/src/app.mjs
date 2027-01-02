@@ -90,12 +90,15 @@ function offerForYou(workspace, signal) {
   signal.addEventListener('abort', cancel, { once: true });
 }
 
+let keepTopicHome;
+
 async function openForYou() {
   if (forYouButton.getAttribute('aria-busy') === 'true' || forYouButton.hidden ||
       session.api.peopleChecking || !visit) return;
   const { signal } = visit;
   forYouButton.setAttribute('aria-busy', 'true');
   try {
+    if (keepTopicHome && !await keepTopicHome(true)) return;
     const module = await import('./for-you.mjs');
     signal.throwIfAborted();
     forYou = await module.openForYou({
@@ -368,6 +371,7 @@ function leave() {
   if (visit) leaveFormattedText();
   visit?.abort();
   knowledge = team = teamCards = keepReply = forYou = topicWriter = null;
+  keepTopicHome = null;
   forYouWorkspace = forYouMessages = null;
   forYouButton.hidden = true;
   dismissMenus = settings = null;
@@ -479,6 +483,7 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed) {
     message: actor => writer?.message(actor), navigate: href => navigate(href),
   });
   const paint = mountCards(messages, signal, { ...session, refresh, place, topicOnly, closed, threadRows,
+    keepHome: keep => { keepTopicHome = keep; }, writeHomeReply: writeForYouReply,
     checkHands: () => read(true).then(confirmed, failed),
     away: (topic, root) => session.windows?.away(topic, root) }, outline.refresh, {
     signal, refresh, place, openReply: (id, done) => writer.answer(id, done),
@@ -589,7 +594,7 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed) {
         void navigate(destination.href, { previous: target || priorThread });
       },
     });
-    keepReply = async () => (!room.keep || await room.keep()) && writer.keep();
+    keepReply = async () => (!keepTopicHome || await keepTopicHome()) && (!room.keep || await room.keep()) && writer.keep();
     session.windowView?.bind(room);
     writer.ready.then(() => {
       if (replyTo && !signal.aborted) get('inline-writing-body')?.focus();

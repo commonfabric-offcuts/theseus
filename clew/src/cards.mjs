@@ -179,9 +179,16 @@ function paintRow(entry, item, reader, nameOf, gap, session, onExpanded, handler
 // the byline without replacing selected text, a focused link or a code block.
 export function mountCards(host, signal, session, onRead, handlers) {
   const cards = new Map();
-  const choose = mountThreads(host, signal, session);
-  const cover = mountCover(host.ownerDocument, signal, session);
   const doc = host.ownerDocument;
+  const choose = mountThreads(host, signal, { ...session, drawHomeAnswer(parent, item, nameOf, onExpanded) {
+    const entry = row(doc, item.id, item.topic_id);
+    paintRow(entry, item, session.bootstrap.actor, nameOf, { day: '', wait: '', space: 0 }, session, onExpanded);
+    entry.name.append(' answered');
+    entry.link.hidden = true;
+    parent.replaceChildren(entry.card);
+    return { words: entry.words, retire: entry.retire };
+  } });
+  const cover = mountCover(doc, signal, session);
   const reading = observeReading(host, signal, session, cards, onRead);
   function retire(entry) {
     entry.releaseAsk?.();
