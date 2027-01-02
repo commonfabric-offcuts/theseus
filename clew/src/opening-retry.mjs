@@ -14,6 +14,13 @@ const reported = new Set([
   'SERVER_BUSY', 'SESSION_REQUIRED', 'SIGN_IN_REQUIRED', 'VIEW_TOO_LARGE',
 ]);
 
+// Only a named read for a saved hint can be dropped. A link still needs
+// its landing proof, and renewal always belongs to the session.
+export function refusedHint(error, initial, target, messageId) {
+  return initial && target && target !== messageId && !error?.renewal && error?.status !== 401 &&
+    readFailure(error).code === 'FORBIDDEN';
+}
+
 function classify(error) {
   const attempt = attemptOf(error);
   const { code, kind } = readFailure(error);

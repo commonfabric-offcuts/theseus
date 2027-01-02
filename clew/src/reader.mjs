@@ -7,7 +7,7 @@ import { readTopicOpening } from '../../web/topic-opening.mjs';
 import { TopicViews } from '../../web/topic-views.mjs';
 import { TOPIC_RECORD_BUDGET } from '../../web/topic-working-set.mjs';
 import { reloader } from '../../web/live.mjs';
-import { openingReadOptions } from './opening-retry.mjs';
+import { openingReadOptions, refusedHint } from './opening-retry.mjs';
 
 // A busy server, broken connection or access refusal is not evidence
 // that the combined view is unusable. Keep the original retry/guard path.
@@ -146,7 +146,7 @@ function followOpening(api, bootstrap, live, topicId, options, pinsChanged, pinn
 // Each save or Retry starts a new set of reads for this visit. Keep the
 // last confirmed snapshot, but retire the old reads and their queued pass.
 export function reader({ api, bootstrap, live, topicId, messageId, selection, signal: visit,
-  changed, prepare, preview, pinsChanged, pinnedSource, refreshes = refreshQueue(api), warn, confirmed, openingRetries, waiting, visible = () => true, read = readTopicOpening }) {
+  changed, prepare, place, preview, pinsChanged, pinnedSource, refreshes = refreshQueue(api), warn, confirmed, openingRetries, waiting, visible = () => true, read = readTopicOpening }) {
   let state, requested = 0, confirmedHands = 0;
   async function update(owner, direct, timing) {
     const { signal, passiveOwner } = owner;
@@ -212,8 +212,18 @@ export function reader({ api, bootstrap, live, topicId, messageId, selection, si
     // The ordinary feed has no landing proof. Confirm the link even
     // when a preview happens to contain a card with the requested ID.
     if (pinned && ((fallback && messageId) || !views.messages.has(pinned))) {
-      const page = checkedView(await api.view('topic_messages', { topic_id: topicId, message_ids: [pinned] },
-        options), bootstrap.instance_id);
+      let page;
+      try {
+        page = checkedView(await api.view('topic_messages', { topic_id: topicId, message_ids: [pinned] },
+          options), bootstrap.instance_id);
+      } catch (error) {
+        if (!refusedHint(error, initial, pinned, messageId)) throw error;
+        if (signal.aborted) return;
+        place.forget();
+        selection.id = null;
+        selection.remember(null);
+        return update(owner, direct, timing);
+      }
       if (signal.aborted) return;
       if (!messageId && page.items?.length === 0) {
         selection.remember(null);
@@ -222,7 +232,14 @@ export function reader({ api, bootstrap, live, topicId, messageId, selection, si
           !views.messages.has(pinned) && !views.messagesPage(page, { anchored: true, sparse: true, cursor: Number.MAX_SAFE_INTEGER, draw: false }) ||
           !views.messages.has(pinned)) throw invalidOpening('This message is unavailable.');
     }
-    if (prepare) await prepare(views, initial, options);
+    // A named refusal can also mean lost access. Discard the snapshot and
+    // require a fresh topic opening before showing anything. A separately
+    // confirmed reply still belongs to its original draft.
+    if (prepare && (await prepare(views, initial, options))?.refusedPlace) {
+      if (signal.aborted) return;
+      place.forget();
+      return update(owner, direct, timing);
+    }
     if (signal.aborted || state && (opening.commit < state.commit || !timed && opening.commit === state.commit)) return;
     changed({ views, opening, initial });
     if (timed) confirmedHands = ticket;

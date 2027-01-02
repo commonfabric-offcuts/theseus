@@ -5,6 +5,7 @@ import { dividerCount, historyGaps, unreadBreaks } from './history-gaps.mjs';
 import { checkedView, readFailure } from '../../web/freshness.mjs';
 import { TOPIC_RECORD_BUDGET } from '../../web/topic-working-set.mjs';
 import { refreshQueue } from './refresh.mjs';
+import { refusedHint } from './opening-retry.mjs';
 
 // Each dossier page is sparse in topic order. Never advance the topic's
 // own cursor, or classify omitted records as seen.
@@ -131,10 +132,16 @@ export function threadHistory({ fold, api, bootstrap, signal, topicId, messageId
     if (prior) for (const item of prior.messages.values()) {
       if (item.stack_position?.root_id === root) ids.push(item.id);
     }
-    await addNamed(views, ids, options);
-    const requested = views.messages.get(target || messageId);
-    const opener = requested?.stack_position?.root_id;
-    if (opener && !views.messages.has(opener)) await addNamed(views, [opener], options);
+    try {
+      await addNamed(views, ids, options);
+      const opener = views.messages.get(target || messageId)?.stack_position?.root_id;
+      if (opener && !views.messages.has(opener)) await addNamed(views, [opener], options);
+    } catch (error) {
+      // A saved position can differ from the link the reader just proved.
+      // Discard only that hint and prove the original link again.
+      if (!refusedHint(error, initial, target, messageId)) throw error;
+      return { refusedPlace: true };
+    }
   }
   function touchesNew({ left, right }) {
     return [left, right].some(id => {

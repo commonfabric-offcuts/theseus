@@ -65,6 +65,16 @@ with TemporaryDirectory(dir=sys.argv[2]) as directory:
                     send([row["seq"] for row in rows if row["unread"]])
                 elif line.strip() == "arrival":
                     send(board.post("garden", "See you at sunrise.", board.first))
+                elif line.strip() == "linked-place":
+                    link = board.topic("orchard")
+                    gone = Seed.post(board, "orchard", "A note about the gate.", link, actor="reader")
+                    for n in range(5):
+                        board.post("orchard", f"Planting row {n + 1}. " + "Peaches and pears. " * 24, link)
+                    other = board.post("orchard", "A newer thread about plums.")
+                    send({"link": link, "gone": gone, "other": other})
+                elif line.strip() == "unsend-place":
+                    result = board.command("message.unsend", {}, {"message_id": gone}, actor="reader")
+                    send(result["removal"]["kind"])
                 elif line.strip() == "drafts":
                     board.nursery = board.topic("nursery")
                     target = {"topic_id": "nursery"}
