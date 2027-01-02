@@ -1,7 +1,24 @@
 import { Editor, editorKey, restoreEditor } from '../../web/editor.mjs';
+import { settleFollowing } from './send-preview.mjs';
 import { same } from '../../web/cleanup.mjs';
 import { EditorSession, RuntimeAuthority } from '../../web/session.mjs';
 import { Uploads } from '../../web/uploads.mjs';
+
+// A refused preflight can leave only a queued local copy, with no dirty
+// draft or submission. Keep the writer registered until that copy is durable.
+export async function flushReply(session, signal, localSave) {
+  const e = session.editor;
+  if (!localSave && !e.dirty && !e.journalError && !e.uploadState &&
+      !pendingReply(e) && !e.journalExtras?.clewFollowing) return;
+  let version, following, copies;
+  do {
+    version = e.localVersion;
+    following = e.journalExtras?.clewFollowing;
+    copies = e.journalExtras?.clewCopies;
+    await session.persist();
+  } while (!signal.aborted && (version !== e.localVersion || following !== e.journalExtras?.clewFollowing ||
+    copies !== e.journalExtras?.clewCopies));
+}
 
 export function replyContext(bootstrap, topicId, target) {
   if (target && (target.topic_id !== topicId || !target.id || !target.author_id || target.whisper || target.withheld || target.removal)) {
@@ -26,19 +43,22 @@ export async function recoverTopicReply(journal, key, signal) {
 
 // Do not open a different actor's recovery row, a private note, or a draft
 // containing choices this small public reply surface cannot show.
-export async function restoreReply(context, state, journal, signal) {
+export async function restoreReply(context, state, journal, signal, localTopic = false) {
   const { instanceId, actor, sourceRef, topicId } = context;
   const remote = state?.draft, page = state?.submissions;
-  if (state?.error || state?.instance_id !== instanceId || !same(state.source_ref, sourceRef) ||
+  // The opening can omit a large topic editor. Start locally only on a
+  // topic already admitted by this visit. No save or Send skips ready().
+  const local = localTopic && sourceRef.kind === 'topic' && state === null;
+  if (!local && (state?.error || state?.instance_id !== instanceId || !same(state.source_ref, sourceRef) ||
       !same(state.destination, { topic_id: topicId }) || !state.source_available || !state.destination_available ||
       page?.instance_id !== instanceId || !Array.isArray(page.items) ||
       remote && (!remote.id || !remote.generation || !Number.isSafeInteger(remote.revision) ||
-        remote.revision < 1 || !same(remote.source_ref, sourceRef))) {
+        remote.revision < 1 || !same(remote.source_ref, sourceRef)))) {
     throw Error('Could not confirm the reply destination.');
   }
   const key = editorKey(context);
   const initial = { ...(remote ?? { id: crypto.randomUUID(), revision: 0, generation: crypto.randomUUID() }) };
-  if (Number.isSafeInteger(page.reply_through)) initial.reply_through = page.reply_through;
+  if (Number.isSafeInteger(page?.reply_through)) initial.reply_through = page.reply_through;
   // Reader can select a different reply after the main field opens.
   const row = journal.heldWriter ? null :
     await journal.own(key) ?? await recoverTopicReply(journal, key, signal)
@@ -48,10 +68,26 @@ export async function restoreReply(context, state, journal, signal) {
       snapshot?.key !== key || !same(snapshot.context, context) || !same(snapshot.sourceRef, sourceRef))) {
     throw Error('The recovered writing belongs to another reply.');
   }
-  const editor = snapshot ? restoreEditor(context, initial, snapshot) : new Editor(context, initial);
+  // A later visit to New thread may use the same opening. Do not roll
+  // back a local save acknowledged after the opening was obtained.
+  const own = snapshot?.draft;
+  // An offline draft must keep its original boundary even when a
+  // refreshed opening now includes a peer's empty successor.
+  const unbound = sourceRef.kind === 'topic' && own?.revision === 0 && own.reply_through === undefined &&
+    (snapshot.localVersion > snapshot.ackVersion || snapshot.uploadState?.entries?.length);
+  const newer = localTopic && own && (local || own.reply_through > initial.reply_through ||
+    own.reply_through === initial.reply_through && own.revision > initial.revision);
+  const editor = snapshot ? restoreEditor(context, unbound || newer ? own : initial, snapshot) : new Editor(context, initial);
   // Text-only journals also retain copies verified before a peer draft was cleared.
   if (Array.isArray(snapshot?.clewCopies) && snapshot.clewCopies.every(body => typeof body === 'string')) {
     editor.journalExtras = { ...editor.journalExtras, clewCopies: snapshot.clewCopies };
+  }
+  const following = snapshot?.clewFollowing;
+  if (following && typeof following.body === 'string') {
+    editor.journalExtras = { ...editor.journalExtras, clewFollowing: following };
+    // On reload the draft, session or reader may have moved on. Keep the
+    // second thought available to copy without editing a newer server draft.
+    settleFollowing(editor);
   }
   const pending = pendingReply(editor);
   if (pending && (pending.topicId !== topicId || !same(pending.sourceRef, sourceRef) ||
@@ -94,16 +130,20 @@ export async function checkReply(session, item, beforeResume = () => true) {
   return item;
 }
 
-export async function openWriter({ bootstrap, topicId, target, api, editor: opening, journal,
+export async function openWriter({ bootstrap, topicId, target, api, editor: opening, journal, newThread, retrying,
   signal, changed, published, schedule, cancelSave, commit, live }) {
   const context = replyContext(bootstrap, topicId, target);
   // Another tab can save while the opening or the journal is in flight.
   // A reading-only update cannot have changed this draft.
   const superseded = () => target && live?.seq > commit && !live.contentCurrentAt?.(commit);
-  const matches = opening && !target?.withdrawal && same(opening.source_ref, context.sourceRef) &&
+  const matches = !retrying && opening && !target?.withdrawal && same(opening.source_ref, context.sourceRef) &&
     opening.instance_id === context.instanceId && same(opening.destination, { topic_id: topicId });
   signal.throwIfAborted();
-  let restored = matches && !superseded() ? await restoreReply(context, opening, journal, signal) : null;
+  const localTopic = Boolean(!target && newThread && !retrying);
+  // An omitted topic editor may start locally. A mismatched editor
+  // still needs a scoped read, as does a stale selected reply.
+  let restored = (matches && !superseded()) || (localTopic && opening == null)
+    ? await restoreReply(context, opening ?? null, journal, signal, localTopic) : null;
   signal.throwIfAborted();
   if (!restored || superseded()) {
     const state = await api.view('editor_state', {
@@ -114,6 +154,10 @@ export async function openWriter({ bootstrap, topicId, target, api, editor: open
     signal.throwIfAborted();
   }
   const { editor, snapshot } = restored;
+  if (context.sourceRef.kind === 'topic' && editor.draft.reply_through === undefined) {
+    editor.journalExtras ??= {};
+    editor.journalExtras.clewOpeningCommit = snapshot ? snapshot.clewOpeningCommit ?? 0 : commit ?? 0;
+  }
   editor.observedReplyCommit = () => live?.seq ?? commit;
   if (target && target.author_id !== bootstrap.actor) editor.offerAddressees([target.author_id]);
   const authority = bootstrap.authority;

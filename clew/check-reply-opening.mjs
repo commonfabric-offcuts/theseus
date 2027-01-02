@@ -56,10 +56,13 @@ async function check(page, engine, width, origin, a, b) {
   if (phone) await press(page.locator('#phone-nav [aria-controls=all-threads]'));
   await press(page.getByRole('button', { name: 'New thread', exact: true }));
   await page.getByRole('textbox', { name: 'Write a new thread' }).waitFor();
+  // New thread can start from the topic opening. Returning to a
+  // selected reply still requires its own fresh, scoped state.
+  assert.deepEqual(reads, []);
   await press(host.locator('[data-close]'));
   await ready(a);
   assert.equal(await field.inputValue(), 'Plant tomatoes in June');
-  assert.deepEqual(reads, ['nursery', a]);
+  assert.deepEqual(reads, [a]);
 
   await save('Move the tomatoes to July');
   await press(answer(b));

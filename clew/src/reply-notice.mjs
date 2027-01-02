@@ -23,7 +23,10 @@ export function draftNotice(session, { signal, live }, find, changed, failed, sc
         panel.hidden && recover.hidden && own.hidden) return;
     const stored = e.journalExtras?.clewCopies ?? [];
     const other = issue?.reason === 'occupied';
-    const texts = other ? issue.body ? [issue.body, ...stored.filter(item => item !== issue.body)] : [] : stored;
+    // An unavailable peer draft must not hide the user's own next words.
+    const texts = other && issue.body ? [issue.body, ...stored.filter(item => item !== issue.body)] : stored;
+    const showText = other && !issue.body && stored.length ? 'Show local copy' : 'Show it';
+    if (show.textContent !== showText) show.textContent = showText;
     const message = {
       occupied: issue?.body ? 'You have another draft here.' : 'You have another draft here that can’t be shown.',
       limit: 'Too many messages to check. Copy your words into a new tab.',
