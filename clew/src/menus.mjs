@@ -12,6 +12,7 @@ import { presentMenu } from './menu.mjs';
 import { menuActions } from './menu-actions.mjs';
 import { closeThread, threadWindows } from './thread-window.mjs';
 import { mountThreadRename } from './thread-rename.mjs';
+export { drawRuns } from './cover-actions.mjs';
 export { windowView } from './thread-window.mjs';
 
 const option = (key, text, shortcut) => ({ key, text, shortcut });

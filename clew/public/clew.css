@@ -270,6 +270,85 @@ button:enabled, a[href] { cursor: pointer; }
 #thread-cover > * + .cover-steps { margin-top: 21px; }
 .cover-steps strong:first-child { display: block; font-size: 14px; font-weight: 650; margin-bottom: 3px; }
 .cover-next { color: var(--read); }
+/* Use the cover's type and spacing, including in the narrow side panel. */
+#thread-cover > * + .cover-runs { margin-top: 20px; }
+.cover-runs { display: grid; gap: 14px; }
+.cover-run {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(44px, auto);
+  grid-template-rows: minmax(32px, auto);
+  align-items: center;
+  column-gap: 14px;
+  overflow-wrap: anywhere;
+}
+.cover-run > span, .cover-run-buttons { font-weight: 600; }
+.cover-run > span { padding-block: 4px; }
+.cover-run-buttons { grid-column: 2; grid-row: 1; display: flex; gap: 18px; }
+#thread-cover .cover-run-buttons button { text-align: end; }
+.cover-run button { min-height: 32px; min-width: 44px; }
+.cover-run-status, .cover-warning, .cover-run [role=status] { grid-column: 1 / -1; color: var(--read); font-size: 14px; }
+.cover-run-status { display: flex; align-items: center; flex-wrap: wrap; column-gap: 14px; margin-top: -3px; }
+.cover-run-status a { white-space: nowrap; }
+.cover-run button:enabled:hover, .cover-run-status :is(a, button):focus-visible { color: var(--ink); text-decoration: underline; }
+.cover-run-status .cover-action-schedule { overflow-wrap: anywhere; max-width: 100%; }
+.cover-action-schedule > span::before, .cover-schedule-suffix::before { content: ' · '; }
+.cover-run:has(.cover-warning:not([hidden])) .cover-run-buttons { grid-row: 4; grid-column: 1 / -1; }
+.cover-run:has(.cover-warning:not([hidden])) .cover-run-status { margin-top: 4px; }
+.cover-warning { color: var(--ink); margin: 6px 0; }
+.cover-run [role=status]:empty { display: none; }
+
+dialog.cover-schedule-picker {
+  position: fixed;
+  inset: 0 auto auto 0;
+  margin: 0;
+  box-sizing: border-box;
+  width: min(360px, 100% - 16px);
+  max-height: calc(100dvh - 16px);
+  padding: 20px;
+  color: var(--ink);
+  background: var(--room);
+  font-size: 15px;
+  border: 1px solid var(--ownEdge);
+  border-radius: 12px;
+  overflow-wrap: anywhere;
+  overscroll-behavior: contain;
+}
+.cover-schedule-picker::backdrop { background: rgb(0 0 0 / .4); }
+.cover-schedule-heading, .cover-schedule-next { margin-bottom: 12px; }
+.cover-schedule-heading strong { margin-right: 8px; }
+.cover-schedule-picker fieldset { min-width: 0; margin: 0; border: 0; padding: 0; }
+.cover-schedule-field { display: grid; gap: 4px; min-width: 0; color: var(--read); margin-bottom: 8px; }
+.cover-schedule-field :is(select, input) {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  padding: 6px 10px;
+  background: var(--ground);
+  color: var(--ink);
+  border: 1px solid var(--ownEdge);
+  border-radius: 6px;
+}
+.cover-schedule-check { display: flex; gap: 6px; align-items: center; min-height: 32px; }
+.cover-schedule-note, .cover-schedule-next { font-size: 14px; color: var(--read); }
+.cover-schedule-picker .cover-schedule-manage, .cover-schedule-buttons { display: flex; gap: 18px; flex-wrap: wrap; margin-top: 10px; }
+.cover-schedule-picker button { border: none; padding: 0; background: none; min-height: 32px; }
+.cover-schedule-picker button:disabled { color: var(--read); }
+.cover-schedule-picker .wiki-schedule-days { display: grid; grid-template-columns: repeat(7, 1fr); }
+.cover-schedule-picker [aria-pressed=false] { color: var(--read); }
+.cover-schedule-picker [aria-pressed=true] { text-decoration: underline; text-underline-offset: 5px; font-weight: 700; }
+.cover-schedule-picker .wiki-schedule-zone { font-size: 14px; color: var(--read); }
+.cover-schedule-save { font-weight: 650; }
+@media (max-width: 760px), (pointer: coarse) {
+  .cover-run button, .cover-schedule-picker :is(button, select, .cover-schedule-field input, .cover-schedule-check) { min-height: 44px; }
+  .cover-run { grid-template-rows: minmax(44px, auto); }
+  .cover-run > span { padding-block: 8px; }
+  .cover-run-status { margin-top: -6px; }
+  .cover-schedule-field :is(input, select) { font-size: 16px; height: 44px; }
+}
+@media (max-width: 500px) {
+  dialog.cover-schedule-picker { inset: auto 0 0; max-width: none; width: 100%; padding-bottom: calc(16px + env(safe-area-inset-bottom)); border-radius: 16px 16px 0 0; }
+}
+
 .cover-bar, .cover-tabs { display: flex; flex-wrap: wrap; align-items: center; gap: 0 18px; }
 .cover-source { display: contents; }
 .cover-bar { justify-content: end; margin-top: 17px; }

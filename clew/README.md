@@ -425,6 +425,7 @@ node clew/check-quiet-refresh.mjs "$FIXTURE" "$SCRATCH"
 node clew/check-folder-refresh.mjs "$FIXTURE" "$SCRATCH"
 node clew/check-folder-keys.mjs "$FIXTURE" "$SCRATCH"
 node clew/check-cover.mjs "$FIXTURE" "$SCRATCH"
+node clew/check-cover-actions.mjs "$FIXTURE" "$SCRATCH"
 node clew/check-notebook-links.mjs "$FIXTURE" "$SCRATCH"
 node clew/check-outcomes.mjs "$FIXTURE" "$SCRATCH"
 node clew/check-topic-page.mjs "$FIXTURE" "$SCRATCH"
@@ -454,6 +455,16 @@ three widths. Opening the drop-down keeps one cover in the document.
 Moving it beside the chat anchors the first readable message as text
 wraps. The phone keeps the drop-down and omits the side view. Set
 `CLEW_CAPTURE_DIR` to keep the screenshots on the external disk.
+
+The cover actions check uses a new synthetic board per browser and width.
+It follows real result and failure links, checks risky confirmation, simulates
+a lost request and a lost receipt, and verifies the run count and saved
+schedule through Core. A separate visit supplies a People session and projected
+schedule updates to check that concealment closes the dialog and that an
+empty poll or cover refresh leaves edits intact. It also checks keyboard
+focus and label position across Run. It holds focus and a pointer press on
+Schedule and Result across activity polls and checks where Schedule wraps
+on a phone. Set `CLEW_PICTURES` to keep the views.
 
 The entry check opens each page in a fresh context on the same new loopback
 instance. It requires the original startup module on the default page and

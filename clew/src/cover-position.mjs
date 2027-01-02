@@ -180,7 +180,7 @@ export function coverPosition(doc, signal, place, surface, held, name, title, in
   }
   function outside(event) {
     if (!title.contains(event.target)) firstClick = undefined;
-    if (info.hidden && !drop.hidden && !held.contains(event.target) && !event.target.closest('.clew-ask-later')) close();
+    if (info.hidden && !drop.hidden && !held.contains(event.target) && !event.target.closest('.clew-ask-later, .cover-schedule-picker')) close();
   }
   listen(doc, 'click', outside);
   listen(doc, 'focusin', outside);

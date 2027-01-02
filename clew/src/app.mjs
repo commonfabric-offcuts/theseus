@@ -435,7 +435,7 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed, sent
     message: actor => writer?.message(actor), navigate: href => navigate(href),
     restoreCards: returning?.piece.name === 'Team cards' && history.state?.clewTeam,
   });
-  const paint = mountCards(messages, signal, { ...session, refresh, place, topicOnly, closed, threadRows,
+  const paint = mountCards(messages, signal, { ...session, refresh, place, loadMenus, topicOnly, closed, threadRows,
     away: (topic, root) => session.windows?.away(topic, root) }, outline.refresh, {
     signal, refresh, refreshSaved, place, openReply: (id, done) => writer.answer(id, done),
     revealMoved: id => fold.reveal(id),
@@ -782,6 +782,9 @@ else connect({ timing: cold, token: document.querySelector('meta[name="aim-next-
     if (search?.conceal) search.conceal(page.hidden);
     else if (page.hidden) closeSearch();
     if (page.hidden) {
+      // Schedule lives on body. Cancel through the picker's cleanup path
+      // before a returning reader could see the previous session's data.
+      document.querySelector('dialog.cover-schedule-picker[open]')?.dispatchEvent(new Event('cancel', { cancelable: true }));
       dismissMenus?.();
       forYouMessages = null;
       forYou?.conceal();
@@ -816,7 +819,7 @@ else connect({ timing: cold, token: document.querySelector('meta[name="aim-next-
     return true;
   }, notice.listFailed);
   page.addEventListener('click', event => {
-    const link = event.target.closest('#outcome-name[href], #summary a[href], #latest a[href], #people a[data-person], #outline a[data-topic-id], #messages a.message-link, .message-answered-in a, #threads a[data-thread-id], #topic-list a[data-thread-id], #all-threads a[data-thread-id]');
+    const link = event.target.closest('#outcome-name[href], #summary a[href], #latest a[href], #people a[data-person], #outline a[data-topic-id], #messages a.message-link, #thread-cover .cover-run-status a[href], .message-answered-in a, #threads a[data-thread-id], #topic-list a[data-thread-id], #all-threads a[data-thread-id]');
     if (!link || event.defaultPrevented || event.button || event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return;
     if (link.origin !== location.origin || link.pathname !== '/clew/' &&
         !((link.dataset.person || link.closest('#summary')) && link.pathname === '/') || link.target || link.hasAttribute('download')) return;

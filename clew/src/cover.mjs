@@ -108,7 +108,7 @@ function draw(surface, content, cover, credit, request, selected, remember) {
   paint();
 }
 
-export function mountCover(doc, signal, { api, bootstrap, refresh, place }) {
+export function mountCover(doc, signal, { api, bootstrap, refresh, place, loadMenus }) {
   const surface = doc.getElementById('thread-cover');
   const info = doc.getElementById('thread-info');
   const held = doc.getElementById('held'), title = doc.getElementById('thread-title');
@@ -132,7 +132,7 @@ export function mountCover(doc, signal, { api, bootstrap, refresh, place }) {
     count.textContent = (Number.isFinite(total) ? Math.max(total, items.length) : items.length + (total === Infinity ? '+' : '')) +
       (latest > 0 ? ', last one ' + spokenTime(latest, 'at') : '');
   }, observe);
-  let active, selected, key;
+  let active, selected, key, runs, drawRuns;
   configureCoverRefresh(() => ({ api, bootstrap, changed: () => { if (!signal.aborted) refresh(); } }));
   const header = doc.querySelector('#clew > header');
   const titleRow = doc.getElementById('thread-head');
@@ -215,6 +215,8 @@ export function mountCover(doc, signal, { api, bootstrap, refresh, place }) {
     held.hidden = surface.hidden = true;
     position.describe();
     topic.textContent = name.firstChild.textContent = '';
+    runs?.controller.abort();
+    runs = undefined;
     surface.replaceChildren();
   };
   signal.addEventListener('abort', () => {
@@ -226,7 +228,8 @@ export function mountCover(doc, signal, { api, bootstrap, refresh, place }) {
     header.parentElement.style.removeProperty('--held-top');
     topics.onclick = null;
   }, { once: true });
-  return (thread, topicTitle, nameOf, sizes) => {
+  return (thread, view, nameOf, sizes) => {
+    const topicTitle = view.title;
     if (!thread) return clear();
     if (active !== thread.id) {
       clear();
@@ -240,8 +243,25 @@ export function mountCover(doc, signal, { api, bootstrap, refresh, place }) {
     if (name.firstChild.textContent !== thread.title) name.firstChild.textContent = thread.title;
     const cover = thread.cover;
     const credit = cover?.by && nameOf(cover.by);
+    const actions = cover?.actions?.length;
+    const privateRoot = actions && !!thread.messages[0]?.whisper;
+    // Keep each control mounted for its definition and permissions. The
+    // shared picker decides which schedule changes invalidate its draft.
+    const runKey = actions && JSON.stringify([cover.revision, cover.root_id, view.id, view.reader_may_say,
+      view.archived, view.replaced_by, privateRoot, api.peopleChecking, cover.actions.map(action =>
+        [action.id, action.text, action.owner, nameOf(action.owner), action.risky])]);
     const nextKey = cover && JSON.stringify([cover.revision, cover.refresh_revision, cover.refresh, credit, cover.at_ms,
-      cover.stands, cover.birth, cover.sections]);
+      cover.stands, cover.birth, cover.sections, runKey]);
+    if (runs && runs.key !== runKey) {
+      runs.controller.abort();
+      runs = undefined;
+    }
+    const signature = actions && JSON.stringify(cover.actions);
+    if (runs && runs.signature !== signature) {
+      runs.cover = cover;
+      runs.signature = signature;
+      runs.update?.(cover.actions);
+    }
     if (nextKey === key) return position.describe();
     key = nextKey;
     // Only restore a control from this cover. A live edit must never
@@ -253,17 +273,40 @@ export function mountCover(doc, signal, { api, bootstrap, refresh, place }) {
     surface.hidden = true;
     if (!cover) return position.describe();
     const content = coverContent(cover);
-    if (!content.kind && !content.done && !content.stands && !content.now && !content.next && !content.tabs.length) {
+    if (!actions && !content.kind && !content.done && !content.stands && !content.now && !content.next && !content.tabs.length) {
       position.describe();
       return;
     }
     const request = refreshRequest(doc, { type: 'cover', id: cover.root_id ?? active, revision: cover.revision,
       refresh: cover.refresh, refresh_revision: cover.refresh_revision });
     draw(surface, content, cover, credit, request, selected, key => { selected = key; });
+    if (runs) surface.querySelector('.cover-bar').before(runs.host);
+    else if (actions) {
+      const host = doc.createElement('div');
+      host.className = 'cover-runs';
+      surface.querySelector('.cover-bar').before(host);
+      const controller = new AbortController();
+      runs = { host, controller, cover, key: runKey, signature };
+      const current = () => !controller.signal.aborted && surface.contains(host);
+      const mount = () => {
+        if (!current()) return;
+        runs.update = drawRuns(host, runs.cover, { api, bootstrap, nameOf, signal: controller.signal, current,
+          refresh: () => { if (!signal.aborted) refresh(); }, rootId: cover.root_id ?? thread.id,
+          topic: view, topicId: view.id, viewer: bootstrap.actor, privateRoot });
+      };
+      if (drawRuns) mount();
+      else void loadMenus().then(menus => {
+        drawRuns = menus.drawRuns;
+        mount();
+      }, () => { if (current()) host.textContent = 'Cover actions unavailable. Reload to try again.'; });
+    }
     surface.hidden = false;
     viewport.scrollTop = scroll;
     if (focus) {
-      const target = focus.matches('.cover-refresh') ? surface.querySelector('.cover-refresh:enabled')
+      const action = focus.closest('[data-cover-action]')?.dataset.coverAction;
+      const target = surface.contains(focus) ? focus
+        : action ? [...surface.querySelectorAll('[data-cover-action]')].find(row => row.dataset.coverAction === action)
+        : focus.matches('.cover-refresh') ? surface.querySelector('.cover-refresh:enabled')
         : focus.id && doc.getElementById(focus.id);
       (target && surface.contains(target) && !target.hidden ? target : surface).focus({ preventScroll: true });
     }
