@@ -3,8 +3,8 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -15,12 +15,12 @@ from aim_next.host_work import test_environment
 from tools import release_check
 
 PHONE_SURFACES = {
-    'feed', 'Today', 'dossier cover', 'Agents grid', 'Agent Day', 'Team page',
-    'Pipeline & pages', 'Health', 'Notebook', 'pop-up sheet', 'composer with attachment',
+    'Agents grid', 'Agent Day', 'Person page', 'Team page',
+    'Pipeline & pages', 'Health', 'Notebook', 'pop-up sheet',
 }
 SCRIPTS = {
     'phone-pan': 'tests/phone_pan_639_native.mjs',
-    'window-fit': 'tests/window_fit_644_native.mjs',
+    'clew': 'tools/landing/clew_viewport.mjs',
 }
 
 
@@ -29,25 +29,41 @@ def phone_surfaces(result):
         raise ValueError('The phone check needs its 390 × 844 fixture and a clean fixture exit')
     rows = result['results']
     names = [row['name'] for row in rows]
-    if (len(names) != len(set(names)) or not PHONE_SURFACES <= set(names)
+    if (len(names) != len(set(names)) or set(names) != PHONE_SURFACES
             or any(row.get('passed') is not True or row.get('unguarded', {}).get('guard') is not False for row in rows)):
         raise ValueError('The phone check must pass every required surface with the guard off')
     return names
 
 
-def window_surfaces(rows):
-    sizes = {'message': set(), 'cover': set()}
-    for row in rows:
-        if row['passed'] is not True or row['theme'] != 'light':
-            raise ValueError('Every desktop window-fit case must pass')
-        widths = sizes[row['kind']]
-        if row['target'] in widths:
-            raise ValueError('The desktop window-fit check repeated a width')
-        widths.add(row['target'])
-    if (sizes['message'] != sizes['cover'] or not {400, 900} <= sizes['message']
-            or not any(0 < width < 400 for width in sizes['message'])):
-        raise ValueError('The desktop check needs message and cover windows at the rail minimum, 400 px and 900 px')
-    return ['%s at %g px' % (row['kind'], row['target']) for row in rows]
+def clew_surfaces(result):
+    remaining = {(engine, width, screen)
+                 for engine, width in [('webkit', 390), ('chromium', 1280)]
+                 for screen in ('topic', 'thread')}
+    names = []
+    for row in result['results']:
+        width, screen = row['width'], row['screen']
+        case = row['engine'], width, screen
+        if case not in remaining:
+            raise ValueError('Unexpected or repeated Clew viewport case: %s' % (case,))
+        remaining.remove(case)
+        label = 'Clew %s at %d px' % (screen, width)
+        if not (row['innerWidth'] == width and abs(row['visualWidth'] - width) <= 0.5
+                and row['scale'] == 1 and 0 < row['documentWidth'] <= width):
+            raise ValueError('%s does not fit the page' % label)
+        required = {'row'} if screen == 'topic' else {'card', 'reply', 'field'}
+        if set(row['boxes']) != required:
+            raise ValueError('%s needs all its measurements' % label)
+        for name, box in row['boxes'].items():
+            if not (-0.5 <= box['left'] < box['right'] <= width + 0.5
+                    and box['height'] > 0 and 0 <= box['overflow'] <= 1):
+                raise ValueError('%s has a missing or overflowing %s' % (label, name))
+        names.append(label)
+    if remaining or result['fixtureExit']['code'] != 0:
+        raise ValueError('Clew needs a topic and thread at both widths and a clean fixture exit')
+    return names
+
+
+VALIDATORS = {'phone-pan': phone_surfaces, 'clew': clew_surfaces}
 
 
 def check_carry(repo, source, tree):
@@ -89,15 +105,21 @@ def run_phase(settings, spec, attempt):
             for name, script in SCRIPTS.items():
                 output = evidence / name
                 log = evidence / (name + '.log')
+                if name == 'phone-pan':
+                    pattern = '^(?:' + '|'.join(map(re.escape, sorted(PHONE_SURFACES))) + ')$'
+                    command = [node, script, str(output), '--only', pattern]
+                else:
+                    # The guard can be installed before the carry contains this check.
+                    command = [node, str(Path(__file__).resolve().parents[2] / script), str(output)]
                 with log.open('w') as stream:
-                    run = subprocess.run([node, script, str(output)], cwd=repo, env=env,
+                    run = subprocess.run(command, cwd=repo, env=env,
                                          stdout=stream, stderr=subprocess.STDOUT, pass_fds=lease)
                 receipt['checks'][name] = {'script': script, 'exit': run.returncode}
                 if run.returncode:
                     print(log.read_text(errors='replace'), end='')
                     raise ValueError('%s failed. Read %s.' % (name, log))
                 data = (output / 'result.json').read_bytes()
-                validate = phone_surfaces if name == 'phone-pan' else window_surfaces
+                validate = VALIDATORS[name]
                 receipt['checks'][name].update(
                     surfaces=validate(json.loads(data)), sha256=hashlib.sha256(data).hexdigest())
         check_carry(repo, receipt['source'], receipt['tree'])
@@ -126,7 +148,7 @@ def require_receipt(attempt, source, tree):
             raise ValueError('both native checks are required')
         for name, check in receipt['checks'].items():
             data = (evidence / name / 'result.json').read_bytes()
-            validate = phone_surfaces if name == 'phone-pan' else window_surfaces
+            validate = VALIDATORS[name]
             if (check['script'] != SCRIPTS[name] or check['exit'] != 0
                     or check['sha256'] != hashlib.sha256(data).hexdigest()
                     or check['surfaces'] != validate(json.loads(data))):

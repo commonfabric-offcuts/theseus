@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import re
+import runpy
 import subprocess
 import sys
 import tempfile
@@ -61,6 +62,36 @@ def get_local(port, path, limit):
         connection.close()
 
 
+def check_clew_page(port, clew):
+    # Only the listener's bearer varies. Neither the page nor its secret belongs in evidence.
+    template = clew.index
+    marker = b'__AIM_SESSION_TOKEN__'
+    require(template and template.count(marker) == 1
+            and b'<meta name="aim-next-session" content="__AIM_SESSION_TOKEN__">' in template
+            and ('<script type="module" src="/b/%s/app.mjs"></script>' % clew.stamp).encode() in template,
+            'The released Clew index needs a session marker and its stamped entry')
+    before, _, after = template.partition(marker)
+    page = get_local(port, '/clew/', len(template) + 1024)
+    value = page[len(before):-len(after)]
+    require(page.startswith(before) and page.endswith(after) and value != marker
+            and re.fullmatch(rb'[A-Za-z0-9_-]+', value),
+            'The served Clew index or build stamp differs from the released checkout')
+
+
+def check_clew(port, clew):
+    require(clew is not None and clew.files.get('app.mjs'), 'The released checkout has no Clew build or entry')
+    check_clew_page(port, clew)
+    assets = {}
+    for name, source in sorted(clew.files.items()):
+        if name == 'index.html':
+            continue
+        path = '/b/%s/%s' % (clew.stamp, name)
+        body = get_local(port, quote(path), len(source))
+        require(body == source, 'Served Clew asset %s differs from the released checkout' % name)
+        assets[name] = hashlib.sha256(body).hexdigest()
+    return {'stamp': clew.stamp, 'index_sha256': hashlib.sha256(clew.index).hexdigest(), 'served_assets': assets}
+
+
 def current_service(settings, recorder, record, live):
     settings_file = Path(settings['coordinator']) / 'deploy-trains.json'
     deployment = read_json(settings_file)
@@ -70,11 +101,14 @@ def current_service(settings, recorder, record, live):
             and Path(deployment['instance']).resolve() == Path(settings['instance']).resolve(),
             'The local service must come from the selected landing instance')
     require(not git(live, 'status', '--porcelain'), 'The live checkout is dirty')
-    # Use the released checkout's build rules, including its startup module graph.
+    # The installed kit can already have imported a different aim_next package.
+    # load_clew locates the companion page relative to the loader's own file.
     sys.path.insert(0, str(live))
     try:
-        from aim_next.web_build import load
-        expected = load(live / 'web')
+        loader = runpy.run_path(str(live / 'aim_next/web_build.py'))
+        require('load_clew' in loader, 'The released checkout has no Clew loader')
+        expected = loader['load'](live / 'web')
+        clew = loader['load_clew'](live / 'web')
     finally:
         sys.path.pop(0)
     build = json.loads(get_local(port, '/api/build', 4096))['build']
@@ -104,6 +138,7 @@ def current_service(settings, recorder, record, live):
         body = get_local(port, quote(path), len(source))
         require(body == source, 'Served %s differs from the released asset' % name)
         assets[name] = hashlib.sha256(body).hexdigest()
+    companion = check_clew(port, clew)
     health = recorder.view('health', {})
     observed = health.get('release') or {}
     runner = health.get('runner') or {}
@@ -116,9 +151,11 @@ def current_service(settings, recorder, record, live):
     remote = read_command(['git', '-C', str(live), 'ls-remote', '--refs', settings['remote'], remote_ref])
     require(remote.split() == [record['commit'], remote_ref] and not git(live, 'status', '--porcelain'),
             'The release ref or checkout changed during verification')
+    # /api/build names only the original page, even on a Clew-only restart.
+    check_clew_page(port, clew)
     return {'observed': 'live', 'build': {'stamp': build, 'entry': entry,
                                           'startup_modules': len(expected.startup_modules)},
-            'served_assets': assets, 'runner': {'live': True, 'state': runner.get('state')},
+            'served_assets': assets, 'clew': companion, 'runner': {'live': True, 'state': runner.get('state')},
             'read_ms': health.get('read_ms')}
 
 

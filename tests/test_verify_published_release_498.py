@@ -37,6 +37,19 @@ class VerifyPublishedRelease(unittest.TestCase):
         (web / 'boot.js').write_text('console.log("boot")\n')
         (web / 'app.mjs').write_text('export const before = true;\n')
         (web / 'aim.css').write_text('p {color: black;}\n')
+        # The verifier can be installed outside the checkout that serves the two pages.
+        (self.live / 'aim_next').mkdir()
+        (self.live / 'aim_next/web_build.py').write_bytes(Path(web_build.__file__).read_bytes())
+        self.public = self.live / 'clew/public'
+        (self.public / 'fonts').mkdir(parents=True)
+        (self.public / 'index.html').write_bytes(
+            b'<meta name="aim-next-session" content="__AIM_SESSION_TOKEN__">' + web_build.BOOT_TAG
+            + b'<link rel="stylesheet" href="/clew.css">' + web_build.ENTRY)
+        (self.public / 'boot.js').write_text('console.log("Clew")')
+        (self.public / 'clew.css').write_text('body { color: green; }')
+        (self.public / 'app.mjs').write_text('export const clew = true;')
+        (self.public / 'fonts/one face.woff2').write_bytes(b'\x00\xff\xaa')
+        (self.public / 'passkey-sign-in.html').write_text('Sign in')
         self.base = self.commit('Before release')
         self.work = self.root / 'landing'
         self.work.mkdir()
@@ -127,6 +140,13 @@ class VerifyPublishedRelease(unittest.TestCase):
             if content is not None:
                 responses[quote(path)] = content
 
+        self.clew = web_build.load(self.public, content_urls=False)
+        if self.clew.index is not None:
+            responses['/clew/'] = self.clew.index.replace(b'__AIM_SESSION_TOKEN__', b'local-test-value')
+            for name, body in self.clew.files.items():
+                if name != 'index.html':
+                    responses[quote('/b/' + self.clew.stamp + '/' + name)] = body
+
         class Handler(BaseHTTPRequestHandler):
             def do_GET(self):
                 payload = responses.get(self.path)
@@ -174,6 +194,68 @@ class VerifyPublishedRelease(unittest.TestCase):
         self.assertIn(path, responses['/'])
         responses['/'] = responses['/'].replace(path, b'/c/unrelated.0123456789ab.mjs', 1)
         with self.assertRaisesRegex(verification.Refused, 'import map differs'):
+            self.verify(folder)
+
+    def test_released_clew_loader_and_all_stamped_assets(self):
+        folder = self.source()
+        _, responses = self.serve()
+        # Even an already imported guard with a different checkout must not supply the build.
+        with patch.object(web_build, 'load_clew', side_effect=AssertionError('guard loader used')):
+            result = self.verify(folder)
+        self.assertNotIn('local-test-value', json.dumps(result))
+        clew = result['runtime']['clew']
+        self.assertEqual(clew['stamp'], self.clew.stamp)
+        self.assertNotEqual(clew['stamp'], result['runtime']['build']['stamp'])
+        self.assertEqual(clew['served_assets'], {
+            name: hashlib.sha256(body).hexdigest() for name, body in self.clew.files.items() if name != 'index.html'})
+        self.assertEqual(clew['index_sha256'], hashlib.sha256(self.clew.index).hexdigest())
+        responses['/clew/'] = responses['/clew/'].replace(b'local-test-value', b'new_value')
+        self.assertEqual(self.verify(folder)['runtime']['clew'], clew)
+
+    def test_clew_missing_or_changed_while_original_build_stays_healthy(self):
+        folder = self.source()
+        _, responses = self.serve()
+        prefix = '/b/' + self.clew.stamp + '/'
+        page = responses['/clew/']
+        for path, replacement in [
+                ('/clew/', None), ('/clew/', page.replace(self.clew.stamp.encode(), b'x' * 20, 1)),
+                ('/clew/', page.replace(b'clew.css', b'evil.css')), ('/clew/', self.clew.index),
+                ('/clew/', page.replace(b'local-test-value', b'bad"><script>')),
+                (prefix + 'app.mjs', None), (prefix + 'fonts/one%20face.woff2', b'abc'),
+                (prefix + 'passkey-sign-in.html', b'bad')]:
+            with self.subTest(path=path, replacement=bool(replacement)), patch.dict(responses, {path: replacement}):
+                with self.assertRaises(verification.Refused) as stopped:
+                    self.verify(folder)
+                self.assertNotIn('local-test-value', str(stopped.exception))
+
+    def test_release_without_clew_is_refused(self):
+        (self.public / 'index.html').unlink()
+        self.base = self.commit('No Clew page')
+        folder = self.source()
+        self.serve()
+        with self.assertRaisesRegex(verification.Refused, 'Clew'):
+            self.verify(folder)
+
+    def test_clew_requires_a_real_entry_even_when_the_stamp_matches(self):
+        (self.public / 'app.mjs').unlink()
+        self.base = self.commit('Missing Clew entry')
+        folder = self.source()
+        self.serve()
+        with self.assertRaisesRegex(verification.Refused, 'Clew'):
+            self.verify(folder)
+
+    def test_clew_changed_during_verification_is_refused(self):
+        folder = self.source()
+        _, responses = self.serve()
+        get = verification.get_local
+
+        def change_page(port, path, limit):
+            body = get(port, path, limit)
+            if path == '/clew/':
+                responses[path] = body.replace(self.clew.stamp.encode(), b'0' * 20)
+            return body
+
+        with patch.object(verification, 'get_local', change_page), self.assertRaisesRegex(verification.Refused, 'Clew'):
             self.verify(folder)
 
     def test_group_refuses_an_unapproved_change_in_one_carry(self):
