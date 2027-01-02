@@ -115,6 +115,21 @@ test('Reader uses the first plain line without changing the source or decorating
   assert.equal(list({ ...root(1, 1), body: '| Boat | ETA |\n| --- | --- |' })[0].title, 'Boat | ETA');
 });
 
+test('Reader keeps the same table words when a preview cuts the first populated row', () => {
+  const link = '[Plan](https://example.org/' + 'a'.repeat(1100) + ')';
+  for (const [body, expected] of [
+    ['| Place | Link |\n| --- | --- |\n| North | ' + link + ' |', 'Place Link'],
+    ['| | |\n| --- | --- |\n| North | ' + link + ' |', 'North Plan'],
+    ['| | |\n| --- | --- |\n| | |\n| A \\| B | ' + link + ' |', 'A | B Plan'],
+    ['> | | |\n> | --- | --- |\n> | **North** | ' + link + ' |', 'North Plan'],
+    ['North | ' + link, 'North | Plan'],
+    ['| | |\n| --- | --- |\n\nNorth | ' + link, 'North | Plan'],
+  ]) {
+    assert.equal(openerTitle({ body }, { reader: true }), expected);
+    assert.equal(openerTitle({ body: body.slice(0, 1024), preview: true }, { reader: true }), expected);
+  }
+});
+
 test('thread links show a lower bound while part of a thread is missing', () => {
   const head = root(1, 1);
   const [group] = list(head, { ...reply(3, head), unread: true });

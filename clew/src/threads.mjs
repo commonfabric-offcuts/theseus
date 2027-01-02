@@ -21,6 +21,7 @@ export function messageTime(item, root) {
 // itself begin with list, heading or quote punctuation. It is still text.
 function firstLine(blocks, reader, cut) {
   const quotes = [];
+  const words = row => inlineWords(row, { partial: row.end() >= cut });
   for (const block of blocks) {
     if (block.kind === 'quote') {
       quotes.push(block);
@@ -28,8 +29,8 @@ function firstLine(blocks, reader, cut) {
     }
     if (block.kind === 'table') {
       for (const row of [block.head, ...block.rows]) {
-        const cells = row.cells.map(cell => cell.text).filter(Boolean);
-        if (cells.length) return reader ? cells.map(inlineWords).join(' ') : inlineWords(cells.join(' | '));
+        const cells = row.cells.filter(cell => cell.text);
+        if (cells.length) return reader ? cells.map(words).join(' ') : inlineWords(cells.map(cell => cell.text).join(' | '));
       }
       continue;
     }
@@ -37,8 +38,7 @@ function firstLine(blocks, reader, cut) {
     for (const row of rows) {
       if (!row) continue;
       // Emphasis and link labels can continue on the following line.
-      const plain = reader && block.kind !== 'code'
-        ? inlineWords(row, { partial: row.end() >= cut }) : row.text;
+      const plain = reader && block.kind !== 'code' ? words(row) : row.text;
       const line = plain.split('\n').find(part => part.trim());
       if (!line) continue;
       return reader || block.kind === 'code' ? line : inlineWords(line);
@@ -56,7 +56,9 @@ function firstLine(blocks, reader, cut) {
 // quotation marks or table dividers. Leave literal punctuation intact.
 export function openerTitle(item, { reader = false } = {}) {
   if (!reader && !item.body?.includes('](')) return messagePreview(item);
-  const blocks = parseBlocks(item.body ?? '', { partial: !!item.preview });
+  // The body renders a cut table row as prose. Reader needs its cells
+  // even at the cut, where a link destination may still be incomplete.
+  const blocks = parseBlocks(item.body ?? '', { partial: !reader && !!item.preview });
   const cut = reader && item.preview ? item.body?.trimEnd().length : Infinity;
   const title = firstLine(blocks, reader, cut).replace(/\s+/g, ' ').trim();
   if (!reader && !title) return messagePreview(item);
