@@ -250,6 +250,7 @@ async function check(browser, width, { origin, instance, ask, second: original, 
     if (phone) await page.waitForTimeout(300); // allow the native tap highlight to fade
     await page.screenshot({ path: join(CLEW_PICTURES, [engine, width, state].join('-') + '.png') });
   };
+  const answer = Promise.withResolvers(), delivery = Promise.withResolvers(), adjacent = Promise.withResolvers();
   let mode = 'hold', gate = Promise.withResolvers(), older = 0, globals = 0;
   try {
     await page.route(origin + '/api/view', async route => {
@@ -269,7 +270,17 @@ async function check(browser, width, { origin, instance, ask, second: original, 
         message: { id: preview, topic_id: 'old-topic', body: 'Do not reveal this old delivery.' },
       }] });
       if (name === 'deliveries') {
-        if (args.cursor) { older++; return send({ items: [] }); }
+        if (args.cursor) {
+          older++;
+          if (mode !== 'overlap') return send({ items: [] });
+          await delivery.promise;
+          return send({ items: [{
+            id: 'prior-delivery', state: 'pending', reasons: ['addressed'], recipient_id: 'reader',
+            topic: { id: 'orchard', title: 'Orchard' },
+            message: { id: 'prior-message', topic_id: 'orchard', body: 'The ladder is in the shed.',
+              seq: 1, author_id: 'worker', revision: 1, sent_ms: 1700000000000 },
+          }] });
+        }
         const response = await route.fetch(), result = await response.json();
         return send({ ...result, next_cursor: 'older' });
       }
@@ -408,14 +419,58 @@ async function check(browser, width, { origin, instance, ask, second: original, 
     await counts(11);
     assert.equal(await card(ask).count(), 0);
     await picture('answered');
+    // Let an answer commit while the reader is fetching older messages.
+    // The receipt must leave that request and the reader's focus alone.
+    mode = 'overlap';
+    await page.route(origin + '/api/command', async route => {
+      if (route.request().postDataJSON().kind === 'message.choose')
+        await (mode === 'adjacent' ? adjacent : answer).promise;
+      return route.continue();
+    });
+    const choice = page.waitForRequest(req => req.url() === origin + '/api/command' &&
+      req.postDataJSON().kind === 'message.choose');
     await press(line(followup));
     await press(card(followup).getByRole('button', { name: 'Yes', exact: true }));
+    await choice;
+    const paging = dialog.getByRole('button', { name: 'Show older messages', exact: true });
+    const started = page.waitForRequest(req => req.url() === origin + '/api/view' &&
+      req.postDataJSON().name === 'deliveries' && req.postDataJSON().args.cursor === 'older');
+    await paging.focus();
+    await paging.press('Enter');
+    await started;
+    answer.resolve();
     await card(followup).waitFor({ state: 'detached' });
+    const during = await dialog.evaluate(el => ({
+      paging: document.activeElement?.textContent, busy: el.querySelector('.for-you-content').getAttribute('aria-busy'),
+    }));
+    delivery.resolve();
     await line(original).waitFor();
     await idle();
+    assert.deepEqual({ ...during, older: await dialog.locator('[data-message="prior-message"]').count() },
+      { paging: 'Loading…', busy: 'true', older: 1 });
     await counts(11);
     assert.equal(await dialog.locator('.for-you-waiting article[data-message]').count(), 11);
     assert.equal(await dialog.locator('.for-you-done').count(), 2);
+    // While an answer is pending, expand the next row and move back to
+    // the pending line. On receipt the next row's button will be hidden.
+    mode = 'adjacent';
+    const saving = page.waitForRequest(req => req.url() === origin + '/api/command' &&
+      req.postDataJSON().kind === 'message.choose');
+    await line(second).press('Enter');
+    await card(second).getByRole('button', { name: 'Yes', exact: true }).press('Enter');
+    await saving;
+    const neighbor = await line(second).evaluate(el => {
+      const lines = [...document.querySelectorAll('.for-you-waiting .for-you-line-button')];
+      return lines[lines.indexOf(el) + 1].parentNode.querySelector('article').dataset.message;
+    });
+    await line(neighbor).press('Enter');
+    await line(second).focus();
+    adjacent.resolve();
+    await card(second).waitFor({ state: 'detached' });
+    await idle();
+    assert(await card(neighbor).locator('.for-you-meta a').evaluate(el => el === document.activeElement),
+      'The visible link should receive focus when its neighbor finishes saving');
+    await counts(10);
     await close();
     mode = 'empty';
     await press(trigger);
@@ -449,6 +504,9 @@ async function check(browser, width, { origin, instance, ask, second: original, 
     throw error;
   } finally {
     gate.resolve();
+    answer.resolve();
+    delivery.resolve();
+    adjacent.resolve();
     await page.close();
   }
 }

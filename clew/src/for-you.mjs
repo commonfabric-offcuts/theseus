@@ -243,7 +243,7 @@ export async function openForYou({ parent, opener, session, workspace, waitingRa
   }
 
   function remove(row, entry, result) {
-    const focused = entry.node.contains(doc.activeElement);
+    const focused = entry.slot.contains(doc.activeElement);
     const next = entry.node.nextElementSibling || entry.node.previousElementSibling;
     if (entry.seen) {
       seenDuringRead.add(key(row));
@@ -255,15 +255,21 @@ export async function openForYou({ parent, opener, session, workspace, waitingRa
     if (entry.line) {
       const lines = [...waiting.querySelectorAll('.for-you-line-button')];
       const index = lines.indexOf(entry.line);
-      const target = lines[index + 1] ?? lines[index - 1] ?? dismiss;
+      const adjacent = lines[index + 1] ?? lines[index - 1];
       const status = result?.until_ms != null ? 'Later' : row.kind === 'ready' ? 'Accepted' : 'Answered';
       const receipt = element(entry.slot, 'div', 'for-you-done');
       receipt.setAttribute('role', 'status');
       receipt.append(entry.line.firstChild);
       element(receipt, 'strong', '', status);
       entry.line.remove();
-      if (expanded === entry) {
-        expanded = null;
+      // The action may have detached its button. If the reader moved to
+      // another control while the answer was saving, leave it focused.
+      const wasOpen = expanded === entry;
+      if (wasOpen) expanded = null;
+      // A WebKit tap can focus the dialog itself instead of the button.
+      if (focused || (wasOpen && [doc.body, overlay, title].includes(doc.activeElement))) {
+        // The reader may already have opened the adjacent card.
+        const target = (expanded && adjacent === expanded.line ? controls(expanded)[0] : adjacent) ?? dismiss;
         target.focus({ preventScroll: true });
         target.scrollIntoView({ block: 'nearest' });
       }
@@ -278,9 +284,9 @@ export async function openForYou({ parent, opener, session, workspace, waitingRa
         publish(panelRead());
       }
       // Another question may now be first in this very same thread.
-      // Cancel reads from before the save, but let the foreground badge
-      // refresh run first. The panel can reconcile in the background.
-      void load(true, { quiet: true, supersede: true });
+      // Only a refresh can restore an old Ask. An older-message request
+      // must finish its page before the background refresh replays it.
+      void load(true, { quiet: true, supersede: reading?.replace });
     } else {
       updateGroups();
       if (focused) (next?.querySelector('button, a') ?? dismiss).focus({ preventScroll: true });
@@ -517,6 +523,12 @@ export async function openForYou({ parent, opener, session, workspace, waitingRa
     } finally { markAll.disabled = false; }
   });
 
+  function controls(entry) {
+    // A collapsed line can still have a hidden card from an earlier visit.
+    if (entry.line && !entry.line.hidden) return [entry.line];
+    return [...entry.node.querySelectorAll('a, button:not([hidden])')];
+  }
+
   // Insert only new lines. In particular, appending the global results must
   // never detach the local editor or the button under a finger.
   function reconcile(list, items, lane) {
@@ -541,14 +553,12 @@ export async function openForYou({ parent, opener, session, workspace, waitingRa
           entry.status.textContent = 'This message changed. Your draft is kept.';
         } else if (!working(entry)) {
           const fresh = mount(row, list, lane);
-          const controls = [...entry.slot.querySelectorAll('a, button:not([hidden])')];
-          const focus = controls.indexOf(doc.activeElement);
+          const focus = controls(entry).indexOf(doc.activeElement);
           entry.slot.before(fresh.slot);
           entry.life.abort();
           entry.slot.remove();
           if (expanded === entry) expand(fresh);
-          if (focus >= 0) (fresh.slot.querySelectorAll('a, button:not([hidden])')[focus] ?? dismiss)
-            .focus({ preventScroll: true });
+          if (focus >= 0) (controls(fresh)[focus] ?? dismiss).focus({ preventScroll: true });
           entry = fresh;
         }
       }
@@ -645,7 +655,7 @@ export async function openForYou({ parent, opener, session, workspace, waitingRa
     publish(updateWaitCount);
   }
 
-  function paintBelow(lane) {
+  function paintBelow(lane, replace) {
     const visible = new Set([...pendingRows.map(row => row.id), ...schedule.map(row => row.message)]);
     // A failed delivery read must never uncover an old hidden excerpt.
     news = news.filter(row => !visible.has(row.id) && !seenDuringRead.has(key(row))).sort((a, b) => b.seq - a.seq);
@@ -654,7 +664,7 @@ export async function openForYou({ parent, opener, session, workspace, waitingRa
     reconcile(upcoming.list, schedule, lane);
     prune([...news, ...schedule], entry => !entry.line);
     updateGroups();
-    if (paging && (first || more.hidden)) (first?.querySelector('a, button') ?? dismiss).focus();
+    if (paging && ((!replace && first) || more.hidden)) (first?.querySelector('a, button') ?? dismiss).focus();
   }
 
   function paint(task) {
@@ -733,9 +743,9 @@ export async function openForYou({ parent, opener, session, workspace, waitingRa
     if (replace || pageFailed) details.pause();
     seenDuringRead.clear();
     refreshPending = false;
-    reading?.abort();
-    const request = reading = new AbortController();
-    const requestSignal = AbortSignal.any([signal, request.signal]);
+    reading?.controller.abort();
+    const request = reading = { controller: new AbortController(), replace };
+    const requestSignal = AbortSignal.any([signal, request.controller.signal]);
     const lane = quiet ? 'background' : 'foreground';
     const page = (name, args) => read(name, args, requestSignal, lane);
     panel.setAttribute('aria-busy', 'true');
@@ -777,7 +787,7 @@ export async function openForYou({ parent, opener, session, workspace, waitingRa
         cursor = deliveries.value.next;
         pages += deliveries.value.depth;
       }
-      paint(() => paintBelow(lane));
+      paint(() => paintBelow(lane, replace));
       if ([waitingResult, deliveries, timers].some(value => value.status === 'rejected'))
         throw Error('Incomplete For you read.');
       if (replace) {
@@ -797,7 +807,7 @@ export async function openForYou({ parent, opener, session, workspace, waitingRa
       if (reading === request) {
         const replay = refreshPending && !requestSignal.aborted;
         reading = null;
-        request.abort();
+        request.controller.abort();
         more.textContent = pageFailed ? 'Couldn’t load older messages. Retry' : 'Show older messages';
         more.removeAttribute('aria-disabled');
         panel.removeAttribute('aria-busy');
@@ -841,7 +851,7 @@ export async function openForYou({ parent, opener, session, workspace, waitingRa
   }, { signal });
   overlay.addEventListener('cancel', event => { event.preventDefault(); void close(); }, { signal });
   signal.addEventListener('abort', () => {
-    reading?.abort();
+    reading?.controller.abort();
     overlay.remove();
     opener.setAttribute('aria-expanded', 'false');
   }, { once: true });
@@ -864,7 +874,7 @@ export async function openForYou({ parent, opener, session, workspace, waitingRa
       details.invalidate();
       overlay.close();
       opener.setAttribute('aria-expanded', 'false');
-      reading?.abort();
+      reading?.controller.abort();
     },
     reveal: () => {
       if (!concealedFocus || signal.aborted || !usable()) return;

@@ -164,6 +164,7 @@ async function check(browser, width, { origin, instance, ask }) {
 
     // Preserve the oldest Ask across a page boundary, both as an
     // expanded card and as a focused compact line.
+    const editedFocus = [];
     for (const compact of [false, true]) for (const depth of [1, 2]) {
       const last = 6 * depth;
       questions = Array.from({ length: last }, (_, n) => question(n + 1));
@@ -189,10 +190,37 @@ async function check(browser, width, { origin, instance, ask }) {
       assert.deepEqual(askReads, depth === 1 ? [0, 6] : [0, 6, 12]);
       assert.equal(await asks.count(), last + 1);
       assert(await more.isHidden());
+      if (compact) {
+        // A collapsed card still contains its old link and controls. Its
+        // replacement has only the compact line until it opens again.
+        const edited = questions.at(-1).wait;
+        edited.text = 'Water the herbs?';
+        edited.revision++;
+        await page.evaluate(() => window.changeCount());
+        await link.getByText(edited.text, { exact: true }).waitFor();
+        await idle();
+        editedFocus.push(await focus(link));
+      }
       console.log(JSON.stringify({ engine, width, compact, depth, focused: 'ask-' + last, shift, askReads }));
       await press(overlay.locator('.for-you-close'));
     }
     questions = undefined;
+    // A new Tell is a passive replacement. Only a deliberate page press
+    // may move focus to the first newly displayed message.
+    await press(trigger);
+    await rows.nth(19).waitFor();
+    await idle();
+    await more.focus();
+    deliveries.unshift({ ...deliveries[0], id: 'new-tell',
+      message: { ...deliveries[0].message, id: 'new-note', seq: 61 } });
+    await page.evaluate(() => window.changeCount());
+    await overlay.locator('[data-message="new-note"]').waitFor();
+    await idle();
+    assert(await more.isVisible());
+    assert.deepEqual({ editedFocus, pagingFocus: await focus(more) },
+      { editedFocus: [true, true], pagingFocus: true });
+    deliveries.shift();
+    await press(overlay.locator('.for-you-close'));
     for (const moved of [false, true]) {
       await press(trigger);
       await rows.nth(19).waitFor();
