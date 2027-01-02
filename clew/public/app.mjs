@@ -11481,10 +11481,10 @@ function homeRows(threads, shownAnswers, settledAsks) {
     if (!hand) continue;
     if (hand.hands === 'yours' && hand.reason === 'ask') {
       if (!settledAsks.has(hand.message)) asks.push({ ...row, kind: 'ask' });
-    } else if (hand.reason === 'unread_answer') {
-      answers.push({ ...row, kind: 'answer' });
     } else if (shownAnswers.has(row.id)) {
       answers.push({ ...row, hand: shownAnswers.get(row.id), kind: 'answer' });
+    } else if (hand.reason === 'unread_answer') {
+      answers.push({ ...row, kind: 'answer' });
     }
   }
   const oldest = (a, b) => a.hand.since - b.hand.since;
@@ -11506,6 +11506,40 @@ function homeSource(item, row, topic, reader) {
 const time$3 = new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit' });
 const batchSize = 4;
 
+// The global For you control floats above the phone's scrolling column.
+// Give it room only while it would cover the topic's composer.
+function keepComposerReachable(topic, composer, signal) {
+  const doc = topic.ownerDocument, win = doc.defaultView;
+  const forYou = doc.getElementById('for-you'), phone = win.matchMedia('(max-width: 760px)');
+  let frame;
+  const schedule = () => {
+    if (frame != null || signal.aborted) return;
+    frame = win.requestAnimationFrame(() => {
+      frame = null;
+      let clearance = 0;
+      if (phone.matches && !topic.hidden && topic.hasAttribute('data-topic-home') && !composer.hidden) {
+        const area = composer.getBoundingClientRect(), floating = forYou.getBoundingClientRect();
+        if (floating.height && area.top < floating.bottom && area.bottom > floating.top)
+          clearance = Math.ceil(Math.max(0, topic.getBoundingClientRect().right - floating.left + 8));
+      }
+      const inset = clearance + 'px';
+      if (composer.style.getPropertyValue('--composer-clearance') !== inset)
+        composer.style.setProperty('--composer-clearance', inset);
+    });
+  };
+  const resize = new win.ResizeObserver(schedule);
+  resize.observe(forYou);
+  resize.observe(topic);
+  win.addEventListener('scroll', schedule, { signal, passive: true });
+  win.addEventListener('resize', schedule, { signal });
+  signal.addEventListener('abort', () => {
+    resize.disconnect();
+    win.cancelAnimationFrame(frame);
+    composer.style.removeProperty('--composer-clearance');
+  }, { once: true });
+  return schedule;
+}
+
 function mountTopicHome(host, signal, session) {
   const doc = host.ownerDocument, win = doc.defaultView;
   const { api, bootstrap } = session;
@@ -11522,6 +11556,10 @@ function mountTopicHome(host, signal, session) {
   }
 
   function reorder() {
+    if (!ordered.length) {
+      host.replaceChildren();
+      return;
+    }
     // A settled card's space stays in the visit while the reader moves on.
     const standing = ordered.map(entry => entry.panel);
     for (const panel of [...host.children].reverse()) {
@@ -11537,21 +11575,22 @@ function mountTopicHome(host, signal, session) {
     }
   }
 
-  function removeConfirmed(entry) {
+  function removeEntry(entry, height = entry.panel.getBoundingClientRect().height) {
     const position = ordered.indexOf(entry);
-    if (position < 0) return;
     const next = ordered[position + 1] || ordered[position - 1];
     const ownsFocus = entry.panel.contains(doc.activeElement);
-    const spacer = doc.createElement('div');
-    spacer.className = 'topic-home-space';
-    spacer.setAttribute('aria-hidden', 'true');
-    spacer.style.height = entry.panel.getBoundingClientRect().height + 'px';
-    entry.panel.replaceWith(spacer);
-    ordered.splice(position, 1);
+    if (entry.panel.isConnected) {
+      const spacer = doc.createElement('div');
+      spacer.className = 'topic-home-space';
+      spacer.setAttribute('aria-hidden', 'true');
+      spacer.style.height = height + 'px';
+      entry.panel.replaceWith(spacer);
+    }
+    if (position >= 0) ordered.splice(position, 1);
     retire(entry);
     entries.delete(entry.row.id);
+    if (!ordered.length) host.replaceChildren();
     if (ownsFocus) (next?.title || doc.getElementById('topic-new')).focus({ preventScroll: true });
-    session.checkHands();
   }
 
   async function openReply(entry, ask, done) {
@@ -11608,11 +11647,8 @@ function mountTopicHome(host, signal, session) {
 
   function present(entry, item) {
     if (!homeSource(item, entry.row, views.topic.id, bootstrap.actor)) {
-      retire(entry);
-      entry.preview = entry.life = null;
-      entry.body.replaceChildren();
-      entry.stamp = null;
       if (entry.row.kind === 'answer') shownAnswers.delete(entry.row.id);
+      dropEntry(entry);
       return;
     }
     const stamp = JSON.stringify([item.revision, item.preview, item.question, item.reactions?.answer_revision,
@@ -11632,7 +11668,8 @@ function mountTopicHome(host, signal, session) {
         openReply: (_, done) => openReply(entry, ask, done),
         refreshAsk: session.checkHands,
         showReceipt() {
-          removeConfirmed(entry);
+          removeEntry(entry);
+          session.checkHands();
         },
         settled(result) {
           settledAsks.set(ask.id, result.until_ms ?? Infinity);
@@ -11645,6 +11682,26 @@ function mountTopicHome(host, signal, session) {
     cards.set(item.id, { item, card: entry.panel, words: entry.preview.words });
     shownAnswers.set(entry.row.id, entry.row.hand);
     reading.painted(views.topic.id);
+  }
+
+  function dropEntry(entry, repaint) {
+    if (writing?.entry !== entry) {
+      removeEntry(entry);
+      return;
+    }
+    if (entry.retiring) return;
+    // Keep the editor's space while its draft is being saved.
+    const height = entry.panel.getBoundingClientRect().height;
+    entry.panel.style.minHeight = height + 'px';
+    entry.body.hidden = true;
+    entry.retiring = true;
+    const writer = writing;
+    void writer.keep().then(saved => {
+      entry.retiring = false;
+      if (!saved || signal.aborted || writing !== writer) return;
+      removeEntry(entry, height);
+      repaint?.();
+    });
   }
 
   function scheduleSnoozes() {
@@ -11662,7 +11719,8 @@ function mountTopicHome(host, signal, session) {
 
   function queue() {
     if (cancel || inFlight || closed || doc.hidden || signal.aborted) return;
-    const pending = ordered.filter(entry => entry.checked !== generation && !entry.failed).slice(0, batchSize);
+    const pending = ordered.filter(entry => entry.checked !== generation && !entry.failed && !entry.retiring)
+      .slice(0, batchSize);
     if (!pending.length) return;
     const stamp = generation, topic = views.topic.id;
     cancel = afterPaint(win, () => {
@@ -11750,39 +11808,20 @@ function mountTopicHome(host, signal, session) {
       }
       const candidates = rows ? homeRows(rows, shownAnswers, settledAsks) : [];
       const keep = new Map(candidates.map(row => [row.id, row]));
+      const prior = ordered.map(entry => entry.row.id);
       for (const [id, entry] of entries) {
         const row = keep.get(id);
         if (row?.hand.message === entry.message && row.kind === entry.row.kind) continue;
-        if (entry.retiring) {
-          keep.delete(id);
-          continue;
-        }
-        if (writing?.entry === entry && !entry.retiring) {
-          // Keep current writing until its journal has saved it. The
-          // original Ask controls must disappear as soon as it settles.
-          entry.body.hidden = true;
-          entry.retiring = true;
-          keep.delete(id);
-          const writer = writing;
-          void writer.keep().then(saved => {
-            entry.retiring = false;
-            if (!saved || signal.aborted || writing !== writer) return;
-            retire(entry);
-            entry.panel.remove();
-            entries.delete(id);
-            const index = ordered.indexOf(entry);
-            if (index >= 0) ordered.splice(index, 1);
-            this.paint(...latest);
-          });
-          continue;
-        }
-        retire(entry);
-        entry.panel.remove();
-        entries.delete(id);
+        if (writing?.entry === entry) {
+          keep.set(id, entry.row);
+          dropEntry(entry, () => this.paint(...latest));
+        } else dropEntry(entry);
       }
+      const byVisit = new Set([...prior, ...keep.keys()]);
       ordered.length = 0;
-      for (const row of candidates) {
-        if (!keep.has(row.id)) continue;
+      for (const id of byVisit) {
+        const row = keep.get(id);
+        if (!row) continue;
         let entry = entries.get(row.id);
         if (!entry) {
           const panel = doc.createElement('article'), heading = doc.createElement('header');
@@ -11882,6 +11921,7 @@ function threadList(doc, signal, session, preview) {
   const home = mountTopicHome(doc.getElementById('topic-home'), signal, session);
   session.keepHome(home.keep);
   const homeClear = doc.getElementById('topic-home-clear');
+  let composerClearance;
   let focusPending = true, includeKept;
   const overviewPage = overview(doc, signal, paint);
   const page = doc.getElementById('clew');
@@ -12059,19 +12099,33 @@ function threadList(doc, signal, session, preview) {
     topic.toggleAttribute('data-topic-home', Boolean(hands));
     const emptyCopy = hands && !homeRows.size && !hasMore ? clearHands(
       [...all.values()].filter(row => row.hand.reason !== 'no_answer')) : undefined;
+    const unanswered = hands ? [...all.values()].filter(row => row.hand.reason === 'no_answer').length : 0;
     homeClear.hidden = emptyCopy === undefined;
-    if (!homeClear.hidden) text$2(homeClear.lastElementChild, emptyCopy);
+    if (!homeClear.hidden) {
+      const header = unanswered ? 'Nobody is asking you anything.' : 'Nothing here needs you.';
+      if (homeClear.firstChild.nodeValue !== header) homeClear.firstChild.nodeValue = header;
+      text$2(homeClear.lastElementChild, unanswered === 1 ? 'One thread has no answer yet.' :
+        unanswered ? unanswered + ' threads have no answer yet.' : emptyCopy);
+    }
     if (hands) {
+      composerClearance ??= keepComposerReachable(topic, newThread, signal);
+      composerClearance();
       flatTopic = undefined;
-      const rows = [];
-      for (const { group, items } of hands) {
-        const remaining = items.filter(row => !homeRows.has(row.id) &&
-          !(group === 'In your hands' && (row.hand.reason === 'ask' || row.hand.reason === 'unread_answer')));
-        if (!remaining.length) continue;
+      const rows = [], groups = new Map([
+        ['In their hands', []], ['Answered', []], ['Other threads', []],
+      ]);
+      for (const row of all.values()) {
+        if (homeRows.has(row.id) || ['ask', 'unread_answer'].includes(row.hand.reason)) continue;
+        const { hands, who } = row.hand;
+        const group = hands === 'theirs' && who ? 'In their hands' : hands === 'answered' ? 'Answered' : 'Other threads';
+        groups.get(group).push(row);
+      }
+      for (const [group, items] of groups) {
+        if (!items.length) continue;
         const title = element('topic-heading:' + group, 'h2');
         text$2(title, group);
         rows.push(title);
-        for (const row of remaining) rows.push(link(row, 'Open', 'topic'));
+        for (const row of items) rows.push(link(row, 'Open', 'topic'));
       }
       newThread.hidden = doc.getElementById('new-thread').hidden;
       text$2(newThread, 'Start a thread in ' + views.topic.title + '…');
@@ -12094,7 +12148,7 @@ function threadList(doc, signal, session, preview) {
       if (focusPending && !pages.get('Open')?.loading) {
         focusPending = false;
         const prior = session.closed?.focus;
-        const links = [...topic.querySelectorAll('[data-thread-id]')];
+        const links = [...topic.querySelectorAll('[data-thread-id]'), ...nav.querySelectorAll('[data-thread-id]')];
         const selected = links.find(node => node.dataset.threadId === prior && node.getClientRects().length);
         if (!page.hasAttribute('data-new-thread') && full.hidden && !doc.querySelector('dialog[open]'))
           (selected || doc.getElementById('topic-home').querySelector('a') || newThread).focus({ preventScroll: true });
@@ -12229,7 +12283,6 @@ function threadList(doc, signal, session, preview) {
       if (!holding || note !== undefined) text$2(node.lastElementChild, note || '');
     }
     const totals = shelfTotals(counts);
-    showTopic(all, hasMore, totals, holdingRows);
     let first = true;
     for (const group of sections$2) {
       if (!totals[group]) continue;
@@ -12246,6 +12299,7 @@ function threadList(doc, signal, session, preview) {
       if (more) visible.push(pager(group));
     }
     reconcile(nav, visible);
+    showTopic(all, hasMore, totals, holdingRows);
     if (!full.hidden) overviewPage.draw({
       title: views.topic.title, total: Math.max(counts?.open_dossiers ?? counts?.open ?? 0, all.size),
       groups: layout, grouped, held: holdingRows, more: hasMore, shelves,

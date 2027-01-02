@@ -39,7 +39,7 @@ async function check(browser, width) {
   };
   const press = node => phone ? node.tap() : node.press('Enter');
   const open = async (destination, message) => {
-    await page.goto(origin + '/clew/?' + new URLSearchParams({ topic: destination, message }));
+    await visits.goto(origin + '/clew/?' + new URLSearchParams({ topic: destination, message }));
     await find('#thread-title:visible').press('Meta+ArrowRight');
     await find('#topic-list[data-topic-home]:visible').waitFor();
   };

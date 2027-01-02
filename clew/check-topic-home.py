@@ -67,7 +67,7 @@ def main():
     def configure(server, board):
         print(json.dumps({"origin": server.origin, "instance": board.instance, **seed(board)}), flush=True)
 
-    with running(checkout, scratch, [], configure=configure):
+    with running(checkout, scratch, [], configure=configure) as (_, board):
         for line in sys.stdin:
             action = line.strip()
             if action == "stop":
