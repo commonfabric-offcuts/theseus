@@ -58,6 +58,10 @@ def main():
         data = seed(board)
         print(json.dumps(dict(origin=server.origin, instance=board.instance, **data)), flush=True)
         for line in sys.stdin:
+            if line.strip() == "update":
+                board.post("orchard", "A new field note.", data["root"])
+                print(json.dumps(dict(updated=True)), flush=True)
+                continue
             assert line.strip() == "cover"
             view = board.view("dossier_cover", {"message_id": data["root"]})
             print(json.dumps(dict(view["cover"], revision=view["cover_revision"])), flush=True)

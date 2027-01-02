@@ -3789,6 +3789,9 @@ function actionRow(host, action, context, services, visit) {
   const note = doc.createElement('div'), timing = doc.createElement('span');
   const schedule = scheduleControl(doc);
   row.className = 'cover-run';
+  row.tabIndex = -1;
+  row.setAttribute('role', 'group');
+  row.setAttribute('aria-label', action.text);
   name.textContent = action.text;
   controls.className = 'cover-run-buttons';
   run.type = cancel.type = 'button';
@@ -3803,10 +3806,10 @@ function actionRow(host, action, context, services, visit) {
   row.append(name, controls, status, warning, note);
   host.append(row);
 
-  const last = (action.runs ?? []).filter(r => r.run_message_id &&
+  const latest = () => (action.runs ?? []).filter(r => r.run_message_id &&
     (r.outcome === 'no_result' || r.reply_message_id && ['done', 'failed'].includes(r.outcome)))
     .sort((a, b) => b.at_ms - a.at_ms)[0];
-  let confirming = false, timer;
+  let last = latest(), confirming = false, timer;
   function active() {
     return state.attempt?.result ?? action.open ?? (last?.outcome === 'no_result'
       ? { ...last, at_ms: last.started_ms ?? last.at_ms - hour } : null);
@@ -3826,6 +3829,7 @@ function actionRow(host, action, context, services, visit) {
     if (working || waiting || !writable()) confirming = false;
     run.textContent = confirming ? 'Run now' : busy ? 'Starting…' : 'Run';
     run.setAttribute('aria-label', run.textContent + ' · ' + action.text);
+    if ((waiting || working) && controls.contains(doc.activeElement)) row.focus({ preventScroll: true });
     run.disabled = Boolean(waiting || working);
     controls.hidden = !writable() || working;
     cancel.hidden = warning.hidden = !confirming;
@@ -3905,6 +3909,11 @@ function actionRow(host, action, context, services, visit) {
     if (state.paint === paint) delete state.paint;
   }, { once: true });
   paint();
+  return next => {
+    action = next;
+    last = latest();
+    paint();
+  };
 }
 
 function drawRuns(host, cover, context) {
@@ -3922,10 +3931,11 @@ function drawRuns(host, cover, context) {
     visit = { revision: cover.revision, rows: new Map() };
     pending.set(rootId, visit);
   }
-  for (const action of cover.actions) {
+  const update = cover.actions.map(action => {
     if (!visit.rows.has(action.id)) visit.rows.set(action.id, {});
-    actionRow(host, action, context, services, visit);
-  }
+    return actionRow(host, action, context, services, visit);
+  });
+  return actions => update.forEach((render, index) => render(actions[index]));
 }
 
 const option = (key, text, shortcut) => ({ key, text, shortcut });

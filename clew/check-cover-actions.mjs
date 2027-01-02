@@ -1,4 +1,6 @@
-// Only the transport is interrupted. The disposable Core records each run and schedule.
+// A disposable Core records the runs and schedule. Only the draft and
+// identity checks substitute projected data. No commands use that data.
+import { expandPositions } from '../web/dossier-positions.mjs';
 import assert from 'node:assert/strict';
 import { watchPage } from './check-page-errors.mjs';
 import { spawn } from 'node:child_process';
@@ -57,12 +59,100 @@ async function exercise(browser, engine, width) {
       }
       return route.continue();
     });
-    async function open() {
-      await visits.goto(url);
+    async function open(visit = url) {
+      await visits.goto(visit);
       await page.locator('#reply[data-journal=ready]').waitFor({ state: 'attached' });
       await run('send').waitFor();
       await page.evaluate(() => document.fonts.ready);
     }
+    // Simulate a People session, a missed activity poll and a new refresh
+    // request on one revision. Real fixture posts trigger each repaint.
+    let poll = 0, gate;
+    await page.addInitScript(() => {
+      if (!location.search.includes('no-marker')) return;
+      const read = Storage.prototype.getItem;
+      Storage.prototype.getItem = function (key) {
+        if (key === 'theseus-people-session-change') throw Error('Storage unavailable');
+        return read.call(this, key);
+      };
+    });
+    const identity = async route => {
+      const response = await route.fetch();
+      if (gate) await gate.promise;
+      const data = await response.json();
+      await route.fulfill({ response, json: { ...data, person: true, actor: gate ? 'other-reader' : data.actor } });
+    };
+    const projection = async route => {
+      const { name } = route.request().postDataJSON();
+      if (!['topic_opening', 'topic_messages', 'topic_dossiers'].includes(name)) return route.continue();
+      const response = await route.fetch(), json = await response.json();
+      if (json.header) json.header.topic.title = 'Orchard visit ' + poll;
+      const feed = expandPositions(json.feed ?? json);
+      for (const item of feed.items) {
+        for (const facts of [item.acts, item.stack_position]) {
+          if (facts?.cover?.actions?.[0]?.id !== 'count') continue;
+          const [count, check] = facts.cover.actions;
+          check.text = 'Check the irrigation plan for the trees on the far side of the orchard and write a watering report';
+          check.owner = 'orchard-maintenance-and-irrigation-coordinator';
+          count.schedule = { kind: 'after_activity', tz: 'UTC', min_gap_hours: poll >= 3 ? 4 : 2,
+            next_ms: null, next_due_ms: 1800000000000 + Math.min(poll, 1) * 60000 };
+          if (poll >= 2) {
+            facts.cover.refresh_revision = facts.cover_refresh_revision = 99;
+            facts.cover.refresh = facts.cover_refresh = { state: 'pending', operation_id: 'changed' };
+          }
+        }
+      }
+      await route.fulfill({ response, json: json.feed ? { ...json, feed } : feed });
+    };
+    await page.route(origin + '/api/bootstrap', identity);
+    await page.route(origin + '/api/view', projection);
+    async function change() {
+      poll++;
+      host.stdin.write('update\n');
+      assert.equal((await read()).updated, true);
+      await page.waitForFunction(n => document.querySelector('#held .held-topic').textContent === 'Orchard visit ' + n, poll);
+    }
+    await open(url + '&no-marker');
+    await row('check').getByText(/irrigation plan/).waitFor();
+    await panel.scrollIntoViewIfNeeded();
+    await picture('long');
+    await press(run('send'));
+    await press(schedule('count'));
+    const edit = page.getByRole('dialog', { name: /Schedule Count/ });
+    const gap = edit.getByRole('spinbutton');
+    await gap.fill('6');
+    for (const reason of ['activity poll', 'refresh request']) {
+      await change();
+      assert(await edit.isVisible(), 'Lost the schedule draft on ' + reason);
+      assert.equal(await gap.inputValue(), '6');
+      assert(await row('send').locator('.cover-warning').isVisible(), 'Lost the warning on ' + reason);
+    }
+    await change();
+    await edit.waitFor({ state: 'detached' });
+    await press(schedule('count'));
+    assert.equal(await gap.inputValue(), '4');
+    gate = Promise.withResolvers();
+    try {
+      const held = page.waitForRequest(origin + '/api/bootstrap');
+      await page.evaluate(() => {
+        Object.defineProperty(document, 'hidden', { configurable: true, value: true });
+        document.dispatchEvent(new Event('visibilitychange'));
+        delete document.hidden;
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+      await held;
+      assert(await page.locator('#clew').isHidden());
+      assert.equal(await page.locator('dialog.cover-schedule-picker').count(), 0, 'Picker survived reader concealment');
+    } finally {
+      gate.resolve();
+    }
+    await page.locator('#load-error').waitFor();
+    assert(await page.locator('#clew').isHidden());
+    assert.equal(await page.locator('dialog.cover-schedule-picker').count(), 0);
+    assert.equal(requests.length, 0);
+    await page.unroute(origin + '/api/view', projection);
+    await page.unroute(origin + '/api/bootstrap', identity);
+
     await open();
     assert.equal(await panel.locator('[data-cover-action]').count(), 4);
     await row('list').getByText('No result yet', { exact: false }).first().waitFor();
@@ -90,9 +180,17 @@ async function exercise(browser, engine, width) {
     assert(await risky.getByRole('checkbox', { name: 'Ask me before it runs' }).isChecked());
     await press(risky.getByRole('button', { name: 'Cancel' }));
     const confirm = row('send').getByRole('button', { name: /^Run now/ });
+    const labelOffset = () => row('send').evaluate(node => {
+      const firstLine = node.ownerDocument.createRange();
+      firstLine.selectNodeContents(node.firstElementChild);
+      return firstLine.getBoundingClientRect().top - node.getBoundingClientRect().top;
+    });
+    const initial = await labelOffset();
+    const focused = () => row('send').evaluate(node => node.contains(node.ownerDocument.activeElement));
     await press(run('send'));
     await row('send').getByText('This emails the whole team.').waitFor();
     assert.equal(await confirm.getAttribute('aria-describedby'), await row('send').locator('.cover-warning').getAttribute('id'));
+    assert.equal(await labelOffset(), initial, 'Run to warning moved the label');
     await picture('warning');
     await press(row('send').getByRole('button', { name: 'Cancel' }));
     await run('send').waitFor();
@@ -100,6 +198,7 @@ async function exercise(browser, engine, width) {
     await press(run('send'));
     await press(confirm);
     await row('send').getByText(/unconfirmed/i).waitFor();
+    await picture('unconfirmed');
     assert.equal(requests.length, 1);
     assert.equal(requests[0].expected.cover_revision, cover_revision);
     assert.equal(requests[0].target.message_id, root);
@@ -109,9 +208,10 @@ async function exercise(browser, engine, width) {
     const hold = async route => { await refresh.promise; await route.continue(); };
     await page.route(origin + '/api/view', hold);
     try {
-      await press(run('send'));
-      await press(confirm);
+      await run('send').press('Enter');
+      await confirm.press('Enter');
       await row('send').getByText(/Running/).first().waitFor();
+      assert(await focused(), 'Keyboard Run lost focus while refreshing');
       assert(await schedule('count').isDisabled(), 'Schedule must wait for the fresh cover');
       assert(await run('check').isDisabled(), 'Run must wait for the fresh cover');
     } finally {
@@ -119,6 +219,8 @@ async function exercise(browser, engine, width) {
       await page.unroute(origin + '/api/view', hold);
     }
     await row('count').locator('.cover-action-schedule:enabled').waitFor();
+    assert(await focused(), 'Keyboard Run lost focus on the new revision');
+    assert.equal(await labelOffset(), initial, 'Run to Running moved the label');
     assert.equal(requests.length, 2);
     assert.deepEqual(requests[0], requests[1]);
     const first = await cover();
@@ -149,6 +251,13 @@ async function exercise(browser, engine, width) {
     assert.equal(requests[2].kind, 'action.schedule');
     assert.equal((await cover()).actions.find(a => a.id === 'count').schedule.every_hours, 4);
     await row('count').locator('.has-schedule').waitFor();
+    await picture('saved');
+    await press(schedule('count'));
+    await picker.waitFor();
+    assert.equal(await picker.getByRole('spinbutton').inputValue(), '4');
+    await picture('edit');
+    await press(picker.getByRole('button', { name: 'Cancel' }));
+    assert.equal(requests.length, 3);
     lose = 'after';
     await press(run('count'));
     await row('count').getByText(/Running/).first().waitFor();

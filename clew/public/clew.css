@@ -275,12 +275,14 @@ button:enabled, a[href] { cursor: pointer; }
 .cover-runs { display: grid; gap: 14px; }
 .cover-run {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: baseline;
+  grid-template-columns: minmax(0, 1fr) minmax(44px, auto);
+  grid-template-rows: minmax(32px, auto);
+  align-items: center;
   column-gap: 14px;
   overflow-wrap: anywhere;
 }
 .cover-run > span, .cover-run-buttons { font-weight: 600; }
+.cover-run > span { padding-block: 4px; }
 .cover-run-buttons { grid-column: 2; grid-row: 1; display: flex; gap: 18px; }
 #thread-cover .cover-run-buttons button { text-align: end; }
 .cover-run button { min-height: 32px; min-width: 44px; }
@@ -290,7 +292,6 @@ button:enabled, a[href] { cursor: pointer; }
 .cover-run button:enabled:hover, .cover-run-status :is(a, button):focus-visible { color: var(--ink); text-decoration: underline; }
 .cover-run-status .cover-action-schedule { margin-left: 14px; overflow-wrap: anywhere; max-width: calc(100% - 14px); }
 .cover-action-schedule > span::before, .cover-schedule-suffix::before { content: ' · '; }
-.cover-run:has(.cover-warning:not([hidden])) > span { grid-column: 1 / -1; }
 .cover-run:has(.cover-warning:not([hidden])) .cover-run-buttons { grid-row: 4; grid-column: 1 / -1; }
 .cover-run:has(.cover-warning:not([hidden])) .cover-run-status { margin-top: 4px; }
 .cover-warning { color: var(--ink); margin: 6px 0; }
@@ -339,7 +340,8 @@ dialog.cover-schedule-picker {
 .cover-schedule-save { font-weight: 650; }
 @media (max-width: 760px), (pointer: coarse) {
   .cover-run button, .cover-schedule-picker :is(button, select, .cover-schedule-field input, .cover-schedule-check) { min-height: 44px; }
-  .cover-run { align-items: center; }
+  .cover-run { grid-template-rows: minmax(44px, auto); }
+  .cover-run > span { padding-block: 8px; }
   .cover-run-status { margin-top: -6px; }
   .cover-schedule-field :is(input, select) { font-size: 16px; height: 44px; }
 }

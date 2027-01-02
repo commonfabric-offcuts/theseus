@@ -459,7 +459,10 @@ wraps. The phone keeps the drop-down and omits the side view. Set
 The cover actions check uses a new synthetic board per browser and width.
 It follows real result and failure links, checks risky confirmation, simulates
 a lost request and a lost receipt, and verifies the run count and saved
-schedule through Core. Set `CLEW_PICTURES` to keep the phone and desktop views.
+schedule through Core. A separate visit supplies a People session and projected
+schedule updates to check that concealment closes the dialog and that an
+empty poll or cover refresh leaves edits intact. It also checks keyboard
+focus and label position across Run. Set `CLEW_PICTURES` to keep the views.
 
 The entry check opens each page in a fresh context on the same new loopback
 instance. It requires the original startup module on the default page and

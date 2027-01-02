@@ -782,6 +782,9 @@ else connect({ timing: cold, token: document.querySelector('meta[name="aim-next-
     if (search?.conceal) search.conceal(page.hidden);
     else if (page.hidden) closeSearch();
     if (page.hidden) {
+      // Schedule lives on body. Cancel through the picker's cleanup path
+      // before a returning reader could see the previous session's data.
+      document.querySelector('dialog.cover-schedule-picker[open]')?.dispatchEvent(new Event('cancel', { cancelable: true }));
       dismissMenus?.();
       forYouMessages = null;
       forYou?.conceal();
