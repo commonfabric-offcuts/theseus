@@ -69,6 +69,28 @@ class RecentDoneCase(StackCase):
             self.assertEqual(expired["done_recent"], [])
             self.assertEqual(expired["counts"]["done"], 1)
 
+    def test_recent_marks_never_displace_a_saved_draft_or_sparse_replies(self):
+        for i in range(12):
+            self.mark(self.post(), NOW - i)
+        root = self.post("Question", actor="owner")
+        older = self.post("An unread reply", reply_to=root, intent="tell", addressees=["owner"])
+        for i in range(2):
+            self.post("Recent", reply_to=root, actor="owner")
+        draft = "Draft " + "x" * 96000
+        self.committed(self.save_draft("draft", {"kind": "topic", "id": "t1"}, "t1", draft))
+        with patch.object(dossier_feed, "_now_ms", return_value=NOW):
+            args = {"topic_id": "t1"}
+            full = self.store.view("owner", "topic_opening", args)
+            self.assertEqual(len(full["feed"].pop("done_recent")), 12)
+            expected = [item["id"] for item in full["feed"]["items"]]
+            self.assertIn(older, expected)
+            with patch.dict(LIMITS, summary_utf8_bytes=len(_json(full).encode())):
+                tight = self.store.view("owner", "topic_opening", args)
+            self.assertEqual(tight["editor"]["draft"]["body"], draft)
+            self.assertEqual([item["id"] for item in tight["feed"]["items"]], expected)
+            self.assertEqual(tight["reply_editor"]["source_ref"], full["reply_editor"]["source_ref"])
+            self.assertNotIn("done_recent", tight["feed"])
+
     def test_tight_opening_keeps_a_prefix_and_reports_the_omission(self):
         for i in range(8):
             self.mark(self.post(), NOW - i)
@@ -77,10 +99,6 @@ class RecentDoneCase(StackCase):
             page = self.store.view("owner", "topic_opening", args)
             feed = page["feed"]
             marks = feed["done_recent"]
-            for name in ("reply_editor", "marks", "pipeline_row"):
-                page.pop(name, None)
-            page["editor"] = None
-            feed["counts"].pop("waiting_roots", None)
             feed.update(done_recent=marks[:3], done_recent_more=True)
             with patch.dict(LIMITS, summary_utf8_bytes=len(_json(page).encode())):
                 limited = self.feed()

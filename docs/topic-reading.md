@@ -704,8 +704,8 @@ thread without an operation ID. Undated marks still count but have no entry.
 Core keeps the last 25 hours, including the boundary, so the client can
 select today in its local time zone even on a 25-hour day. A saved front
 page checks expiry on every opening. When more entries qualify,
-`feed.done_recent_more` is true. If the minimum opening would otherwise
-exceed the byte limit, Core keeps the newest prefix with the same flag
+`feed.done_recent_more` is true. Core fits these marks after all other opening
+content. When space is tight, it keeps the newest prefix with the same flag
 or omits both fields if even that cannot fit. The separate dossier list
 stays unchanged.
 

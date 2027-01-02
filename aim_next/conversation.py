@@ -1557,10 +1557,10 @@ class Conversation:
         limit = min(PAGE_SIZE, _page_size(args))
         context = {}
         cache_pass = begin_cache_pass() if opening_budget is not None else None
-        recent = {} if opening_page is not None else None
         roots, counts, _ = page_roots(db, actor, topic, limit, cursor_key(args.get("cursor")),
                                      cursor_key(args.get("through")), context=context, binding=self.binding,
-                                     collect_done=recent, cache_pass=cache_pass)
+                                     collect_done=opening_page.recent if opening_page is not None else None,
+                                     cache_pass=cache_pass)
         counts["knowledge_unread"] = data_subjects.knowledge_unread(db, actor, topic)
         dismissed = data_subjects.answer_dismissals(args)
         if "cursor" not in args and counts["knowledge_unread"] and self._actor_kind(db, actor) == "human":
@@ -1704,8 +1704,6 @@ class Conversation:
                 opening_page.before_replies = members[first][0]["seq"] + 1
                 opening_page.reply_total = summaries[first]["reply_total"]
         through = list(key(roots[len(dossiers) - 1])) if dossiers else None
-        if recent is not None:
-            answer.update(recent)
         answer.update(topic_id=topic["id"], counts=counts, dossiers=dossiers, newest_seq=newest or 0,
                       unread_dossier_id=StackRoots(db, actor).root(unread["id"]) if unread else None,
                       next_cursor=through if len(dossiers) < len(roots) else None)
