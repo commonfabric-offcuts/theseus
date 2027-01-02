@@ -554,7 +554,6 @@
   color: var(--read);
 }
 #pins-rail {
-  padding-inline: 10px;
   flex: 0 1 auto;
   min-height: 44px;
   max-height: 48%;
@@ -562,7 +561,7 @@
   overflow: auto;
   overscroll-behavior: contain;
 }
-#pins-rail .pins-bar { display: flex; justify-content: space-between; }
+#pins-rail .pins-bar { display: flex; justify-content: space-between; padding-inline: 10px; }
 #pins-rail [data-pins="large"] { min-width: 44px; text-align: end; }
 #pins-rail [data-pins="small"] { padding-inline: 6px; margin-inline-start: -6px; }
 #pins-rail [data-pins="small"] { color: var(--ink); font-weight: 650; }
@@ -573,7 +572,7 @@
   gap: 10px;
   width: 100%;
   min-height: 32px;
-  padding-block: 4px;
+  padding: 4px 10px;
   text-align: start;
 }
 .pin-row span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--read); }
