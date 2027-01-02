@@ -46,7 +46,8 @@ async function checkBoardPage(browser, origin) {
       };
       window[Symbol.for('theseus.dossierMilestone')] = (topic, step) => {
         if (topic === 'harbor' && step === 'first_card') {
-          window.atFirstCard = { reads: reads.slice(), shown: !!document.querySelector('.message-card[data-id="' + saved + '"]:not([hidden])') };
+          const words = document.querySelector('.message-card[data-id="' + saved + '"]:not([hidden]) .message-words');
+          window.atFirstCard = { reads: reads.slice(), top: words?.getBoundingClientRect().top };
         }
       };
     }, { instance: body.instance_id, saved });
@@ -56,7 +57,7 @@ async function checkBoardPage(browser, origin) {
       return kind === 'performance.record' && args.records.some(row => row.kind === 'topic_open' && row.topic_id === 'harbor');
     });
     await Promise.all([page.reload(), report]);
-    assert.deepEqual(await page.evaluate(() => window.atFirstCard), { reads: [['topic_opening', [saved]]], shown: true });
+    assert.deepEqual(await page.evaluate(() => window.atFirstCard), { reads: [['topic_opening', [saved]]], top: 220 });
     return { initial, retained, core: response.status(), restored: true };
   } finally {
     await page.close();

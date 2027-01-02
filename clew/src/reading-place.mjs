@@ -62,11 +62,17 @@ export function readingPlace(host, bootstrap, topic, signal, incoming) {
     }
     return edge ?? null;
   };
+  // A sparse preview can leave an earlier card readable above the saved
+  // line. Keep the restored line through refills until the viewport moves.
+  // Check the offset too: scroll events are delivered after scrollTo.
+  function readingLine() {
+    return resume && anchor === resume && win.scrollY === restoredY ? resume : visible();
+  }
   function remember() {
     win.clearTimeout(timer);
     if (signal.aborted || !host.isConnected || !host.childElementCount ||
         win.location.href !== address) return;
-    const place = visible() ?? coverPlace(win.history.state?.clewReply?.id);
+    const place = readingLine() ?? coverPlace(win.history.state?.clewReply?.id);
     if (place) {
       try { win.history.replaceState({ ...win.history.state, clew: place }, ''); }
       catch { /* WebKit can throttle history writes on long scrolls. */ }
@@ -123,17 +129,18 @@ export function readingPlace(host, bootstrap, topic, signal, incoming) {
   }
   const resize = new win.ResizeObserver(() => {
     if (queued || !anchor || signal.aborted) return;
+    if (anchor === resume && win.scrollY !== restoredY) return;
     const words = row(anchor.id);
     if (words && Math.abs(words.getBoundingClientRect().top - anchor.top) > .01) restore(anchor);
   });
-  function settled() {
+  function settled(preferred) {
     win.cancelAnimationFrame(queued);
     queued = null;
     restoredY = win.scrollY;
     resize.disconnect();
     for (const node of [doc.querySelector('#clew > header'), doc.getElementById('thread-title'),
       doc.getElementById('thread-people'), cover, questions, ...host.children]) resize.observe(node);
-    anchor = visible();
+    anchor = preferred ?? visible();
   }
   win.addEventListener('scroll', moved, { signal, passive: true });
   win.addEventListener('pagehide', remember, { capture: true, signal });
@@ -149,12 +156,12 @@ export function readingPlace(host, bootstrap, topic, signal, incoming) {
   return {
     resume, visible, remember, replyId, rememberReply, settled,
     handoff(id) {
-      const place = visible() ?? coverPlace(id);
+      const place = readingLine() ?? coverPlace(id);
       if (place) return { id: place.id, top: place.top, coverY: place.coverY, hadCover: place.hadCover };
     },
     paint(render, initial = false, target = null, pin = undefined) {
       const draft = initial ? null : writing();
-      const place = initial ? resume : pin === undefined ? visible() : pin;
+      const place = initial ? resume : pin === undefined ? readingLine() : pin;
       restoring = true;
       try {
         const result = render();
@@ -165,7 +172,7 @@ export function readingPlace(host, bootstrap, topic, signal, incoming) {
           if (target) row(target)?.scrollIntoView({ block: 'center', behavior: 'instant' });
           else win.scrollTo({ top: 0, behavior: 'instant' });
         }
-        settled();
+        settled(restored && !draft && place === resume && !Number.isFinite(place.coverY) ? place : null);
         return result;
       } finally { restoring = false; }
     },

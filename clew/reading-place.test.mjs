@@ -63,3 +63,51 @@ test('scrolling from a draft to the cover keeps the first line still through liv
   visit.abort();
   assert.equal(offset(), 0);
 });
+
+test('a sparse refill keeps the saved line until the reader moves, even before the scroll event', () => {
+  let resize, extra = 0;
+  const win = {
+    innerHeight: 800, scrollY: 0, location: { href: '/clew/' }, CSS: { escape: String },
+    history: { replaceState(next) { this.state = next; } },
+    scrollTo({ top }) { this.scrollY = top; },
+    ResizeObserver: class { constructor(fn) { resize = fn; } observe() {} disconnect() {} },
+    addEventListener() {}, cancelAnimationFrame() {}, clearTimeout() {},
+  };
+  const words = y => ({
+    getClientRects: () => [1],
+    getBoundingClientRect() {
+      const top = y() - win.scrollY;
+      return { top, bottom: top + 120, height: 120 };
+    },
+  });
+  const earlier = words(() => 340), saved = words(() => 500 + extra);
+  const card = (id, node) => ({ dataset: { id }, querySelector: () => node });
+  const bottom = { style: {}, getBoundingClientRect: () => ({ top: 2000 - win.scrollY }) };
+  const elements = {
+    'reading-space': bottom, 'reading-adjust': { style: {} }, 'cover-home': { contains: () => false },
+    reply: { closest: () => null, contains: () => false },
+  };
+  const doc = { defaultView: win, getElementById: id => elements[id], querySelector() {}, addEventListener() {} };
+  bottom.ownerDocument = doc;
+  const visit = new AbortController();
+  const place = readingPlace({ ownerDocument: doc, isConnected: true, childElementCount: 2,
+    children: [card('earlier', earlier), card('saved', saved)],
+    querySelector: selector => selector.includes('"saved"') ? saved : earlier },
+  { instance_id: 'test', actor: 'reader' }, 'harbor', visit.signal, { id: 'saved', top: 220 });
+  const y = () => saved.getBoundingClientRect().top;
+  place.paint(() => {}, true);
+  assert.equal(y(), 220);
+  place.paint(() => { extra += 222; });
+  assert.equal(y(), 220);
+  extra += 157; // A picture above the line finishes loading.
+  resize();
+  assert.equal(y(), 220);
+  place.remember();
+  assert.equal(win.history.state.clew.id, 'saved');
+  win.scrollTo({ top: win.scrollY + 60 });
+  resize();
+  assert.equal(y(), 160);
+  place.paint(() => { extra += 31; });
+  assert.equal(y(), 160);
+  visit.abort();
+});
