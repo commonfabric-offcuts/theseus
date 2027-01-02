@@ -206,7 +206,7 @@ class RecentDoneCase(StackCase):
             changed = self.post("The room is Maple.", actor="owner", reply_to=root)
         with patch("aim_next.conversation._now_ms", return_value=NOW - 3000):
             self.post("Use the stairs.", actor="owner", reply_to=root)
-            self.post("Coffee will be ready.", actor="owner", reply_to=root)
+            last = self.post("Coffee will be ready.", actor="owner", reply_to=root)
         with patch("aim_next.conversation._now_ms", return_value=NOW - 1000):
             question = self.post("Is it ready?", actor="owner", reply_to=root, addressees=["agent-a"], intent="ask")
         before = self.traced_feed(1)
@@ -220,11 +220,14 @@ class RecentDoneCase(StackCase):
         self.assertEqual(edited, self.traced_feed(0))
         cards = {row["id"]: row for row in edited["items"]}
         self.assertEqual(cards[changed]["edit_placement"]["at_ms"], NOW)
-        self.committed(self.command("message.withdraw", target={"message_id": question}))
+        self.assertEqual(cards[changed]["edit_placement"]["position"], [cards[question]["seq"], 1])
+        result = self.committed(self.command("message.withdraw", target={"message_id": question}))
         after = self.traced_feed(1)
         self.assertEqual(after, self.traced_feed(0))
-        self.assertNotIn(question, [r["id"] for r in after["items"]])
-        self.assertIn(changed, [r["id"] for r in after["items"]])
+        # A withdrawn Ask still has a history slot, but no longer anchors the edit.
+        cards = {row["id"]: row for row in after["items"]}
+        self.assertEqual(cards[question]["withdrawal"], result["withdrawal"])
+        self.assertEqual(cards[changed]["edit_placement"]["position"], [cards[last]["seq"], 1])
 
     def test_warm_reply_events_do_not_freeze_attention(self):
         first = self.post("A question", actor="owner")
