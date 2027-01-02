@@ -2918,11 +2918,15 @@ function offerPins(page, signal, session, actions) {
     if (countChanged) entry.textContent = pieces.length ? 'Pinned ' + pieces.length : 'Pinned';
     const previous = new Map(summary?.map(pin => [pinKey(pin), pin]));
     let layout = countChanged;
-    syncPins(list, pieces, (pin, row) => {
+    syncPins(list, pieces, (pin, host) => {
+      let row = host?.firstElementChild;
       if (!row) {
+        host = doc.createElement('div');
         row = doc.createElement('button');
+        host.append(row);
         row.type = 'button';
         row.className = 'pin-row';
+        row.dataset.pin = pinKey(pin);
         row.append(doc.createElement('span'));
       }
       const old = previous.get(pinKey(pin));
@@ -2931,7 +2935,8 @@ function offerPins(page, signal, session, actions) {
         pinHeading(row, row.firstElementChild, pin);
         layout = true;
       }
-      return row;
+      session.statusLine.pin(host, pin);
+      return host;
     });
     // A deleted page is absent from the summary but can be restored
     // under its saved identity. Remember only IDs, for this visit.
@@ -12269,6 +12274,7 @@ function admitOpening(bootstrap, topicId, opening) {
   views.newest = page.newest_seq;
   views.topic = opening.header.topic;
   views.participants = opening.header.participants;
+  views.outcomeTarget = opening.header.outcome_target ?? null;
   return views;
 }
 
@@ -15018,8 +15024,8 @@ function offsetAt(node, at, end, position) {
 // A public Ask on a single Clew card. The visit owns the confirmed Ask,
 // authority and reply writer. This component needs no opening or history read.
 
-const minute = 60_000;
-const day$1 = 24 * 60 * minute;
+const minute$1 = 60_000;
+const day$1 = 24 * 60 * minute$1;
 const staleAsk = new Set(['QUESTION_CHANGED', 'QUESTION_WITHDRAWN', 'QUESTION_CLOSED', 'CHOICE_REVISION_STALE',
   'QUESTION_NOT_WAITING', 'NOT_WAITING', 'REVISION_CONFLICT', 'AUTHORITY_CHANGED', 'AUTHORITY_MISMATCH']);
 const mounted = new WeakMap();
@@ -15239,7 +15245,7 @@ function laterMenu(opener, now, select, signal) {
   const weekday = today.getDay();
   const monday = (8 - weekday) % 7 || 7;
   const presets = [
-    ['In 1 hour', now + 60 * minute, false],
+    ['In 1 hour', now + 60 * minute$1, false],
     [evening ? 'This evening' : 'Tomorrow evening', dayAt(now, evening ? 0 : 1, 18), !evening],
     ['Tomorrow', dayAt(now, 1, 9), true],
     [weekday >= 5 || !weekday ? 'Monday' : 'Next Monday', dayAt(now, monday, 9), true],
@@ -17188,7 +17194,7 @@ function mayAskForUpdate(item, viewer) {
   const author = item?.author_id ?? item?.author;
   return Boolean(item && item.author_kind === 'agent' && typeof author === 'string' && author && author !== viewer);
 }
-const messageTarget = item => ({ type: 'message', id: item.id ?? item.source_ref?.id,
+const messageTarget$1 = item => ({ type: 'message', id: item.id ?? item.source_ref?.id,
   revision: item.revision ?? item.current_revision ?? 1,
   refresh: item.acts?.message_refresh, refresh_revision: item.acts?.message_refresh_revision ?? 0 });
 
@@ -17326,7 +17332,7 @@ const coverTarget = cover => ({ type: 'cover', first: !writtenCover(cover), id: 
 // The panel and its menu share one request, including a send started on
 // another copy. Use the press time until Core supplies the request time.
 function pinUpdateButton(doc, target, isCover, existing, current) {
-  const request = refreshRequest(doc, isCover ? coverTarget(target) : messageTarget(target));
+  const request = refreshRequest(doc, isCover ? coverTarget(target) : messageTarget$1(target));
   if (!request) return null;
   const button = existing ?? doc.createElement('button');
   button.type = 'button';
@@ -17350,6 +17356,152 @@ function pinUpdateButton(doc, target, isCover, existing, current) {
   painters.set(button, draw);
   draw();
   return button;
+}
+
+function messageTarget(item) {
+  if (!item || item.withdrawal || item.removal || item.withheld) return null;
+  return { type: 'message', id: item.id, revision: item.revision,
+    refresh: item.acts?.message_refresh, refresh_revision: item.acts?.message_refresh_revision };
+}
+
+function pinRequest(pin) {
+  if (pin.gone || pin.moved) return null;
+  if (pin.kind === 'picture') return messageTarget(pin.update_message);
+  if (pin.kind === 'message' && pin.sent_ms != null) return { type: 'message', id: pin.id,
+    revision: pin.refresh?.observed_revision, refresh: pin.refresh, refresh_revision: pin.refresh_revision };
+  if (pin.kind === 'cover' || pin.kind === 'dossier') return { type: 'cover', id: pin.root_id,
+    refresh: pin.refresh, refresh_revision: pin.refresh_revision };
+  return null;
+}
+
+// All Clew entry points share the web journal's single flight, persisted
+// envelope and receipt checks. Give it the observed confirmation identity.
+// Clew owns the pending phase because a quiet pending request can be retried.
+function clewRequest(doc, target) {
+  const owner = refreshRequest(doc, { ...target, refresh: { operation_id: target.refresh?.operation_id } });
+  if (!owner) return null;
+  return { send: owner.send, state() {
+    const state = owner.state();
+    return { ...state, pending: state.pending || target.refresh?.state === 'pending' };
+  } };
+}
+
+function openForRefresh({ topic, outcomeTarget }) {
+  return !topic.archived && !topic.replaced_by && outcomeTarget?.word !== 'reached';
+}
+
+function available(person) {
+  return person?.kind === 'agent' && person.enabled && person.receiving !== false && !person.seat_ended;
+}
+
+// Pin summaries carry the refresh revision, not the current cover revision.
+// A Done mark can advance the latter while leaving this exact request quiet.
+function currentCover(target, current, topic) {
+  if (current.topic_id !== topic || current.message_id !== target.id || current.root_id !== target.id ||
+      current.refresh?.request_id !== target.refresh?.request_id || !Number.isSafeInteger(current.cover_revision)) return null;
+  return { ...target, revision: current.cover_revision, refresh: current.refresh, refresh_revision: current.refresh_revision };
+}
+
+function refreshActions(signal, { api, bootstrap }, views, tell, redraw) {
+  const read = async (name, args, background = false) => checkedView(await api.view(name, args, background ?
+    { signal, readClass: 'background', quietBusy: true, retryBusy: false } :
+    { signal, readClass: 'foreground', retryBusy: 'opening', whileBusy: () => !signal.aborted }), bootstrap.instance_id);
+  // The topic header is readable by topic-only participants. They cannot
+  // necessarily read the parent workspace. Outcome closure archives its
+  // topics, and reaching a target is reported separately in that header.
+  const checked = new Map(), covers = new Map(), authors = new Map();
+  async function eligible(ids, cover, background) {
+    const topic_id = views().topic.id;
+    if (cover) {
+      const result = await read('dossier_selection', { topic_id, message_ids: ids }, background);
+      return new Map(result.items.filter(item => result.topic_id === topic_id && item.cover_refresh_eligible)
+        .map(item => [item.message_id, item.cover_revision]));
+    }
+    // A global directory entry doesn't establish the author's topic access.
+    const result = await read('topic_mention_recipients', { topic_id, tokens: ids, excluded: [] }, background);
+    return new Map(result.actors.filter(item => item.kind === 'agent' && item.reachable).map(item => [item.id, true]));
+  }
+  const check = async (batch, cover) => {
+    if (signal.aborted) return;
+    const rows = [...batch.values()];
+    batch.clear();
+    while (!signal.aborted && rows.length) {
+      const group = rows.splice(0, 32);
+      const ids = group.map(entry => entry.id);
+      try {
+        const allowed = await eligible(ids, cover, true);
+        if (signal.aborted) return;
+        for (const entry of group) {
+          entry.allowed = allowed.has(entry.id);
+          entry.until = Date.now() + 60_000;
+        }
+        redraw();
+      } catch {
+        // A failed background check cannot authorize a write. Try on a
+        // later live update or clock tick, never loop on a busy response.
+        for (const entry of group) {
+          entry.allowed = false;
+          entry.until = Date.now() + 5000;
+        }
+        if (!signal.aborted) redraw();
+      }
+    }
+  };
+  const coverKey = request => 'cover:' + request.request_id + ':' + request.state;
+  function permitted(target, person) {
+    const { topic } = views();
+    if (!openForRefresh(views())) return false;
+    const cover = target.type === 'cover';
+    if (!cover && person) return available(person);
+    // An agent outside the active roster can still be the writer. For
+    // covers, Core resolves the writer and any coordinator fallback.
+    const id = cover ? target.id : target.refresh.recipient;
+    const batch = cover ? covers : authors;
+    const key = cover ? coverKey(target.refresh) : 'agent:' + id;
+    const stamp = JSON.stringify([topic.coordinator_id, person?.enabled, person?.receiving, person?.seat_ended]);
+    let entry = checked.get(key);
+    if (entry?.stamp !== stamp || entry.until <= Date.now()) {
+      const allowed = entry?.stamp === stamp && entry.allowed;
+      // Paged menus can await the same batched check as the visible status lines.
+      const ready = batch.values().next().value?.ready ?? Promise.resolve().then(() => check(batch, cover));
+      entry = { id, stamp, allowed, until: Infinity, ready };
+      checked.set(key, entry);
+      batch.set(id, entry);
+    }
+    return entry.allowed;
+  }
+  async function send(doc, target, stillCurrent, reload) {
+    if (!target || signal.aborted) return;
+    try {
+      if (target.type === 'cover' && target.revision == null) {
+        const current = await read('dossier_cover', { message_id: target.id });
+        if (signal.aborted) return;
+        target = currentCover(target, current, views().topic.id);
+        if (!target) return tell('The cover changed. Read the current cover before asking again.');
+      }
+      if (target.refresh) {
+        const cover = target.type === 'cover';
+        const id = cover ? target.id : target.refresh.recipient;
+        const allowed = await eligible([id], cover, false);
+        if (signal.aborted) return;
+        if (!allowed.has(id) || cover && allowed.get(id) !== target.revision) {
+          checked.clear();
+          redraw();
+          return tell('The piece or its writer changed. Please check the latest version.');
+        }
+      }
+      if (reload && !await reload()) return;
+      if (signal.aborted || !openForRefresh(views()) || !stillCurrent(target)) return;
+      const request = clewRequest(doc, target);
+      if (!request) return tell('Read the current revision before asking for an update.');
+      await request.send();
+      const { error } = request.state();
+      if (error && !signal.aborted) tell(error);
+    } catch {
+      if (!signal.aborted) tell('Could not confirm the current request. Please try again.');
+    }
+  }
+  return { permitted, send, coverCheck: request => request && checked.get(coverKey(request))?.ready };
 }
 
 // Scroll only the local cover, never the document underneath it.
@@ -17687,7 +17839,8 @@ function draw(surface, content, cover, credit, request, selected, remember) {
   const button = add(source, 'button', 'cover-refresh');
   const status = add(bar, 'span', 'cover-error');
   status.setAttribute('role', 'status');
-  const paint = () => {
+  const paint = (nextRequest = request) => {
+    request = nextRequest;
     const { pending, busy, error } = request.state();
     button.disabled = pending || busy;
     button.textContent = busy ? 'Requesting…' : pending ? 'Requested' : 'Refresh';
@@ -17700,9 +17853,10 @@ function draw(surface, content, cover, credit, request, selected, remember) {
     paint();
   };
   paint();
+  return paint;
 }
 
-function mountCover(doc, signal, { api, bootstrap, refresh, place }) {
+function mountCover(doc, signal, { api, bootstrap, refresh, place, statusLine }) {
   const surface = doc.getElementById('thread-cover');
   const info = doc.getElementById('thread-info');
   const held = doc.getElementById('held'), title = doc.getElementById('thread-title');
@@ -17726,7 +17880,7 @@ function mountCover(doc, signal, { api, bootstrap, refresh, place }) {
     count.textContent = (Number.isFinite(total) ? Math.max(total, items.length) : items.length + (total === Infinity ? '+' : '')) +
       (latest > 0 ? ', last one ' + spokenTime(latest, 'at') : '');
   }, observe);
-  let active, selected, key;
+  let active, selected, key, statusKey, paintRequest;
   configureCoverRefresh(() => ({ api, bootstrap, changed: () => { if (!signal.aborted) refresh(); } }));
   const header = doc.querySelector('#clew > header');
   const titleRow = doc.getElementById('thread-head');
@@ -17758,8 +17912,10 @@ function mountCover(doc, signal, { api, bootstrap, refresh, place }) {
     const early = top > 0 || phone.matches;
     header.classList.toggle('held-header', !!top);
     header.parentElement.style.setProperty('--held-top', top + 'px');
-    observer = new IntersectionObserver(([entry], source) => {
+    observer = new IntersectionObserver((entries, source) => {
       if (source !== observer || !active) return;
+      // Rapid title crossings can arrive together. The last one wins.
+      const entry = entries.at(-1);
       // On desktop the topic header already covers a partially visible
       // first line. Swap titles at its leading edge without changing flow.
       held.hidden = early ? entry.boundingClientRect.top >= top :
@@ -17804,7 +17960,8 @@ function mountCover(doc, signal, { api, bootstrap, refresh, place }) {
   const clear = () => {
     observer?.disconnect();
     position.inline();
-    active = key = selected = undefined;
+    active = key = selected = statusKey = paintRequest = undefined;
+    statusLine.cover(surface, null, null);
     infoThread = infoNames = infoSizes = undefined;
     held.hidden = surface.hidden = true;
     position.describe();
@@ -17832,12 +17989,28 @@ function mountCover(doc, signal, { api, bootstrap, refresh, place }) {
     infoSizes = sizes;
     if (topic.textContent !== topicTitle) topic.textContent = topicTitle;
     if (name.firstChild.textContent !== thread.title) name.firstChild.textContent = thread.title;
-    const cover = thread.cover;
+    // A request for the first cover can arrive before there's any text.
+    const head = thread.messages[0];
+    const source = head.stack_position?.cover_refresh ? head.stack_position : head.id === active && head.acts;
+    const cover = thread.cover ?? (source?.cover_refresh && {
+      revision: source.cover_revision, refresh: source.cover_refresh, refresh_revision: source.cover_refresh_revision,
+    });
+    const root = cover?.root_id ?? active;
     const credit = cover?.by && nameOf(cover.by);
-    const nextKey = cover && JSON.stringify([cover.revision, cover.refresh_revision, cover.refresh, credit, cover.at_ms,
+    const nextKey = cover && JSON.stringify([root, cover.revision, credit, cover.at_ms,
       cover.stands, cover.birth, cover.sections]);
-    if (nextKey === key) return position.describe();
+    const nextStatus = cover && JSON.stringify([cover.refresh_revision, cover.refresh]);
+    if (nextKey === key && nextStatus === statusKey) return position.describe();
+    statusKey = nextStatus;
+    const request = cover && clewRequest(doc, { type: 'cover', id: root, revision: cover.revision,
+      refresh: cover.refresh, refresh_revision: cover.refresh_revision });
+    if (nextKey === key && paintRequest) {
+      paintRequest(request);
+      statusLine.cover(surface, root, cover);
+      return position.describe();
+    }
     key = nextKey;
+    paintRequest = undefined;
     // Only restore a control from this cover. A live edit must never
     // take focus from the reply, or carry it across a thread change.
     const focus = surface.contains(doc.activeElement) ? doc.activeElement : null;
@@ -17845,16 +18018,15 @@ function mountCover(doc, signal, { api, bootstrap, refresh, place }) {
     const scroll = viewport.scrollTop;
     surface.replaceChildren();
     surface.hidden = true;
-    if (!cover) return position.describe();
-    const content = coverContent(cover);
-    if (!content.kind && !content.done && !content.stands && !content.now && !content.next && !content.tabs.length) {
-      position.describe();
-      return;
+    const content = cover && coverContent(cover);
+    if (content && (content.kind || content.done || content.stands || content.now || content.next || content.tabs.length)) {
+      paintRequest = draw(surface, content, cover, credit, request, selected, key => { selected = key; });
     }
-    const request = refreshRequest(doc, { type: 'cover', id: cover.root_id ?? active, revision: cover.revision,
-      refresh: cover.refresh, refresh_revision: cover.refresh_revision });
-    draw(surface, content, cover, credit, request, selected, key => { selected = key; });
-    surface.hidden = false;
+    statusLine.cover(surface, root, cover, () => {
+      surface.hidden = !surface.childElementCount;
+      position.describe();
+    });
+    surface.hidden = !surface.childElementCount;
     viewport.scrollTop = scroll;
     if (focus) {
       const target = focus.matches('.cover-refresh') ? surface.querySelector('.cover-refresh:enabled')
@@ -19519,7 +19691,7 @@ function menuNote(anchor, point, failed, retry, keepDraft) {
   return note;
 }
 
-const label = (button, text) => {
+const label$1 = (button, text) => {
   button.title = text;
   button.setAttribute('aria-label', text);
 };
@@ -19554,7 +19726,7 @@ function reactionChips(doc, viewer, pending = new Map()) {
       node.textContent = emoji + (group.names.length > 1 ? ' ' + group.names.length : '');
       node.setAttribute('aria-pressed', String(group.mine));
       node.setAttribute('aria-disabled', String(!mayReact(item, viewer) || !!part));
-      label(node, emoji + ' ' + group.names.join(', '));
+      label$1(node, emoji + ' ' + group.names.join(', '));
       if (!node.parentNode) line.append(node);
       old.delete(emoji);
     }
@@ -20153,7 +20325,7 @@ function mountSingleFolds(host, signal, bootstrap, topicId, menus, room, reveale
       row = doc.createElement('button');
       row.type = 'button';
       row.className = 'message-fold';
-      bubble.append(row);
+      bubble.insertBefore(row, bubble.querySelector('.refresh-line'));
     }
     row.dataset.label = fold.label;
     row.setAttribute('aria-label', fold.lines ? 'Open folded message, ' + fold.label : 'Fold');
@@ -20431,12 +20603,15 @@ function mountSingleFolds(host, signal, bootstrap, topicId, menus, room, reveale
           delete card.dataset.foldLines;
           continue;
         }
-        if (!card.querySelector('.message-bubble')) {
-          const bubble = doc.createElement('div'), words = wordsOf(card);
+        let bubble = card.querySelector('.message-bubble');
+        if (!bubble) {
+          const words = wordsOf(card);
+          bubble = doc.createElement('div');
           bubble.className = 'message-bubble';
           words.before(bubble);
           bubble.append(words);
         }
+        room.statusLine.message(bubble, item);
         if (item.id === revealed && !seen.has(card)) light(card);
         apply(card, item, !seen.has(card) || (inView && !inView.has(item.id)), pending);
         if (!card.hidden) seen.add(card);
@@ -21041,6 +21216,172 @@ function mountKeys(page, signal, actions) {
     remember(row);
     remember(next);
   }, { signal });
+}
+
+const minute = 60_000;
+
+function elapsed(ms) {
+  const n = Math.floor(ms / minute);
+  if (n < 1) return 'just now';
+  if (n < 60) return n + ' min';
+  if (n < 1440) return Math.floor(n / 60) + ' hr';
+  return n < 2880 ? '1 day' : Math.floor(n / 1440) + ' days';
+}
+
+// Core alone knows which turn received this exact request. Only the two
+// deadlines can change the displayed phase without a new act.
+function refreshState(request, revision, viewer, now) {
+  if (!request?.recipient || !request.request_id || request.observed_revision !== revision) return null;
+  if (request.state === 'completed' && request.completion === 'unchanged' && now < request.expires_ms) {
+    return { phase: 'up_to_date', at: request.completed_ms, retry: false };
+  }
+  if (request.state !== 'pending' || !Number.isFinite(request.at_ms)) return null;
+  const phase = request.phase === 'updating' ? 'updating' :
+    request.phase === 'quiet' || request.quiet_at_ms != null && now >= request.quiet_at_ms ? 'quiet' : 'asked';
+  return { phase, at: request.at_ms, retry: phase === 'quiet' && viewer !== request.recipient };
+}
+
+function label(name, phase) {
+  if (phase === 'updating') return name + ' is updating this';
+  if (phase === 'quiet') return 'No answer from ' + name + ' yet';
+  if (phase === 'up_to_date') return name + ' checked, nothing to change';
+  return 'Asked ' + name;
+}
+
+// One visit clock for active lines only. Never refetch the piece or replace
+// the words, selection, reply field, or a focused retry to advance the time.
+function refreshLines(signal, session, views, tell) {
+  const { actor } = session.bootstrap;
+  const { permitted, send, coverCheck } = refreshActions(signal, session, views, tell, tick);
+  const personFor = id => views().participants.find(p => actorId(p) === id);
+  const phaseOf = target => refreshState(target.refresh,
+    target.type === 'cover' ? target.refresh?.observed_revision : target.revision, actor, Date.now());
+  const mayRetry = target => phaseOf(target)?.retry && permitted(target, personFor(target.refresh.recipient));
+  function menuTarget(item, choice) {
+    const position = item.stack_position;
+    return choice === 'update' ? messageTarget(item) : { type: 'cover', id: item.id,
+      revision: item.acts?.cover_revision ?? position?.cover_revision,
+      refresh: item.acts?.cover_refresh ?? position?.cover_refresh ?? position?.cover?.refresh,
+      refresh_revision: item.acts?.cover_refresh_revision ?? position?.cover_refresh_revision ?? position?.cover?.refresh_revision };
+  }
+  function canAsk(item, choice) {
+    const target = menuTarget(item, choice);
+    if (!target || !openForRefresh(views())) return false;
+    const request = target.refresh;
+    if (!request) return true;
+    if (request.state === 'pending') return mayRetry(target);
+    if (phaseOf(target)?.phase !== 'up_to_date') return true;
+    return request.recipient !== actor && permitted(target, personFor(request.recipient));
+  }
+  const lines = new Map();
+  let timer, due = Infinity;
+  function tick() {
+    clearTimeout(timer);
+    due = Infinity;
+    for (const [host, row] of lines) {
+      if (!host.isConnected || row.line.parentNode !== host) lines.delete(host);
+      else draw(host, row.target, row.onExpire, true);
+    }
+  }
+  signal.addEventListener('abort', () => { clearTimeout(timer); lines.clear(); }, { once: true });
+  function draw(host, target, onExpire, ticking = false) {
+    const { id, refresh: request } = target ?? {};
+    const old = lines.get(host);
+    if (signal.aborted || !old && !request) return;
+    const now = Date.now();
+    const state = id && phaseOf(target);
+    if (!state) {
+      if (old) {
+        lines.delete(host);
+        old.line.remove();
+        host.classList.remove('has-refresh');
+        if (ticking) onExpire?.();
+      }
+      return;
+    }
+    const { phase, at } = state;
+    const who = request.recipient, person = personFor(who);
+    const allowed = (state.retry || phase === 'up_to_date') && who !== actor && permitted(target, person);
+    const retry = state.retry && allowed;
+    const name = person ? actorName(person) : nameForId(who);
+    let row = old;
+    if (!row || row.line.parentNode !== host || row.phase !== phase || row.name !== name ||
+        row.target.refresh.request_id !== request.request_id || row.target.id !== id || row.retry !== retry) {
+      const doc = host.ownerDocument;
+      const line = doc.createElement('div'), face = doc.createElement('span');
+      const words = doc.createElement('span'), stamp = doc.createElement('time');
+      line.className = 'refresh-line';
+      line.dataset.phase = phase;
+      face.className = 'message-face';
+      face.dataset.tone = faceTone(who);
+      face.setAttribute('aria-hidden', 'true');
+      face.textContent = initials(name);
+      words.textContent = label(name, phase);
+      words.setAttribute('role', 'status');
+      line.append(face, words);
+      if (retry) {
+        const button = doc.createElement('button');
+        button.type = 'button';
+        button.textContent = 'Ask again';
+        button.onclick = async () => {
+          button.disabled = true;
+          try {
+            await send(doc, row.target, current => button.isConnected && !button.closest('[hidden], [inert]') &&
+              current.refresh.request_id === row.target.refresh.request_id &&
+              current.refresh_revision === row.target.refresh_revision &&
+              (row.target.revision == null || current.revision === row.target.revision) && mayRetry(current));
+          }
+          finally { button.disabled = false; }
+        };
+        line.append(button);
+      }
+      stamp.dateTime = new Date(at).toISOString();
+      stamp.title = new Date(at).toLocaleString();
+      line.append(stamp);
+      if (old?.line.parentNode === host) old.line.replaceWith(line);
+      else host.append(line);
+      host.classList.add('has-refresh');
+      row = { line, stamp, phase, name, retry };
+      lines.set(host, row);
+    }
+    row.target = target;
+    row.onExpire = onExpire;
+    const words = elapsed(now - at);
+    if (row.stamp.textContent !== words) row.stamp.textContent = words;
+    const next = Math.min(now + minute - Math.max(0, now - at) % minute,
+      phase === 'asked' ? request.quiet_at_ms ?? Infinity : phase === 'up_to_date' ? request.expires_ms : Infinity);
+    if (next < due) {
+      clearTimeout(timer);
+      due = next;
+      timer = setTimeout(tick, next - now);
+    }
+  }
+  return {
+    message: (host, item) => draw(host, item.acts?.message_refresh && messageTarget(item)),
+    cover: (host, id, cover, expired) => draw(host, cover && { ...cover, type: 'cover', id }, expired),
+    pin: (host, pin) => draw(host, pinRequest(pin)),
+    canAsk,
+    prepareCoverMenu(item) {
+      if (!canAsk(item, 'cover')) return coverCheck(menuTarget(item, 'cover').refresh);
+    },
+    recheck() { if (lines.size) tick(); },
+    menu(doc, item, choice, latest, reload) {
+      if (!canAsk(item, choice)) return;
+      const target = menuTarget(item, choice);
+      // A live completion does not have to change the words. Check both
+      // the menu's original request and its revision after the access read.
+      const current = () => {
+        const next = latest();
+        if (!next) return false;
+        const candidate = menuTarget(next, choice);
+        return candidate?.id === target.id && candidate.revision === target.revision &&
+          candidate.refresh_revision === target.refresh_revision &&
+          candidate.refresh?.request_id === target.refresh?.request_id && candidate.refresh?.state === target.refresh?.state &&
+          canAsk(next, choice);
+      };
+      if (current()) return send(doc, target, current, reload);
+    },
+  };
 }
 
 // Core resolves over the topic and the outcome, without the writer. A
@@ -23531,14 +23872,17 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed, sent
     message: actor => writer?.message(actor), navigate: href => navigate(href),
     restoreCards: returning?.piece.name === 'Team cards' && history.state?.clewTeam,
   });
-  const paint = mountCards(messages, signal, { ...session, refresh, place, topicOnly, closed, threadRows,
+  const statusLine = refreshLines(signal, session, () => room.views, words => {
+    if (!signal.aborted) status.textContent = words;
+  });
+  const paint = mountCards(messages, signal, { ...session, statusLine, refresh, place, topicOnly, closed, threadRows,
     checkHands: () => read(true).catch(failed),
     away: (topic, root) => session.windows?.away(topic, root) }, outline.refresh, {
     signal, refresh, refreshSaved, place, openReply: (id, done) => writer.answer(id, done),
     revealMoved: id => fold.reveal(id),
     confirmEdit: source => paging.confirmEdit(source),
   });
-  const room = { ...session, topicId, refresh, refreshSaved, signal, place, more: menus.more,
+  const room = { ...session, statusLine, topicId, refresh, refreshSaved, signal, place, more: menus.more,
     quote: (item, excerpt) => writer?.quote(item, excerpt),
     messages: () => currentMessages, handoff: () => writer?.handoff(), get primary() { return writer?.primary(); } };
   const fold = mountFolds(messages, signal, room, topicId, place, menus, searchTarget);
@@ -23578,7 +23922,7 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed, sent
     knowledge?.topic(views.topic);
     pins?.updateTopic();
     if (initial) get('new-thread').hidden = Boolean(session.windowView || views.topic.archived || views.topic.replaced_by);
-    if (initial && !session.windowView) pins = offerPins(page, signal, session, {
+    if (initial && !session.windowView) pins = offerPins(page, signal, { ...session, statusLine }, {
       topicId, workspaceId: views.topic.workspace_id, place, mountPhoneNav, cancelPendingSearch, dismissMenus,
       navigate(topic, message) {
         const destination = new URL('/clew/', location.href);
@@ -23588,6 +23932,7 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed, sent
       },
     });
     room.views = views;
+    if (!initial) statusLine.recheck();
     room.commit = opening.commit;
     currentMessages = forYouMessages = views.messages;
     // Remove the empty-page notice before paging anchors the first card.
@@ -23997,4 +24342,4 @@ else connect({ timing: cold, token: document.querySelector('meta[name="aim-next-
   navigate(undefined, { transfer: session.windowView?.ticket });
 }).catch(expired);
 
-export { hasMessageActions as $, pinUpdateButton as A, glyph as B, tableSourceSpan as C, drawnText as D, drawnRevision as E, passageSpans as F, drawnDisplayRules as G, rangeOf as H, listItemSourceSpan as I, sourcePosition as J, copyDrawnPassage as K, attemptOf as L, mayReact as M, reactionChips as N, label as O, pieceFailed as P, rails as Q, reactionsOf as R, thumbed as S, orderOf as T, arrangeItems as U, moved as V, toSave as W, same$1 as X, rememberReturn as Y, openWindow as Z, pendingReturn as _, askWords as a, threadId as a0, pagedThreads as a1, readFailure as a2, menuRouteHash as a3, dossierMenuRoute as a4, dayStart as a5, nextDayStart as a6, spokenTime as a7, imageTypes as a8, fileAttachmentType as a9, cells as aA, paintEdges as aB, inheritSourceSpan as aC, markSourceDecoration as aD, caretPosition as aE, rejectedPaste as aF, WRITING_FIELDS as aG, RecoveryJournal as aH, imageBarrier as aI, editorKey as aJ, restoreEditor as aK, Editor as aL, EditorSession as aM, Uploads as aN, WaitingWrites as aO, isBusy as aP, SharedReadTiming as aQ, unconfirmed as aR, timingCall as aS, pngPicture as aT, shownSize as aU, fileSize as aV, fileGlyph as aW, afterPaint as aX, RuntimeAuthority as aY, actorId as aZ, nameForId as a_, fileDigest as aa, shownTime as ab, writtenLink as ac, actorName as ad, mountMentions as ae, messagePreview as af, watchDays as ag, initials as ah, faceTone as ai, actorChoice as aj, drawWords as ak, quoteText as al, mountReply as am, fenceOpen as an, fenceEnd as ao, opaquePersonId as ap, paintActorChoice as aq, appendOutside as ar, markSeatEnded as as, sourceSpan as at, atomicLinkSpan as au, inlineSpanAt as av, listIndentColumns as aw, hasBlockMarker as ax, parseBlocks as ay, caretRangeOf as az, mountAsk as b, laterMenu as c, checkedView as d, editMark as e, formatWords as f, routeHref as g, linkNode as h, inlineWords as i, literalTextAt as j, mayAskForUpdate as k, listLineParts as l, messageDetails as m, editCaption as n, markTableCells as o, handOffLinks as p, quoteLinePrefix as q, reloader as r, formatNodes as s, timeNode as t, literalHTMLNodes as u, sliceFormattedText as v, pinKey as w, syncPins as x, pinAttempt as y, pinHeading as z };
+export { hasMessageActions as $, pinUpdateButton as A, glyph as B, tableSourceSpan as C, drawnText as D, drawnRevision as E, passageSpans as F, drawnDisplayRules as G, rangeOf as H, listItemSourceSpan as I, sourcePosition as J, copyDrawnPassage as K, attemptOf as L, mayReact as M, reactionChips as N, label$1 as O, pieceFailed as P, rails as Q, reactionsOf as R, thumbed as S, orderOf as T, arrangeItems as U, moved as V, toSave as W, same$1 as X, rememberReturn as Y, openWindow as Z, pendingReturn as _, askWords as a, threadId as a0, pagedThreads as a1, readFailure as a2, menuRouteHash as a3, dossierMenuRoute as a4, dayStart as a5, nextDayStart as a6, spokenTime as a7, imageTypes as a8, fileAttachmentType as a9, cells as aA, paintEdges as aB, inheritSourceSpan as aC, markSourceDecoration as aD, caretPosition as aE, rejectedPaste as aF, WRITING_FIELDS as aG, RecoveryJournal as aH, imageBarrier as aI, editorKey as aJ, restoreEditor as aK, Editor as aL, EditorSession as aM, Uploads as aN, WaitingWrites as aO, isBusy as aP, SharedReadTiming as aQ, unconfirmed as aR, timingCall as aS, pngPicture as aT, shownSize as aU, fileSize as aV, fileGlyph as aW, afterPaint as aX, RuntimeAuthority as aY, actorId as aZ, nameForId as a_, fileDigest as aa, shownTime as ab, writtenLink as ac, actorName as ad, mountMentions as ae, messagePreview as af, watchDays as ag, initials as ah, faceTone as ai, actorChoice as aj, drawWords as ak, quoteText as al, mountReply as am, fenceOpen as an, fenceEnd as ao, opaquePersonId as ap, paintActorChoice as aq, appendOutside as ar, markSeatEnded as as, sourceSpan as at, atomicLinkSpan as au, inlineSpanAt as av, listIndentColumns as aw, hasBlockMarker as ax, parseBlocks as ay, caretRangeOf as az, mountAsk as b, laterMenu as c, checkedView as d, editMark as e, formatWords as f, routeHref as g, linkNode as h, inlineWords as i, literalTextAt as j, mayAskForUpdate as k, listLineParts as l, messageDetails as m, editCaption as n, markTableCells as o, handOffLinks as p, quoteLinePrefix as q, reloader as r, formatNodes as s, timeNode as t, literalHTMLNodes as u, sliceFormattedText as v, pinKey as w, syncPins as x, pinAttempt as y, pinHeading as z };

@@ -25,6 +25,7 @@ import { knowledgePage } from './knowledge-load.mjs';
 import { teamPage } from './team-load.mjs';
 import { mountKeys } from './keys.mjs';
 import { mountCards } from './cards.mjs';
+import { refreshLines } from './refresh-status.mjs';
 import { mountReply, replyTarget } from './reply.mjs';
 import { pendingReturn } from './window-return.mjs';
 import { mountWriting, writingJournal, closeWriting } from './new-thread.mjs';
@@ -436,14 +437,17 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed, sent
     message: actor => writer?.message(actor), navigate: href => navigate(href),
     restoreCards: returning?.piece.name === 'Team cards' && history.state?.clewTeam,
   });
-  const paint = mountCards(messages, signal, { ...session, refresh, place, topicOnly, closed, threadRows,
+  const statusLine = refreshLines(signal, session, () => room.views, words => {
+    if (!signal.aborted) status.textContent = words;
+  });
+  const paint = mountCards(messages, signal, { ...session, statusLine, refresh, place, topicOnly, closed, threadRows,
     checkHands: () => read(true).catch(failed),
     away: (topic, root) => session.windows?.away(topic, root) }, outline.refresh, {
     signal, refresh, refreshSaved, place, openReply: (id, done) => writer.answer(id, done),
     revealMoved: id => fold.reveal(id),
     confirmEdit: source => paging.confirmEdit(source),
   });
-  const room = { ...session, topicId, refresh, refreshSaved, signal, place, more: menus.more,
+  const room = { ...session, statusLine, topicId, refresh, refreshSaved, signal, place, more: menus.more,
     quote: (item, excerpt) => writer?.quote(item, excerpt),
     messages: () => currentMessages, handoff: () => writer?.handoff(), get primary() { return writer?.primary(); } };
   const fold = mountFolds(messages, signal, room, topicId, place, menus, searchTarget);
@@ -483,7 +487,7 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed, sent
     knowledge?.topic(views.topic);
     pins?.updateTopic();
     if (initial) get('new-thread').hidden = Boolean(session.windowView || views.topic.archived || views.topic.replaced_by);
-    if (initial && !session.windowView) pins = offerPins(page, signal, session, {
+    if (initial && !session.windowView) pins = offerPins(page, signal, { ...session, statusLine }, {
       topicId, workspaceId: views.topic.workspace_id, place, mountPhoneNav, cancelPendingSearch, dismissMenus,
       navigate(topic, message) {
         const destination = new URL('/clew/', location.href);
@@ -493,6 +497,7 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed, sent
       },
     });
     room.views = views;
+    if (!initial) statusLine.recheck();
     room.commit = opening.commit;
     currentMessages = forYouMessages = views.messages;
     // Remove the empty-page notice before paging anchors the first card.

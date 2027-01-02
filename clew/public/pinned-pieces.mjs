@@ -1409,7 +1409,7 @@ async function pinContent({ doc, pin, topicId, workspaceId, session, read, alive
 function contentKey(pin) {
   return JSON.stringify([pin.root_id, pin.revision, pin.edited_ms, pin.sent_ms, pin.title,
     pin.link_seq, pin.url, pin.gone, pin.moved, pin.destination, pin.agent_writer,
-    pin.attachment, pin.latest_attachment, pin.update_message]);
+    pin.attachment, pin.latest_attachment, pin.update_message?.id, pin.update_message?.revision]);
 }
 const wikiHits = new Set(['pin_workspace', 'knowledge_page', 'linked_knowledge']);
 function recheck(kind, hits) {
@@ -1573,14 +1573,15 @@ function mountPins({ page, entry, tabs, signal, session, topicId, workspaceId, p
     details.hidden = true;
     title.setAttribute('aria-expanded', 'false');
     node.append(details, controls);
-    let request, pending, dispose, frameWatcher, reveal, version, latest = pin, retry = false;
+    let request, pending, updateTarget, dispose, frameWatcher, reveal, version, latest = pin, retry = false;
     let hasFiles = false, checkAfterRead = false;
     const cardStatus = make('p', 'pins-status');
     cardStatus.setAttribute('role', 'status');
     node.append(cardStatus);
+    session.statusLine.pin(node, pin);
     function releaseBody() {
       request?.abort();
-      request = null;
+      request = updateTarget = null;
       frameWatcher?.disconnect();
       cancelAnimationFrame(reveal);
       delete details.dataset.loadingFrame;
@@ -1603,9 +1604,26 @@ function mountPins({ page, entry, tabs, signal, session, topicId, workspaceId, p
       if (pin !== latest) updateHeading();
       controls.querySelector('.topic-pin-update')?.remove();
     }
+    // A refresh is independent of the pinned body's revision. Keep the
+    // ordinary control current without remounting a file or losing focus.
+    function updateControl() {
+      const old = controls.querySelector('.topic-pin-update');
+      if (!updateTarget || latest.refresh?.state === 'pending' ||
+          latest.update_message?.acts?.message_refresh?.state === 'pending') return old?.remove();
+      const { refresh, refresh_revision } = latest;
+      const cover = latest.kind === 'cover';
+      const target = latest.kind === 'picture' ? latest.update_message :
+        cover ? { ...updateTarget, refresh, refresh_revision } :
+          { ...updateTarget, acts: { message_refresh: refresh, message_refresh_revision: refresh_revision } };
+      const button = pinUpdateButton(doc, target, cover, old, () => live() && node.isConnected && !!request);
+      if (!button) old?.remove();
+      else if (!old) controls.prepend(button);
+    }
     function patch(next, hits) {
+      session.statusLine.pin(node, next);
       const changed = contentKey(latest) !== contentKey(next);
       latest = next;
+      if (!changed && updateTarget) updateControl();
       // A carrier change names the topic, not the affected file. A reload
       // may skip that event. Compare only cached messages carrying files.
       const files = (next.kind === 'message' || next.kind === 'dossier') &&
@@ -1689,10 +1707,8 @@ function mountPins({ page, entry, tabs, signal, session, topicId, workspaceId, p
           frameWatcher.observe(details, { subtree: true, childList: true, attributes: true, attributeFilter: ['style'] });
           finish();
         }
-        const old = controls.querySelector('.topic-pin-update');
-        const update = piece.update && pinUpdateButton(doc, piece.update, pin.kind === 'cover', old, active);
-        if (!update) old?.remove();
-        else if (!old) controls.prepend(update);
+        updateTarget = piece.update;
+        updateControl();
         if (restore) restore();
       } catch (error) {
         if (active()) {

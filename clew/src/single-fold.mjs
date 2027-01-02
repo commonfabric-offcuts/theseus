@@ -75,7 +75,7 @@ export function mountSingleFolds(host, signal, bootstrap, topicId, menus, room, 
       row = doc.createElement('button');
       row.type = 'button';
       row.className = 'message-fold';
-      bubble.append(row);
+      bubble.insertBefore(row, bubble.querySelector('.refresh-line'));
     }
     row.dataset.label = fold.label;
     row.setAttribute('aria-label', fold.lines ? 'Open folded message, ' + fold.label : 'Fold');
@@ -353,12 +353,15 @@ export function mountSingleFolds(host, signal, bootstrap, topicId, menus, room, 
           delete card.dataset.foldLines;
           continue;
         }
-        if (!card.querySelector('.message-bubble')) {
-          const bubble = doc.createElement('div'), words = wordsOf(card);
+        let bubble = card.querySelector('.message-bubble');
+        if (!bubble) {
+          const words = wordsOf(card);
+          bubble = doc.createElement('div');
           bubble.className = 'message-bubble';
           words.before(bubble);
           bubble.append(words);
         }
+        room.statusLine.message(bubble, item);
         if (item.id === revealed && !seen.has(card)) light(card);
         apply(card, item, !seen.has(card) || (inView && !inView.has(item.id)), pending);
         if (!card.hidden) seen.add(card);

@@ -2679,8 +2679,6 @@ function menuActions({ bootstrap, api }, signal, current, tell, refresh, list, a
     return apply(key, id, async () => {
       switch (key) {
         case 'star': return command('message.star', target, { starred: !acts.starred }, { star_revision: acts.star_revision });
-        case 'update': return command('message.refresh', target, {}, { message_revision: item.revision });
-        case 'cover': return command('stack.cover_refresh', target, {}, { cover_revision: acts.cover_revision });
         case 'unread': {
           const page = await read('editor_state', { topic_id, source_ref: { kind: 'message', id }, limit: 1, unsent: true });
           if (!same(page.source_ref, { kind: 'message', id }) || !same(page.destination, { topic_id }) ||
@@ -3255,6 +3253,7 @@ function mountThreadRename(page, signal, { api, bootstrap }, current, find, refr
   return { begin, update };
 }
 
+const again = request => request?.completion === 'unchanged' && request.expires_ms > Date.now();
 const option = (key, text, shortcut) => ({ key, text, shortcut });
 const row = (label, ...options) => ({ label, options });
 function filingRoot(item, messages, actorKind) {
@@ -3271,7 +3270,7 @@ function filed(item) {
     { words: 'Already archived', label: 'Bring back' };
 }
 
-function choices(item, card, root, actor, inReader) {
+function choices(item, card, root, actor, inReader, canAsk) {
   const link = option('link', 'Copy link'), file = root && option('wiki', 'File to wiki…', '⌥K');
   const where = [option('tab', 'Tab')];
   if (!window.matchMedia('(max-width: 760px)').matches && !document.getElementById('clew').hasAttribute('data-thread-window')) {
@@ -3282,7 +3281,7 @@ function choices(item, card, root, actor, inReader) {
     return [
       [option('star', item.acts?.starred ? 'Unstar' : 'Star'),
         !item.whisper && option('reply', 'Reply', 'R'),
-        other && item.author_kind === 'agent' && option('update', 'Ask for update'),
+        other && item.author_kind === 'agent' && canAsk && option('update', again(item.acts?.message_refresh) ? 'Ask again' : 'Ask for update'),
         other && option('unread', 'Mark unread'),
         !inReader && option('fold', card.dataset.foldLines ? 'Open message' : 'Fold', 'X')],
       [!item.whisper && row('Quote in', option('Start a new dossier', 'This topic'), option('Start a topic from this', 'New topic')),
@@ -3293,8 +3292,9 @@ function choices(item, card, root, actor, inReader) {
   const state = filed(item);
   const filing = state ? [option('reopen', state.label)] :
     [option('mark-done', 'Mark done', '⇧⌘→'), option('aside', 'Archive', '⌃⌘→')];
+  const refresh = item.acts?.cover_refresh ?? item.stack_position?.cover_refresh ?? item.stack_position?.cover?.refresh;
   const more = [
-    [option('cover', 'Refresh the cover'), file],
+    [canAsk && option('cover', again(refresh) ? 'Ask again' : 'Refresh the cover'), file],
     [(item.stack_position?.can_move || item.dossier?.can_move) && !item.whisper && row('Move to', option('Move dossier to a new topic', 'New topic…'), option('Move to topic…', 'Another…')),
       row('Join', option('join-up', 'Above'), option('join-down', 'Below')),
       row('Move', option('move-up', 'Up'), option('move-down', 'Down'))],
@@ -3499,7 +3499,12 @@ function mountMenus(page, signal, session, { reply, refresh, list, room, life, n
         open({ target: rail, type, clientX, clientY, preventDefault() {} }, key, null, opener);
       }, { point, retryable: !key, retried: event.retried, expires: event.expires,
         keyboard: type === 'keydown' ? rail : null,
-        read: until => actions.read('topic_messages', { topic_id: topicId, message_ids: [id] }, until) });
+        read: async until => {
+          const answer = await actions.read('topic_messages', { topic_id: topicId, message_ids: [id] }, until);
+          const opener = checkedOpener(answer, topicId, row);
+          if (!key && opener && !until.aborted) await room().statusLine.prepareCoverMenu(opener);
+          return answer;
+        } });
     }
     if (!topic && (!hasMessageActions(item) || item.topic_id !== page.dataset.topic)) {
       if (rail) {
@@ -3533,6 +3538,18 @@ function mountMenus(page, signal, session, { reply, refresh, list, room, life, n
       if (choice === 'reply') return reply(id);
       if (choice === 'fold') return tools.toggle(card);
       if (choice === 'reader') return tools.openReader(card);
+      if (choice === 'update' || choice === 'cover') {
+        // A paged opener isn't in the live message map. After permission
+        // returns, read its act again even if the rail is unchanged.
+        let latest = fetched;
+        const reload = fetched && (async () => {
+          if (!valid()) return false;
+          const answer = await actions.read('topic_messages', { topic_id: item.topic_id, message_ids: [id] }, signal);
+          latest = checkedOpener(answer, item.topic_id, row);
+          return sameMessage(item, latest);
+        });
+        return room().statusLine.menu(doc, item, choice, () => valid() && (fetched ? latest : messages.get(id)), reload);
+      }
       if (choice === 'wiki') return file(root, anchor, fetched ? valid : undefined);
       const address = new URLSearchParams({ topic: item.topic_id, message: id });
       if (choice === 'rename') {
@@ -3562,7 +3579,8 @@ function mountMenus(page, signal, session, { reply, refresh, list, room, life, n
         key, label: label.replace('Mark Done', 'Mark done').replace('Copy Link', 'Copy link').replace('Back to Active', 'Back to active'),
       }));
     const groups = topic ? [topicChoices(topic, true).map(t => ({ ...option(t.key, t.label),
-      disabled: !['settings', 'copy'].includes(t.key) }))] : choices(item, card, root, bootstrap.actor, Boolean(dialog));
+      disabled: !['settings', 'copy'].includes(t.key) }))] : choices(item, card, root, bootstrap.actor, Boolean(dialog),
+        room().statusLine.canAsk(item, card ? 'update' : 'cover'));
     if (!groups[0].length) return;
     event.preventDefault();
     menu?.close();

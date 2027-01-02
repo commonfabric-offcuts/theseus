@@ -581,10 +581,10 @@ html { overflow-anchor: none; }
   box-shadow: none;
   border-radius: var(--bubble-radius) var(--bubble-radius) 0 0;
 }
-.lit .message-bubble.with-fold { outline: 1px solid var(--struct); }
-.message-card.lit .message-bubble.with-fold > .message-words { outline: none; }
-.message-card[data-id]:focus-visible .message-bubble.with-fold { outline: 2px solid var(--ink); outline-offset: 2px; }
-.message-card[data-id]:focus-visible .message-bubble.with-fold > .message-words { outline: none; }
+.lit .message-bubble:is(.with-fold, .has-refresh) { outline: 1px solid var(--struct); }
+.message-card.lit .message-bubble:is(.with-fold, .has-refresh) > .message-words { outline: none; }
+.message-card[data-id]:focus-visible .message-bubble:is(.with-fold, .has-refresh) { outline: 2px solid var(--ink); outline-offset: 2px; }
+.message-card[data-id]:focus-visible .message-bubble:is(.with-fold, .has-refresh) > .message-words { outline: none; }
 .message-card[data-fold-lines] .message-words :is(.message-picture, .md-image, .message-file, .message-answered-in, .message-subject),
 .message-words.measuring-fold :is(.message-picture[data-picture], .message-file, .message-answered-in, .message-subject, .message-more) { display: none; }
 /* Exclude spacing from the natural line count, preserving text widths. */
@@ -1066,3 +1066,79 @@ html { overflow-anchor: none; }
 #next-for-you strong { color: var(--read); font-size: 13.5px; font-weight: 500; }
 #next-for-you span { grid-column: 1; font-weight: 650; }
 #next-for-you a { grid-area: 1 / 2 / 3; display: flex; min-height: 44px; align-items: center; }
+
+/* A refresh extends the piece below its words, outside the fold and quote maps. */
+.refresh-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-block-start: 9px;
+  margin-block-start: 10px;
+  border-block-start: 1px solid var(--hair);
+  color: var(--read);
+  font: 400 14px/19px var(--type);
+  overflow-wrap: anywhere;
+  user-select: none;
+}
+.refresh-line .message-face {
+  width: 18px;
+  height: 18px;
+  line-height: 18px;
+  opacity: .65;
+}
+.refresh-line[data-phase=updating] { color: var(--ink); }
+.refresh-line[data-phase=updating] .message-face {
+  opacity: 1;
+  outline: 1.5px solid var(--struct);
+  outline-offset: 2px;
+}
+@keyframes refresh-breathe {
+  50% { outline-color: color-mix(in srgb, var(--struct), transparent 65%); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .refresh-line[data-phase=updating] .message-face { animation: refresh-breathe 3s ease-in-out infinite; }
+}
+.refresh-line time {
+  flex: none;
+  color: var(--read);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  margin-inline-start: auto;
+}
+.refresh-line button {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-weight: 650;
+  white-space: nowrap;
+  min-height: 32px;
+}
+.refresh-line button:hover { text-decoration: underline; }
+@media (max-width: 760px) {
+  .refresh-line button { min-height: 44px; }
+}
+.message-bubble.has-refresh {
+  background: var(--peer);
+  border-radius: var(--bubble-radius);
+  min-width: min(364px, var(--bubble-width));
+}
+.own .message-bubble.has-refresh { background: var(--own); }
+.message-bubble.has-refresh > .message-words { background: none; box-shadow: none; }
+.message-bubble > .refresh-line {
+  margin: 0 var(--bubble-inset);
+  padding-bottom: 10px;
+}
+#pins-list .refresh-line { padding: 0 0 6px; margin: 0; border: 0; font-size: 13px; gap: 6px; }
+#pins-list .refresh-line span { display: block; overflow: visible; }
+#pins-list .refresh-line button { color: var(--ink); min-height: 32px; }
+#pins-list .refresh-line[data-phase=quiet] {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  row-gap: 0;
+}
+#pins-list .refresh-line time { grid-column: 3; grid-row: 1; }
+#pins-list .refresh-line button { grid-column: 2; justify-self: start; }
+#thread-cover.has-refresh .cover-refresh:disabled { visibility: hidden; }
+.pins-card.has-refresh .topic-pin-update:disabled { display: none; }
