@@ -124,8 +124,9 @@ async function check(browser, origin, width) {
       console.log(JSON.stringify({ engine, width, path, reads }));
       assert.deepEqual(reads, path === '/clew/' ? ['workspaces', 'workspace+actor'] : ['workspaces']);
       if (path === '/clew/') {
-        // Releasing Live refreshes the count. Match the new request so a late
-        // cold response cannot let the next navigation cancel the refresh.
+        // The outcome name can appear before the first count starts. Let it
+        // paint before matching the refresh triggered by releasing Live.
+        await page.waitForFunction(() => document.getElementById('for-you-waiting').textContent.trim() === '1');
         const [count] = await Promise.all([
           page.waitForRequest(r => r.url() === origin + '/api/view' && r.postDataJSON().name === 'for_you'),
           page.evaluate(() => window.resumeLive()),
