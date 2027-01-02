@@ -63,9 +63,38 @@ Each people stream checks the session and reads the person's key in the same
 snapshot on every wake. Sign-out, passkey revocation, switch-off and expiry
 end that stream. A busy database or authority pauses sending until the next
 check succeeds. A stream's own traffic does not extend its idle lifetime.
-The stream names no records: the page reads the open topic's changes through
-the usual views, and what is red is what every page may read already, so the
-stream adds no new way to see anything.
+
+On a commit, four sessions at a time normally start their checks so they
+can reuse warm database connections. After 100 ms a waiting session checks
+directly, even if earlier checks are still running. This wait holds no
+database connection and takes no foreground sign-in slot.
+
+A commit can also carry an optional hint about which views to read again.
+For example, a message in one readable topic can produce
+`"changed":{"from":32,"topic_ids":["t-1"],"outcome":false,"directory":false,"reader":false}`
+on commit 33. The page must have applied commit 32 on this connection to use
+the hint. The three flags cover changes to readable outcomes, the directory,
+and personal records such as pins or a loss of access. Topic IDs are distinct.
+They carry no words or counts and grant no permission. The page still reads
+records through the usual authorized views.
+
+An outcome role change also sets the outcome flag for guests who can open
+a topic there. Their topic already shows who organises it. Team-only changes
+such as a new folder do not set that flag for guests.
+
+An absent `changed` means to refresh as before. It is different from an empty
+list with all flags false. The first frame on every connection, a missed save,
+more than 128 change rows, an unknown change, a content advance without rows
+or a session read ahead of the feed omits the hint. Core checks topic access
+at the announced commit. A private change cannot name a topic to a bystander,
+even when a whisper also advances a shared topic version. Older pages ignore
+the extra field.
+
+Runner turns can change a topic's position without writing a topic change
+row. A turn saved alone omits the hint. If the same save posts a Health
+notice, the hint can name the notice alone. The next full read corrects
+the order of the topic list.
+
 A last message `{"end": reason}`, followed by a close, says the server stopped
 (`stopped`), the database or authority anchor moved (`database_moved`,
 `binding_changed`), or the commit number could not be read (`unconfirmed`). The

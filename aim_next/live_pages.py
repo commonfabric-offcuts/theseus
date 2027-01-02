@@ -1,7 +1,8 @@
-"""Share the server's live page totals with Health readers in other processes."""
+"""Live page signals and the server's page totals for Health."""
 from __future__ import annotations
 
 from datetime import date
+import json
 import os
 from pathlib import Path
 import threading
@@ -10,6 +11,30 @@ from .database_contention import _read_json, _replace_json
 
 
 LIVE_PAGE_LIMIT = 40
+
+
+class PageSignal:
+    """One authorized snapshot. Tabs can share bytes, but may need different frames."""
+
+    def __init__(self, seq, light, outcomes, versions, attention, changed):
+        self.message = {"seq": seq, "outcomes": outcomes}
+        if attention is not None:
+            self.message['attention'] = attention
+        if light is not None:
+            # Explicit null distinguishes no notice from an older feed.
+            self.message['health'] = {"release": None, **light}
+        if versions is not None:
+            self.message['browser_versions'] = versions
+        self.changed = changed
+        self.encoded = {}
+
+    def payload(self, sent):
+        scoped = self.changed is not None and sent is not None and sent == self.changed['from']
+        if scoped not in self.encoded:
+            # Use a copy so a concurrent first frame cannot pick up changed.
+            message = dict(self.message, changed=self.changed) if scoped else self.message
+            self.encoded[scoped] = json.dumps(message, separators=(",", ":")).encode("ascii")
+        return self.encoded[scoped]
 
 
 def today():

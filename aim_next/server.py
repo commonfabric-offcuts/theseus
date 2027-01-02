@@ -1460,7 +1460,7 @@ class Handler(BaseHTTPRequestHandler):
             commit_wake = False
             expires = self.person_request.expires_ms if self.person_request is not None else None
             while True:
-                seq, light, outcomes, browser_versions, attention, ended = feed.commit_snapshot()
+                seq, changes, signal, ended = feed.commit_snapshot()
                 wait = None
                 retrying = False
                 if self.person_request is not None:
@@ -1472,7 +1472,7 @@ class Handler(BaseHTTPRequestHandler):
                         if person_store is None:
                             person_store = self.server.store_factory()
                         def read_session():
-                            return person_snapshot(person_store, self.person_request, reader)
+                            return person_snapshot(person_store, self.person_request, reader, changes)
 
                         # Initial reads, control frames, write retries and quiet
                         # expiry checks always revalidate this stream directly.
@@ -1480,7 +1480,7 @@ class Handler(BaseHTTPRequestHandler):
                             snapshot = feed.session_snapshot(seq, self.person_request, reader, read_session)
                         else:
                             snapshot = read_session()
-                        seq, light, outcomes, browser_versions, attention, expires = snapshot
+                        seq, signal, expires = snapshot
                     except (Refusal, OSError):
                         return
                     except StoreError as error:
@@ -1495,16 +1495,7 @@ class Handler(BaseHTTPRequestHandler):
                     if not pending and ping is not None:
                         pending, ping = _ws_frame(ping, 10), None
                     elif not pending and seq != sent:
-                        message = {"seq": seq, "outcomes": outcomes}
-                        if attention is not None:
-                            message['attention'] = attention
-                        if light is not None:
-                            # Explicit null distinguishes a complete observation
-                            # with no notice from an older feed missing the field.
-                            message['health'] = {"release": None, **light}
-                        if browser_versions is not None:
-                            message['browser_versions'] = browser_versions
-                        pending, sent = _ws_frame(json.dumps(message, separators=(",", ":")).encode("ascii")), seq
+                        pending, sent = _ws_frame(signal.payload(sent)), seq
                     if ended:
                         pending += _ws_frame(json.dumps({"end": ended}, separators=(",", ":")).encode("ascii")) + _ws_frame(b"\x03\xe8", 8)
                     if pending:

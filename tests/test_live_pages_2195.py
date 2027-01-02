@@ -175,6 +175,7 @@ class LivePagesTests(unittest.TestCase):
         other = dict(cookie=other_id + '.' + first['cookie'].partition('.')[2],
                      authorization=bearer(self.case.people.people_bearer_key, other_id))
         bob = self.case.signed('bob', 20)
+        self.case.wait_for_setup()
         sessions = [first, first, first, other, other, bob, bob]
         ids = [session['cookie'].partition('.')[0] for session in sessions]
         with patch.object(server, 'person_snapshot', wraps=server.person_snapshot) as reads:
@@ -212,6 +213,60 @@ class LivePagesTests(unittest.TestCase):
             for client in clients[2:]:
                 self.assertEqual(self.case.line(client)['seq'], seq + 1)
 
+    def test_same_session_shares_one_read_but_only_the_current_tab_gets_the_hint(self):
+        from aim_next import server
+
+        session = self.case.signed('alice', 10)
+        self.case.wait_for_setup()
+        current, behind = [self.case.open(session)[1] for _ in range(2)]
+        seq = self.case.line(current)['seq']
+        self.assertEqual(self.case.line(behind)['seq'], seq)
+
+        def commit(room):
+            result = self.case.command('workspace.create', dict(id=room, title=room), actor='alice')
+            self.assertEqual(result['status'], 'committed', result)
+            return result['result']['conversation_id']
+
+        # Withhold one notification. Both tabs still share the following wake.
+        with self.feed.lock:
+            fd = list(self.feed.wakers)[-1]
+            held = self.feed.wakers.pop(fd)
+        try:
+            commit('first')
+            self.assertEqual(self.case.line(current)['changed']['from'], seq)
+        finally:
+            with self.feed.lock:
+                self.feed.wakers[fd] = held
+        with patch.object(server, 'person_snapshot', wraps=server.person_snapshot) as reads:
+            topic = commit('second')
+            fresh, late = self.case.line(current), self.case.line(behind)
+            self.assertEqual(reads.call_count, 1)
+            self.assertEqual(fresh['seq'], seq + 2)
+            self.assertEqual(fresh.pop('changed'), {'from': seq + 1, 'topic_ids': [topic],
+                                                    'outcome': True, 'directory': False, 'reader': False})
+            self.assertEqual(late, fresh)
+
+    def test_busy_commit_reads_still_check_each_session_and_release_after_failure(self):
+        from aim_next import live
+        from aim_next.people_http import PersonRequest
+        from unittest.mock import Mock
+
+        self.case.wait_for_setup()
+        seq, _ = self.feed.state()
+        reader = live.LiveAttention('alice')
+        gate = Mock()
+        gate.acquire.side_effect = [True, False]
+        read = Mock(side_effect=[OSError(), (seq, None, 100)])
+        with patch.object(self.feed, 'commit_reads', gate, create=True):
+            with self.assertRaises(OSError):
+                self.feed.session_snapshot(seq, PersonRequest('alice', 'first', 'a', 100), reader, read)
+            gate.release.assert_called_once_with()
+            second = self.feed.session_snapshot(seq, PersonRequest('alice', 'second', 'b', 100), reader, read)
+            self.assertEqual(second, (seq, None, 100))
+            gate.acquire.assert_called_with(timeout=.1)
+            self.assertEqual(read.call_count, 2)
+            gate.release.assert_called_once_with()
+
     def test_failed_superseded_or_expired_reads_cannot_authorize_a_follower(self):
         from aim_next import live
         from aim_next.people_http import PersonRequest
@@ -224,8 +279,8 @@ class LivePagesTests(unittest.TestCase):
         self.assertIsNone(ended)
         self.assertIsNotNone(seq)
         reader = live.LiveAttention('alice')
-        snapshot = (seq, None, '0', None, {}, 100)
-        updated = (seq + 1, None, '1', None, {}, 200)
+        snapshot = (seq, None, 100)
+        updated = (seq + 1, None, 200)
         for ident, initial, snooze in [('busy', OSError(), None), ('ahead', updated, None),
                                        ('expired', snapshot, None), ('snoozed', snapshot, 50)]:
             with self.subTest(ident=ident):
