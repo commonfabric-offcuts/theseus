@@ -175,6 +175,7 @@ class LivePagesTests(unittest.TestCase):
         other = dict(cookie=other_id + '.' + first['cookie'].partition('.')[2],
                      authorization=bearer(self.case.people.people_bearer_key, other_id))
         bob = self.case.signed('bob', 20)
+        self.case.wait_for_setup()
         sessions = [first, first, first, other, other, bob, bob]
         ids = [session['cookie'].partition('.')[0] for session in sessions]
         with patch.object(server, 'person_snapshot', wraps=server.person_snapshot) as reads:
