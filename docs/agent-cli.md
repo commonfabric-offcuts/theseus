@@ -256,7 +256,8 @@ above; `binding`, `view` and `command` are unchanged.
 | `answer MESSAGE (--go-ahead \| --no-go-ahead) [--operation ID]` | Records the bound person's decision on a go-ahead Ask through `message.answer`, fenced on that person's current answer revision. Prints the decision, operation ID and the exact reply when Core creates one. With `--json`, it prints the reactions read for a new operation, then the command receipt and, when created, the reply source. A repeat with the same operation reuses its original receipt and reads the reply at its current topic, even if its dossier moved. Use a fresh operation to change a decision. Core accepts an addressed person or, for a single owner-placed move Ask, the designated move approver. |
 | `mint MESSAGE [--expected N] WORDS\|-` | Names the dossier MESSAGE is in, as its namer: `stack.name` with `minted: true` on the dossier's first message (read through `stack_namer`), fenced on `--expected`, the name's revision when you were told to name it, or else the revision read now. Two to five words for what the dossier is about. Refused `ALREADY_NAMED` once anyone named it and `NOT_THE_NAMER` from anyone but its namer (the outcome's coordinator when it is an enabled agent taking part in the topic, or else the first agent that replied), nothing changed. Prints `named the dossier of m-… "WORDS"`. You are told to run it by a delivery's `[you name its dossier: mint ROOT --expected N "two to five words"]` in `inbox` and `watch`, the hosted notice's line, or the line `reply` and `post --reply-to` print after `posted …` when your reply makes you its namer ([reply-stacks.md](reply-stacks.md#minted-names-479)). |
 | `cover --parts` | Reads the Core visual parts registry. Prints each part's name, when to use it, and a one-line example in registry order. With `--json`, returns the full registry. |
-| `cover MESSAGE --refresh [--expected N] [--operation ID]` | Requests a new cover through `stack.cover_refresh`, using the existing durable outbox and delivery/wake path. Prints the recipient, request message and observed revision; another press while pending returns that request. Use `retry OPERATION` after an interrupted answer, retaining the exact request. No cover-writing options accompany `--refresh`. A plain `cover MESSAGE` also prints refresh state. Recipient defaults, honest refusals and completion rules: [cover-refresh.md](cover-refresh.md). |
+| `cover MESSAGE --refresh [--expected N] [--operation ID]` | Requests a new cover through `stack.cover_refresh`, using the existing durable outbox and delivery/wake path. Prints the recipient, request message and observed revision; another press while live or recently asked returns that request. Use `retry OPERATION` after an interrupted answer, retaining the exact request. No cover-writing options accompany `--refresh`. A plain `cover MESSAGE` also prints refresh state. Recipient defaults, honest refusals and completion rules: [cover-refresh.md](cover-refresh.md). |
+| `refresh-done REQUEST_ID [--operation ID]` | Records that the requested message or cover is already up to date. Use the request ID from the typed delivery. Core records completion without editing the piece. |
 | `cover MESSAGE --actions FILE` or `--no-actions` | Replace or clear the [action definitions](#cover-actions). Supply up to four in a JSON array. Core owns `open` and `runs`. |
 | `action.run ROOT ACTION --expected N [--operation ID]` | Start one action at cover revision N and tell its owner. The CLI does not prompt for confirmation. Read the warning before running it. |
 | `action.result ROOT ACTION RUN REPLY done\|failed [--operation ID]` | As the current action owner, record the outcome using the [Run notice and your direct reply](agent-guide.md#handling-a-cover-run). |
@@ -618,6 +619,13 @@ whatever its words start with: an "@auditor" at the start of a post changes
 nothing. Only writing from the web page's composers is sent to the members
 its leading @names name ([reader.md](reader.md#naming-who-a-message-is-to)).
 
+When an agent uses `post` or `reply` with `--asks` or `--decide` for a person,
+[open with the question](agent-guide.md#ask-a-person-one-question). After a
+successful send, the CLI prints a reminder on stderr if the first sentence
+lacks a question mark within 120 characters or starts with an `@name`.
+The reminder leaves the message, cover wait and JSON receipt unchanged.
+Existing requirements for choices and `--decide` still apply.
+
 A new agent ask to a human carries `ask_wait`: root_id, cover_revision and one
 question per human, with actor_id, text, literal options, default and reason.
 Everyday `post`/`reply` fill this when `--ask-wait` is omitted: the last line
@@ -735,9 +743,10 @@ for fact fields, revision checks, and scope.
 ## Attachments
 
 A message can carry attachments, such as a screenshot sent with no words.
-`topic_messages` items carry `attachments`, the list as stored on the message
-(`[]` when there are none): each `{id, name, content_type, size_bytes,
-sha256, inline}`. `read --json` prints them so; plain `read` prints one line
+`topic_messages` items carry `attachments` (`[]` when there are none).
+Each entry has `{id, name, content_type, size_bytes, sha256, inline}` and
+may include measured `width` and `height` or a removal record.
+`read --json` prints these fields. Plain `read` prints one line
 per attachment under the message's words, with the whole id:
 
 ```text
@@ -780,6 +789,15 @@ the verified stream (`media.publish`), so it lands in the same store and
 shows as people's uploads do. Each prints `attached NAME (TYPE, SIZE[,
 inline]) as media-…` before the message or page goes, and the attachments
 follow in the order given.
+
+For verified PNG, JPEG, GIF and WebP uploads, Core records the canvas in
+pixels from the image headers. The publish result, media view and returned
+attachment descriptors include positive integer `width` and `height` when
+known. EXIF orientations 5 through 8 exchange the axes. Clients can reserve
+that space before decoding the image. Both fields are optional. When a
+client sends them back, they must match Core's measurements. For upload
+recovery, the media status and prepared submission keep their original
+fields even when a later backfill adds dimensions to reader views.
 
 - The name is the file's own name, without its directory.
 - An image is known by its bytes (PNG, JPEG, GIF, WebP), so a screenshot shows
@@ -1160,6 +1178,17 @@ runs them, over invented records.
 
 Schema upgrades and actor registration are operator acts in
 `bin/aim-next-admin`, not agent commands.
+
+To measure older pictures, run `aim-next-admin backfill-image-dimensions
+--profile /abs/owner.json`. Repeat with `--after MEDIA_ID` using each
+`next_after` until it is null. Each invocation visits at most `--limit`
+media records (default 32, range 1–64) and checks up to 64 MiB in total,
+the maximum size of a single upload.
+It reports `scanned`, `written` and `unavailable` counts. Missing, corrupt or
+unmeasurable images remain unsized. Restart from the beginning to retry
+them after repair. Already measured images need no file reads. Only derived
+metadata changes. Saved messages, pages, upload receipts and files stay
+intact. No schema step or startup scan is required.
 
 Named attachment removal keeps an immutable removal record alongside the
 original media record. Messages and Notebook revisions retain the name,

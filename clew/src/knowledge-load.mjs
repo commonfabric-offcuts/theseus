@@ -1,3 +1,4 @@
+import { pieceFailed } from './recovery.mjs';
 // Knowledge has one history entry within the visit. Keep the reader and its
 // writing mounted, but stop the covered messages from earning read marks.
 export function knowledgePage(page, signal, session, actions) {
@@ -61,7 +62,7 @@ export function knowledgePage(page, signal, session, actions) {
       if (!owner.signal.aborted) view = opened;
     } catch {
       if (owner.signal.aborted) return;
-      close(() => { doc.getElementById('reader-status').textContent = 'Couldn’t open Knowledge. Try again.'; });
+      close(() => { pieceFailed('Knowledge', signal); });
     }
   }
   button.addEventListener('click', () => {
@@ -86,7 +87,7 @@ export function knowledgePage(page, signal, session, actions) {
   // A column action must retire this history entry before creating another.
   page.addEventListener('click', event => {
     if (!pending || event.defaultPrevented) return;
-    const button = event.target.closest('#thread-heading button, button.open-team, #open-pins');
+    const button = event.target.closest('[data-pins=large], .pin-row, #thread-heading button, button.open-team');
     if (!button) return;
     event.preventDefault();
     event.stopPropagation();

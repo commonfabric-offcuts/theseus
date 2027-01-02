@@ -1,4 +1,5 @@
 // Functional checks on a disposable loopback board. No timings or speed verdict.
+import { expandPositions } from '../web/dossier-positions.mjs';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -79,6 +80,7 @@ async function exercise(page, origin, instance, width, engine, message, mine, wo
     }
     if (name === 'topic_opening' && args.topic_id === 'orchard') {
       const response = await route.fetch(), json = await response.json();
+      json.feed = expandPositions(json.feed);
       const [first, second] = json.feed.items.sort((a, b) => a.seq - b.seq);
       first.id = message.id;
       source = { ...first, body, revision: 2, edited_ms: first.sent_ms + 6000, struck, author_id: 'maple',
@@ -123,7 +125,8 @@ async function exercise(page, origin, instance, width, engine, message, mine, wo
       return route.fulfill({ response, json: { ...json, attachments } });
     }
     if (name === 'topic_pins') return reply({ topic_id: 'orchard', pins: source ?
-      [{ id: source.id, root_id: source.id, title: 'Saturday trip', kind: 'message' },
+      [{ id: source.id, root_id: source.id, title: 'Saturday trip', kind: 'message',
+         sent_ms: source.sent_ms, edited_ms: source.edited_ms },
        { kind: 'file', id: source.id, root_id: source.id, title: pdf.name, attachment_id: pdf.id, attachment: pdf,
          source_ref: { kind: 'message', id: source.id } }] : [] });
     if (name === 'for_you' && fourTopics) return reply({ count: 4,
@@ -213,13 +216,14 @@ async function exercise(page, origin, instance, width, engine, message, mine, wo
     if (phone) for (const target of await root.locator('.message-edited, .message-file').all()) {
       assert((await target.boundingBox())?.height >= 44, await target.evaluate(el => el.outerHTML));
     }
-    const toggle = root.getByRole('button', { name: 'Edited, show changes' });
+    const labelText = label === 'pin' ? await root.locator('.message-edited').textContent() : 'Edited';
+    const toggle = root.getByRole('button', { name: labelText + ', show changes', exact: true });
     assert.equal(await toggle.evaluate(el => getComputedStyle(el).textDecorationLine), 'underline');
-    if (label === 'pin') assert(await toggle.evaluate(el => {
-      const stamp = el.previousElementSibling;
-      return getComputedStyle(stamp).fontSize === '13px' && getComputedStyle(el).fontSize === '13px' &&
-        Math.abs(el.getBoundingClientRect().left - stamp.getBoundingClientRect().right - 7) <= 1;
-    }));
+    if (label === 'pin') {
+      assert.match(labelText, /^Edited, first sent .*\d+:\d{2} [AP]M$/);
+      assert.equal(await toggle.evaluate(el => getComputedStyle(el).fontSize), '13px');
+      assert.equal(await root.locator(':scope > time').count(), 0);
+    }
     if (label === 'thread') await toggle.evaluate(el => {
       el.scrollIntoView({ block: 'start' });
       scrollBy(0, -70);
@@ -243,7 +247,7 @@ async function exercise(page, origin, instance, width, engine, message, mine, wo
     if (label === 'for-you') assert(await root.locator('.for-you-changes').evaluate(el =>
       el.getBoundingClientRect().top - el.previousElementSibling.getBoundingClientRect().bottom >= 11.5));
     await capture(label + '-changes');
-    await press(root.getByRole('button', { name: 'Edited, hide changes' }));
+    await press(root.getByRole('button', { name: labelText + ', hide changes', exact: true }));
     assert.equal(await root.locator('del,ins').count(), 0);
   };
   const draft = page.locator('#reply textarea').first();
@@ -373,12 +377,12 @@ async function exercise(page, origin, instance, width, engine, message, mine, wo
   await press(room.locator('.room-back'));
   await top();
   await press(page.locator('[data-pins=large]:visible').first());
-  const gallery = page.locator('dialog.pins-gallery[open]');
+  const gallery = page.locator('section.pins-gallery:visible');
   const pinned = gallery.locator('.pin-words');
   await pinned.waitFor();
   await verify(pinned, 'pin');
   await print(gallery.locator('.pins-card').nth(1).locator('.message-file'));
-  await press(gallery.getByText('Open the topic here', { exact: true }));
+  await press(gallery.locator('.open-feed'));
   await gallery.waitFor({ state: 'hidden' });
   assert.equal(pdfReads.length, 5);
   if (width === 1440) {

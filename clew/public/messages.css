@@ -1,13 +1,13 @@
 .message-card { margin: 0; scroll-margin-block: 5px; }
 .message-card:focus-visible { outline: none; }
 .message-card[data-id]:focus-visible .message-words { outline: 2px solid var(--ink); outline-offset: 2px; }
-.message-card[data-space="5"] { padding-top: 5px; }
-.message-card[data-space="6"] { padding-top: 6px; }
-.message-card[data-space="12"] { padding-top: 12px; }
-.message-card[data-space="22"] { padding-top: 22px; }
-.message-card[data-space="34"] { padding-top: 34px; }
-.message-card[data-space="48"] { padding-top: 48px; }
-.message-card[data-space="58"] { padding-top: 58px; }
+:is(.message-card, .message-moved)[data-space="5"] { padding-top: 5px; }
+:is(.message-card, .message-moved)[data-space="6"] { padding-top: 6px; }
+:is(.message-card, .message-moved)[data-space="12"] { padding-top: 12px; }
+:is(.message-card, .message-moved)[data-space="22"] { padding-top: 22px; }
+:is(.message-card, .message-moved)[data-space="34"] { padding-top: 34px; }
+:is(.message-card, .message-moved)[data-space="48"] { padding-top: 48px; }
+:is(.message-card, .message-moved)[data-space="58"] { padding-top: 58px; }
 .message-divider {
   display: flex;
   align-items: baseline;
@@ -61,6 +61,41 @@
 .message-face[data-tone="y"] { background: var(--face-y); }
 .message-name { min-width: 0; color: var(--ink); }
 .message-detail { color: var(--read); font-weight: 400; }
+.message-moved {
+  margin-bottom: 4px;
+}
+.message-moved-line {
+  position: relative;
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 0 8px;
+  color: var(--read);
+  font-size: 13.5px;
+  line-height: 22px;
+}
+.message-moved time {
+  position: absolute;
+  inset-inline-start: -77px;
+  width: 62px;
+  white-space: nowrap;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.message-moved button {
+  padding: 0 3px;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  white-space: nowrap;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+@media (max-width: 760px) {
+  .message-moved time { position: static; width: auto; }
+  .message-moved button { min-height: 44px; padding-inline: 0; }
+}
 .message-words {
   box-sizing: border-box;
   width: fit-content;
@@ -139,6 +174,28 @@
   padding: 6px 10px;
 }
 .message-words .md-table th { color: var(--ink); font-weight: 650; }
+.message-words .md-table :is(td, th):first-child { padding-inline: 0 20px; }
+@media (width > 760px) {
+  /* The table sets a floor on the bubble’s usual width. Cap that
+     floor at the reply edge, where the table can wrap or scroll. */
+  .message-card.with-table { container-type: inline-size; }
+  .message-card.with-table .message-bubble { min-width: min-content; }
+  .message-card.with-table .message-words :is(.md-fence, .md-image, .message-picture) {
+    box-sizing: border-box;
+    max-width: calc(min(600px, 100cqi - 108px) - 2 * var(--bubble-inset));
+  }
+  /* Even an intro-only fold should have the open table’s width. */
+  .message-card.with-table[data-fold-lines="intro"] .message-words > :is(.md-table-wrap.after-intro, .md-quote.with-table) {
+    display: block;
+    visibility: hidden;
+    height: 0;
+    overflow: hidden;
+  }
+  .message-card.with-table .message-words .md-table-wrap {
+    width: max-content;
+    max-width: calc(100cqi - 2 * var(--bubble-inset));
+  }
+}
 .message-words .md-pre, .message-words .md-code {
   font-family: var(--type);
   font-size: 13.5px;
@@ -187,6 +244,7 @@
 }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .message-meta.was-edited { flex-wrap: wrap; }
+.message-meta.was-edited .message-edited { min-width: 0; max-width: 100%; white-space: normal; }
 .message-card .message-meta.was-edited .message-link { top: 0; }
 .pins-details .pin-words > time { font-size: 13px; color: var(--read); margin-inline-end: 7px; }
 .pins-details .pin-words > .message-edited { padding-inline: 0; }
@@ -274,17 +332,77 @@ button.message-file:hover > span:first-of-type { text-decoration: underline; }
 }
 .message-words .md-table-wrap { word-spacing: 0; }
 
-#thread-title {
+.thread-title-button {
   overflow-wrap: anywhere;
   margin: 0;
+  padding: 5px 10px;
+  border: 0;
+  border-radius: 8px;
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 36px;
+  background: transparent;
+  color: var(--ink);
+  text-align: start;
+  cursor: pointer;
   font-size: 20px;
   line-height: 25px;
   font-weight: 600;
   letter-spacing: -.018em;
+  display: flex;
+  align-items: center;
+  position: relative;
+  z-index: 3;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.thread-title-button span {
+  min-width: 0;
   display: -webkit-box;
   -webkit-line-clamp: 4;
   -webkit-box-orient: vertical;
   overflow: hidden;
+}
+.thread-title-button:is(:hover, :focus-visible, [aria-expanded=true]) { background: var(--hair); }
+.thread-title-button:active { transform: translateY(1px); }
+.thread-title-button::after {
+  content: '';
+  flex: none;
+  align-self: end;
+  width: 6px;
+  height: 6px;
+  margin: 0 0 9px 9px;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(45deg);
+}
+.thread-title-button[aria-expanded=true]::after { transform: rotate(225deg); }
+@media (min-width: 1200px) and (min-height: 640px) {
+  .thread-title-button::after { translate: var(--caret-offset, 0px); }
+  #clew :is(#thread-more, #held-more) { padding-block-start: 3px; }
+}
+#thread-title-heading { grid-column: 2; grid-row: 1; min-width: 0; margin: 0; }
+#thread-title { width: fit-content; max-width: calc(100% + 10px); margin-inline-start: -10px; }
+#thread-more { grid-column: 3; grid-row: 1; }
+:is(#thread-more, #held-more, #window-actions) {
+  border: 0;
+  padding: 5px 0 0;
+  width: 44px;
+  min-height: 36px;
+  background: var(--room);
+  color: var(--read);
+  text-align: center;
+  font-size: 20px;
+  line-height: 25px;
+  align-self: start;
+  align-content: start;
+  z-index: 3;
+}
+@media (max-width: 760px) {
+  :is(.thread-title-button, #thread-more, #held-more, #window-actions) { min-height: 44px; }
+  .thread-title-button { padding-block: 9px; }
+  #thread-people { padding-inline-start: var(--phone-title-indent); }
 }
 #thread-people {
   margin: 4px 0 16px;
@@ -457,18 +575,6 @@ html { overflow-anchor: none; }
 .message-card.lit .message-bubble.with-fold > .message-words { outline: none; }
 .message-card[data-id]:focus-visible .message-bubble.with-fold { outline: 2px solid var(--ink); outline-offset: 2px; }
 .message-card[data-id]:focus-visible .message-bubble.with-fold > .message-words { outline: none; }
-.message-card[data-fold-lines] .message-bubble { margin-bottom: 7px; }
-.message-card[data-fold-lines] .message-bubble::after {
-  content: "";
-  position: absolute;
-  inset: 100% 9px auto;
-  height: 6px;
-  border: 1px solid var(--ownEdge);
-  border-top: 0;
-  border-radius: 0 0 8px 8px;
-  background: color-mix(in srgb, var(--peer), var(--ground) 40%);
-  pointer-events: none;
-}
 .message-card[data-fold-lines] .message-words :is(.message-picture, .md-image, .message-file, .message-answered-in, .message-subject),
 .message-words.measuring-fold :is(.message-picture[data-picture], .message-file, .message-answered-in, .message-subject, .message-more) { display: none; }
 /* Exclude spacing from the natural line count, preserving text widths. */
@@ -527,7 +633,7 @@ html { overflow-anchor: none; }
 }
 .message-fold[aria-expanded=true]::before { margin-top: 3px; transform: rotate(225deg); }
 .message-fold::after { content: attr(data-label); }
-.message-fold:focus-visible { background: var(--hover); }
+.message-fold:focus-visible { background: var(--hover); outline-offset: -3px; }
 @media (hover: hover) {
   .message-fold:hover { background: var(--hover); }
 }
@@ -536,18 +642,40 @@ html { overflow-anchor: none; }
 }
 .message-bar {
   display: flex;
-  position: absolute;
-  top: -16px;
-  right: 0;
-  z-index: 3;
   border: 1px solid var(--way);
   border-radius: 5px;
   background: var(--ground);
   color: var(--read);
 }
 @media (width > 760px) {
-  .message-bar.beside { top: 0; left: calc(100% + 6px); right: auto; }
-  .own .message-bar.beside { left: auto; right: calc(100% + 6px); }
+  /* Five 32px buttons, two borders and an 8px gap. Only the name
+     yields space at the end of the column, never the edit control. */
+  .message-meta.sharing-actions {
+    padding-right: 170px;
+    min-height: var(--byline-height);
+    flex-wrap: nowrap;
+  }
+  .sharing-actions .message-name { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .sharing-actions :is(.message-edited, .asked-you) { flex: none; }
+  /* The track adds no height. Sticky stops at its bottom with the
+     bubble, underneath both the topic header and the held title. */
+  .message-bar-track {
+    position: absolute;
+    inset: -16px var(--bar-outset, 0px) 0 auto;
+    width: max-content;
+    z-index: 2;
+    pointer-events: none;
+  }
+  .message-bar {
+    position: sticky;
+    top: calc(var(--held-top, 0px) + var(--held-height, 0px) + 6px);
+    pointer-events: auto;
+  }
+  /* A free end of the byline leaves 6px below the 28px bar. */
+  .message-bar-track.above { top: -34px; }
+  .message-bar-track.left { left: var(--bar-outset); right: auto; }
+  .message-bar-track.beside { top: 0; left: calc(100% + 6px); right: auto; }
+  .own .message-bar-track.beside { left: auto; right: calc(100% + 6px); }
 }
 .message-bar button, .message-reactions button {
   color: inherit;
@@ -576,7 +704,9 @@ html { overflow-anchor: none; }
 .message-reactions button[aria-pressed=true] { border-color: var(--way); }
 @media (max-width: 760px) {
   .own .message-bubble { max-width: 88%; }
+  .message-bar-track { display: contents; }
   .message-bar {
+    z-index: 3;
     display: grid;
     grid-template-columns: repeat(5, 1fr);
     position: fixed;
@@ -611,6 +741,7 @@ html { overflow-anchor: none; }
   line-height: 24px;
 }
 .fold-note:not(:empty) { bottom: 24px; }
+.action-notice:not(:empty) { z-index: 7; width: max-content; max-width: calc(100vw - 64px); pointer-events: none; }
 .fold-note:not(:empty), #connection-note:not(:empty) { left: 50%; transform: translateX(-50%); padding: 10px 15px; }
 #connection-note { width: max-content; max-width: calc(100% - 52px); pointer-events: none; text-align: center; }
 #connection-note button { pointer-events: auto; }
@@ -623,56 +754,95 @@ html { overflow-anchor: none; }
   .stack-run, .message-card, .message-words { animation: none; transition: none; scroll-behavior: auto; }
 }
 
-#thread-title { position: relative; padding-right: 44px; }
-#thread-title::after { cursor: pointer; }
-/* Cover the connector only where it exists. On smaller screens the sticky
-   phone navigation must stay above the scrolling thread menu. */
-@media (min-width: 1200px) {
-  #thread-title::after { background: var(--room); z-index: 3; }
+#clew[data-thread-renaming] :is(#thread-title-heading, #thread-more) { display: none; }
+#clew[data-thread-renaming] :is(#thread-line, #close-thread, #held) { visibility: hidden; }
+#clew[data-thread-renaming] #thread-head > .thread-rename { visibility: visible; }
+.thread-rename { margin: 0; }
+.thread-rename button {
+  border: 1px solid var(--way);
+  border-radius: 6px;
+  background: var(--room);
+  color: var(--ink);
+  padding: 5px 8px;
 }
-.show-threads #thread-title::after { visibility: hidden; }
-/* Rail controls share their link's existing hit area and focus stop. */
-#threads a[data-thread-id], #outline a[data-topic-id]:not([data-conversation]) {
+.thread-rename textarea {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 25px;
+  max-height: 100px;
+  field-sizing: content;
+  resize: none;
+  padding: 0;
+  border: 0;
+  outline: 1px solid var(--way);
+  outline-offset: 3px;
+  border-radius: 2px;
+  background: var(--room);
+  color: var(--ink);
+  font: inherit;
+  font-weight: 600;
+  font-size: 20px;
+  line-height: 25px;
+  letter-spacing: -.018em;
+  overflow-wrap: anywhere;
+  scrollbar-width: thin;
+}
+.thread-rename-actions { display: flex; gap: 6px; margin-top: 8px; }
+.thread-rename .thread-rename-save { background: var(--ink); color: var(--room); border-color: var(--ink); }
+.thread-rename .thread-rename-save:disabled { opacity: .55; }
+#thread-rename-notice { margin-top: 8px; color: var(--read); overflow-wrap: anywhere; }
+#thread-rename-notice:empty, #clew[data-new-thread] .thread-rename { display: none; }
+@media (max-width: 760px) {
+  .thread-rename button { min-height: 44px; }
+}
+#threads a[data-thread-id], #all-threads a[data-thread-id], #outline a[data-topic-id]:not([data-conversation]) {
   position: relative;
   -webkit-touch-callout: none;
 }
-#thread-title::after, #threads a[data-thread-id]::after, #outline a[data-topic-id]:not([data-conversation])::after,
-#outline a[data-topic-id]:not([data-conversation])[aria-current] span::after {
-  content: '⋯' / '';
+/* Reserve the same space inside the 12px row margin so counts stay
+   aligned across folders, topics and People at every depth. */
+#clew { --rail-action-width: 26px; }
+#topic-scroll #outline [data-folder], #topic-scroll #outline > a, #topic-scroll #people > a,
+#all-threads a[data-thread-id] { padding-right: var(--rail-action-width); }
+#topic-list a[data-thread-id] {
+  position: relative;
+  padding-right: var(--rail-action-width);
+  -webkit-touch-callout: none;
+}
+.rail-actions {
   position: absolute;
-  right: 0;
-  width: 44px;
-  top: 50%;
-  transform: translateY(-50%);
+  inset: 0 0 0 auto;
+  width: var(--rail-action-width);
+  display: grid;
+  place-items: center;
   color: var(--read);
-  text-align: center;
-}
-#threads a[data-thread-id]::after, #outline a[data-topic-id]:not([data-conversation])::after,
-#outline a[data-topic-id]:not([data-conversation])[aria-current] span::after {
-  width: 18px;
+  font-style: normal;
   opacity: var(--rail-menu, 0);
+  user-select: none;
 }
-#outline a[data-topic-id]:not([data-conversation])[aria-current] span::after { display: none; }
+.rail-actions::after { content: '⋯' / ''; }
+#outline [data-conversation] .rail-actions { display: none; }
 @media (min-width: 1200px) {
-  /* The connector starts at the padded label edge, even at rest. */
-  #outline a[data-topic-id]:not([data-conversation])[aria-current] span { position: relative; padding-right: 24px; }
-  #outline a[data-topic-id]:not([data-conversation])[aria-current]::after { content: none; }
-  #outline a[data-topic-id]:not([data-conversation])[aria-current] span::after { display: block; }
+  /* Keep the connector at the label's edge, just beyond the dots. */
+  #outline a[data-topic-id]:not([data-conversation])[aria-current] span { padding-right: var(--rail-action-width); }
+  #outline a[data-topic-id]:not([data-conversation])[aria-current] .rail-actions {
+    position: static;
+    flex: none;
+    align-self: stretch;
+    /* Cover the reserved space and the link's 10px gap. */
+    margin: -4px 0 -4px calc(-10px - var(--rail-action-width));
+  }
 }
 @media (min-width: 761px) {
-  /* Align times with New and Pinned. Trade 8px of the gap for the
-     menu on hover or focus so the title keeps exactly the same width. */
-  #threads > a[data-thread-id], #threads > #current-thread { column-gap: 18px; }
+  /* Trade gap for the menu without reflowing the thread name. */
+  #threads > a[data-thread-id], #threads > #current-thread { column-gap: 20px; }
   #threads > a[data-thread-id]:is(:hover, :focus-visible, [data-away]) {
-    column-gap: 10px;
-    padding-right: 18px;
+    column-gap: 4px;
+    padding-right: var(--rail-action-width);
   }
-  #outline > a[data-topic-id]:not([data-conversation]) {
-    padding-right: 22px;
-    margin-right: 0;
-  }
-  :is(#threads, #outline) a:hover,
-  #clew:not([data-rail-hover]) :is(#threads, #outline) a:focus-visible { --rail-menu: 1; }
+  :is(#threads, #topic-list, #all-threads, #outline) a:hover,
+  #clew:not([data-rail-hover]) :is(#threads, #topic-list, #all-threads, #outline) a:focus-visible { --rail-menu: 1; }
 }
 .toast-tray {
   position: fixed;
@@ -693,7 +863,7 @@ html { overflow-anchor: none; }
   border: 1px solid var(--way);
 }
 .release-toast button { min-height: 44px; min-width: 44px; background: none; color: var(--ink); border: 0; font: inherit; cursor: pointer; }
-.clew-menu, .wiki-filing {
+.clew-menu, .menu-recovery, .wiki-filing {
   box-sizing: border-box;
   position: fixed;
   z-index: 6;
@@ -711,7 +881,26 @@ html { overflow-anchor: none; }
   font-size: 14.5px;
   line-height: 1.5;
 }
+.menu-recovery {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  width: max-content;
+  max-width: calc(100vw - 16px);
+  padding: 6px 8px;
+}
+.menu-recovery span { padding: 4px 6px; }
+.menu-recovery button {
+  color: var(--ink);
+  background: none;
+  padding: 5px 9px;
+  border: 1px solid var(--way);
+  border-radius: 4px;
+}
+.menu-recovery button:hover, .menu-recovery button:focus-visible { background: var(--hover); }
 .menu-caption { display: none; }
+.menu-notice { padding: 8px 14px; border-bottom: 1px solid var(--hair); }
 .menu-section + .menu-section { border-top: 1px solid var(--hair); margin-top: 5px; padding-top: 6px; }
 .menu-row, .menu-caption { align-items: center; }
 .menu-row { display: flex; }
@@ -727,7 +916,8 @@ html { overflow-anchor: none; }
   background: transparent;
 }
 .clew-menu button { display: flex; align-items: center; flex: 1; }
-.menu-hint { margin-left: auto; color: var(--read); }
+.clew-menu[data-switching] .menu-panel { pointer-events: none; }
+.menu-next, .menu-hint { margin-left: auto; color: var(--read); }
 .menu-choices { padding-inline: 14px 6px; }
 .menu-label { flex: 0 0 63px; color: var(--read); }
 .menu-choices button { padding-inline: 8px; flex: none; font-weight: 600; justify-content: center; }
@@ -741,8 +931,19 @@ html { overflow-anchor: none; }
 .wiki-filing label { display: block; margin-block: 8px; }
 @media (max-width: 760px) {
   #thread-title, #threads a[data-thread-id], #outline a[data-topic-id] { box-sizing: border-box; min-height: 44px; min-width: 44px; }
-  #threads a[data-thread-id]::after, #outline a[data-topic-id]:not([data-conversation])::after { content: none; }
-  #threads a[data-thread-id], #outline a[data-topic-id] { -webkit-user-select: none; user-select: none; }
+  #clew { --rail-action-width: 44px; }
+  .rail-actions { opacity: 1; }
+  #threads a[data-thread-id], #topic-list a[data-thread-id], #outline a[data-topic-id] {
+    -webkit-user-select: none;
+    user-select: none;
+  }
+  .menu-recovery {
+    inset: auto 8px calc(8px + env(safe-area-inset-bottom));
+    width: auto;
+    justify-content: center;
+    font-size: 16px;
+  }
+  .menu-recovery button { min-height: 44px; min-width: 44px; }
   .clew-menu {
     inset: auto 0 0;
     width: 100%;
@@ -811,10 +1012,21 @@ html { overflow-anchor: none; }
 .emoji-picker-sheet .emoji-picker-tabs { grid-template-columns: repeat(11, minmax(44px, 1fr)); overflow-x: auto; }
 .emoji-picker-sheet .emoji-choices { grid-template-columns: repeat(auto-fit, minmax(44px, 1fr)); }
 
-/* The mapped passages keep their original text and quote offsets. */
-:root:not([data-unlit]) .message-words > [data-start][data-end]:is(:hover, :active) {
-  background-color: rgb(239 189 85 / 14%);
-  border-radius: 2px;
+/* Opaque so the shared painter's overlapping corner layers stay even.
+   Gold is reserved for Ask. Touch feedback ends when the finger lifts. */
+.message-words { --pointer-lit-field: #505455; }
+[data-pointer-light-ink]::highlight(lit-passage),
+[data-pointer-light-ink]::highlight(lit-passage-ink),
+[data-pointer-light-ink]::highlight(lit-passage-quote) { color: var(--ink); }
+.message-words .light-list-item, .message-words .light-table-row > td {
+  color: var(--ink);
+  background-color: var(--pointer-lit-field);
+}
+@media (hover: none), (pointer: coarse) {
+  :root:not([data-unlit]) .message-words > [data-start][data-end]:active {
+    color: var(--ink);
+    background-color: var(--pointer-lit-field);
+  }
 }
 
 .message-handoff {

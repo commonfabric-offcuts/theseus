@@ -42,16 +42,16 @@
         <div id="topic-scroll">
           <nav id="outline" aria-label="Topics"></nav>
           <button id="more-topics" type="button" hidden>More topics</button>
+          <button id="retry-outcomes" type="button" hidden>Directory unavailable. Retry</button>
           <button id="show-people" type="button" class="rail-heading" hidden aria-controls="people" aria-expanded="false">People</button>
           <nav id="people" aria-label="People" hidden></nav>
-          <button id="retry-outcomes" type="button" hidden>Directory unavailable. Retry</button>
         </div>
       </div>
       <div id="thread-panel">
         <section id="pins-rail" aria-label="Pinned pieces" hidden>
           <div class="pins-bar">
             <button type="button" data-pins="small" aria-controls="pins-list" aria-expanded="false">Pinned</button>
-            <button type="button" data-pins="large" aria-haspopup="dialog">Open</button>
+            <button type="button" data-pins="large" aria-controls="pins-gallery">Open</button>
           </div>
           <div id="pins-list"></div>
         </section>
@@ -65,7 +65,6 @@
       <div id="topic-path"></div>
       <span id="topics-failure" hidden>Couldn’t refresh your topics.<button id="retry-topics" type="button">Retry</button></span>
       <h1 id="topic-title">Clew</h1>
-      <button type="button" id="open-pins" data-pins="large" aria-haspopup="dialog" hidden>Pinned</button>
       <button type="button" id="open-team-cards" aria-controls="clew-team-cards" aria-expanded="false" hidden>Team</button>
     </header>
     <section id="summary" hidden aria-labelledby="topic-title"></section>
@@ -76,8 +75,10 @@
         <button type="button" class="open-team" aria-controls="team-list" aria-expanded="false">Team</button>
         <button type="button" data-knowledge aria-controls="knowledge" aria-expanded="false">Knowledge</button>
         <a data-more target="_blank" rel="noopener" title="Open in the full app">More</a>
+        <button type="button" id="open-pins" data-pins="large" aria-controls="pins-gallery" aria-expanded="false" hidden>Pinned</button>
       </nav>
     </div>
+    <section id="pins-gallery" class="pins-gallery" hidden aria-label="Pinned pieces"></section>
     <section id="knowledge" hidden aria-label="Knowledge"></section>
     <section id="team-list" hidden aria-labelledby="team-title"></section>
     <section id="settings" hidden aria-labelledby="settings-title"></section>
@@ -95,9 +96,9 @@
     <button id="retry" type="button" hidden>Retry</button>
     <div id="held" hidden>
       <div class="held-line">
-        <button type="button" class="held-back" aria-label="Topics">‹</button>
-        <strong class="held-topic"></strong>
-        <button type="button" class="held-title"><span></span></button>
+        <button type="button" class="held-back" aria-label="Topics"><span aria-hidden="true">‹</span><strong class="held-topic"></strong></button>
+        <button type="button" id="held-close-thread" class="thread-close" aria-label="Close thread" aria-keyshortcuts="Meta+ArrowRight" aria-controls="topic-list" hidden>‹</button>
+        <div role="button" tabindex="0" class="held-title thread-title-button" aria-keyshortcuts="Shift+F10"><span></span></div>
         <svg id="held-connector" aria-hidden="true"></svg>
         <button type="button" id="held-more" aria-label="Thread actions" aria-haspopup="menu">⋯</button>
         <button type="button" id="window-actions" aria-label="Thread actions" aria-haspopup="menu">⋯</button>
@@ -118,14 +119,26 @@
       <div id="topic-past"></div>
     </section>
     <div id="thread-head">
-      <button type="button" id="close-thread" aria-label="Close thread" aria-keyshortcuts="Meta+ArrowRight" aria-controls="topic-list" hidden></button>
-      <h2 id="thread-title" tabindex="0" aria-haspopup="menu" aria-keyshortcuts="Shift+F10" hidden></h2>
+      <button type="button" id="close-thread" class="thread-close" aria-label="Close thread" aria-keyshortcuts="Meta+ArrowRight" aria-controls="topic-list" hidden>‹</button>
+      <h2 id="thread-title-heading" hidden><span role="button" tabindex="0" id="thread-title" class="thread-title-button" aria-keyshortcuts="Shift+F10"><span></span></span></h2>
+      <button type="button" id="thread-more" aria-label="Thread actions" aria-haspopup="menu" hidden>⋯</button>
     </div>
     <div id="thread-people" hidden></div>
     <div id="cover-home">
       <div id="cover-content">
         <section id="thread-asks" aria-label="Open questions"></section>
         <section id="thread-cover" aria-label="Cover" tabindex="-1" hidden></section>
+        <section id="thread-info" aria-label="Thread information" hidden>
+          <dl>
+            <dt>Started</dt><dd data-thread-started></dd>
+            <dt>People</dt><dd data-thread-people></dd>
+            <dt>Messages</dt><dd data-thread-count></dd>
+          </dl>
+          <div class="thread-info-actions">
+            <button type="button" data-thread-choice="rename">Rename</button>
+            <button type="button" data-thread-choice="link">Copy link</button>
+          </div>
+        </section>
       </div>
     </div>
     <aside id="cover-side" aria-label="Beside the chat" hidden>
@@ -135,7 +148,7 @@
       </div>
     </aside>
     <div id="reading-adjust" aria-hidden="true"></div>
-    <section id="messages" aria-labelledby="thread-title"></section>
+    <section id="messages" aria-labelledby="thread-title-heading"></section>
     <div class="new-line" id="thread-end" hidden></div>
     <nav id="next-for-you" hidden aria-labelledby="next-label">
       <strong id="next-label">Next for you</strong>

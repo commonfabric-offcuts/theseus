@@ -1,9 +1,50 @@
 import { faceTone, initials } from './face.mjs';
 import { byHands, clearHands, handOf, heldGroups, nextForYou, nextHandCheck, stateLine, watchHands } from './thread-hands.mjs';
+import { pieceFailed } from './recovery.mjs';
+import { pagedThreads, railActions } from './menu-targets.mjs';
 import { loadOverview, overview } from './overview-load.mjs';
 import { checkedView } from '../../web/freshness.mjs';
 import { calendarHeadings } from '../../web/dossier-calendar.mjs';
 import { watchDays } from '../../web/times.mjs';
+import { glyph } from '../../web/glyphs.mjs';
+
+export function threadPinCounts(pieces) {
+  const counts = new Map();
+  for (const pin of pieces) {
+    if (!pin.root_id || pin.gone || pin.moved || pin.trashed) continue;
+    counts.set(pin.root_id, (counts.get(pin.root_id) || 0) + 1);
+  }
+  return counts;
+}
+
+// Keep the existing Ask or unread node in place. The overview's optional
+// preview remains the fourth child, including while a pin is added or lost.
+function markThread(node, count) {
+  const slot = node.children[2];
+  const marked = slot.tagName !== 'STRONG';
+  if (!count) {
+    if (marked) slot.replaceWith(slot.firstElementChild);
+    return;
+  }
+  const label = count === 1 ? 'Pinned' : count + ' pinned';
+  if (marked) {
+    const words = slot.lastElementChild.lastChild;
+    if (words.data !== label) words.data = label;
+    return;
+  }
+  const doc = node.ownerDocument;
+  const flags = doc.createElement('div'), pin = doc.createElement('i');
+  flags.className = 'thread-flags';
+  pin.className = 'thread-pin';
+  pin.append(glyph('pin', doc, 16), label);
+  slot.replaceWith(flags);
+  flags.append(slot, pin);
+}
+
+function badge(node) {
+  const slot = node.children[2];
+  return slot.tagName === 'STRONG' ? slot : slot.firstElementChild;
+}
 
 const clock = new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit' });
 const date = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric' });
@@ -83,6 +124,21 @@ export function threadList(doc, signal, session, preview) {
       release();
     }, { signal });
   }
+  let pins = new Map();
+  // Late summaries update only the affected marks, never the row order,
+  // keyboard focus or paging cursors. Newly opened folds use the same map.
+  doc.getElementById('pins-rail').addEventListener('thread-pins', event => {
+    const before = pins;
+    pins = threadPinCounts(event.detail);
+    if (!pins.size && !before.size) return;
+    function patch(node, id) {
+      if (pins.get(id) !== before.get(id)) markThread(node, pins.get(id));
+    }
+    if (current.firstChild) patch(current, session.threadRows.get(current)?.id);
+    for (const [key, node] of nodes) {
+      if (node.dataset.threadId && !key.includes('Trash:')) patch(node, node.dataset.threadId);
+    }
+  }, { signal });
   function element(key, tag) {
     if (!nodes.has(key)) nodes.set(key, doc.createElement(tag));
     return nodes.get(key);
@@ -128,13 +184,18 @@ export function threadList(doc, signal, session, preview) {
     if (node === current) node.tabIndex = -1;
     if (node !== current) {
       node.dataset.threadId = row.id;
+      if (row.menuTarget) pagedThreads.set(node, row.menuTarget);
+      else pagedThreads.delete(node);
       node.setAttribute('aria-keyshortcuts', 'Shift+F10');
       node.href = '/clew/?' + new URLSearchParams({ topic: views.topic.id, message: row.id });
     }
-    if (!node.firstChild) node.append(doc.createElement('span'), doc.createElement('small'), doc.createElement('strong'));
+    if (!node.firstChild) {
+      node.append(doc.createElement('span'), doc.createElement('small'), doc.createElement('strong'));
+      if (node !== current) node.append(railActions(doc));
+    }
     const slot = grouped && key === 'Open';
     const hand = slot ? row.hand : null;
-    const mark = node.children[1], detail = node.children[2];
+    const mark = node.children[1], detail = badge(node);
     text(node.firstChild, row.title);
     // Update existing words in place. New labels and faces wait for
     // release. A count never borrows the time or portrait column.
@@ -175,6 +236,7 @@ export function threadList(doc, signal, session, preview) {
       }
     } else text(detail, owned ? stateLine(hand, nameOf) :
       row.waiting ? 'Ask' : news);
+    if (pins.size || detail !== node.children[2]) markThread(node, key !== 'Trash' && pins.get(row.id));
     if (wide) {
       if (selected) node.setAttribute('aria-current', 'page');
       else node.removeAttribute('aria-current');
@@ -205,9 +267,19 @@ export function threadList(doc, signal, session, preview) {
     return button;
   }
   let flatTopic;
+  function awaitingKeptRows() {
+    return includeKept && !active && !openRows.querySelector('a[data-thread-id]');
+  }
   function showTopic(all, groups, hasMore, totals, holdingRows) {
     topic.hidden = !!active;
     if (active) return;
+    // On a new visit the sparse opening omits Keep rows. Wait for the
+    // inclusive order before exposing tap targets that would move.
+    if (awaitingKeptRows() && pages.get('Open')?.loading) {
+      finished.hidden = newThread.hidden = true;
+      reconcile(openRows, [pager('Open', 'topic')]);
+      return;
+    }
     // The plain topic follows page order, which can differ from the
     // calendar. Keep its own slots across arrivals and ownership changes.
     if (grouped) flatTopic = undefined;
@@ -397,10 +469,17 @@ export function threadList(doc, signal, session, preview) {
     pages.set(group, page);
     if (!refresh) paint();
     try {
-      const { listPage } = await loadOverview();
+      const { listPage } = await loadOverview().catch(error => {
+        if (!refresh && pages.get(group) === page) pieceFailed('Threads', signal, { group });
+        throw error;
+      });
       if (signal.aborted || pages.get(group) !== page) return;
-      const read = async (name, args) => checkedView(await session.api.view(name, args,
-        { signal, readClass: 'background' }), session.bootstrap.instance_id);
+      const read = async (name, args) => {
+        const opening = name === 'topic_open_dossiers' && args.cursor == null && awaitingKeptRows();
+        return checkedView(await session.api.view(name, args, {
+          signal, readClass: opening ? 'foreground' : 'background',
+        }), session.bootstrap.instance_id);
+      };
       const rows = replace ? [] : [...page.rows];
       let next = !replace && page.next != null ? page.next : group === 'Open' && !includeKept ? views.threadCursor : null;
       let loaded = replace ? 0 : depth;
@@ -486,7 +565,7 @@ export function threadList(doc, signal, session, preview) {
       if (rows !== items || !row || row.waiting) return;
       row.arrivals = count + ' new';
       if (!current.parentNode || (grouped && row.hand?.hands !== 'none') || page.hasAttribute('data-new-thread')) return;
-      const detail = current.children[2];
+      const detail = badge(current);
       if (!fixed.has(current) || detail.textContent) text(detail, row.arrivals);
     };
   };

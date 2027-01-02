@@ -14,6 +14,7 @@ from .database_contention import WriteHold, read_refusals
 from . import work
 from .wake_health import ANSWERING
 from .health import REASON
+from .hosted_notice import MAX_LISTED
 from .hosted_recovery import IDLE_REFRESH, MCP_RETRYABLE_STATES
 from . import builder_wake, checks_watch
 from . import route_pins, runner_faults
@@ -145,15 +146,22 @@ def _thread(value):
     raise RunnerError("INVALID_ARGUMENT", "thread_id must be a canonical lowercase UUID")
 
 
+def _refresh_deliveries(value):
+    if not isinstance(value, list) or len(value) > MAX_LISTED:
+        raise RunnerError("INVALID_ARGUMENT", "Name the refresh deliveries on this notice")
+    return list(dict.fromkeys(_text(item, "delivery_id") for item in value))
+
+
 def _turn(value):
     """The handed turn, exactly as the host saw it; refused rather than trimmed."""
-    if type(value) is not dict or set(value) != TURN_FIELDS:
+    if type(value) is not dict or not TURN_FIELDS <= set(value) <= TURN_FIELDS | {"refresh_deliveries"}:
         raise RunnerError("INVALID_ARGUMENT", "A handed wake names exactly its thread, turn, mode, client id and announced seq")
     if value["mode"] not in ("start", "steer"):
         raise RunnerError("INVALID_ARGUMENT", "A handed turn was started or steered")
     return dict(thread_id=_thread(value["thread_id"]), turn_id=_text(value["turn_id"], "turn_id"), mode=value["mode"],
                 client_id=_text(value["client_id"], "client_id"),
-                announced_seq=_bounded(value["announced_seq"], 0, MAX_SEQ, "announced_seq"))
+                announced_seq=_bounded(value["announced_seq"], 0, MAX_SEQ, "announced_seq"),
+                refresh_deliveries=_refresh_deliveries(value.get("refresh_deliveries", [])))
 
 
 def _usage(value):
@@ -440,6 +448,8 @@ class Runner:
                                "handed_seq": row["handed_seq"],
                                "route_binding": {"instance_id": self.instance_id, "actor_id": row["recipient_id"], "db_path": str(self.path),
                                                  "authority_id": self.binding["authority_id"], "authority_epoch": self.binding["authority_epoch"]}})
+                if self._has_pending_refresh_handoff(db, row["recipient_id"]):
+                    claims[-1]["recover_refresh_start"] = True
                 if queue_item is not None:
                     queue_wake.record_claim(db, row["recipient_id"], queue_workspace, queue_item, placement, attempt, claim, now)
                     claims[-1]["queue_item"] = queue_item
@@ -558,11 +568,11 @@ class Runner:
     def _hand(self, db, now, attempt, row, turn):
         """Settle a claim whose work a running Codex turn now holds; handed work does not re-wake by itself.
 
-        Two cases hand nothing, though the turn row is still recorded: a turn
+        Two cases leave the aggregate cursor unhanded: a turn
         that had already ended when its input was answered (a late steer), and
         a notice whose starting point Core handed back after the claim (a turn
-        that failed under the live claim). Either way every pending delivery is
-        named again by the next claim.
+        that failed under the live claim). A live turn can still hold the exact
+        refresh deliveries named in its accepted input.
         """
         if turn["client_id"] != CLIENT_PREFIX + attempt["id"]:
             raise RunnerError("INVALID_ARGUMENT", "A handed turn carries this attempt's client id")
@@ -612,7 +622,11 @@ class Runner:
         elif pending:
             handed = attempt["captured_seq"]
             # The turn now holds what its notice named: it is in each of those topics.
-            work.turn_handed(db, attempt["id"], attempt["recipient_id"], attempt["handed_seq"], turn["announced_seq"], now)
+            work.turn_handed(db, attempt["id"], attempt["recipient_id"], attempt["handed_seq"],
+                             turn["announced_seq"], now)
+        if not ended:
+            self._refreshes_handed(db, attempt["id"], attempt["recipient_id"], turn["refresh_deliveries"],
+                                   turn["announced_seq"], now)
         # Only a delivery that arrived after the claim, and is still pending,
         # makes the recipient due again: one the turn already handled is not.
         if pending and row["last_seq"] > attempt["captured_seq"] and self._pending_above(db, attempt["recipient_id"], attempt["captured_seq"]):
@@ -652,27 +666,30 @@ class Runner:
                     turn["announced_seq"], now, ended["final_status"] if ended else None, ended["error_code"] if ended else None,
                     now if ended else None))
 
-    def _recover_builder_hand(self, db, now, actor, thread, pending, observation):
+    def _recover_start_hand(self, db, now, actor, thread, pending, observation):
         """Adopt an exact native start without settling any newer delivery claim."""
         client = pending["client_id"]
         attempt = db.execute("SELECT * FROM wake_attempts WHERE id=? AND recipient_id=?",
                              (client[len(CLIENT_PREFIX):], actor)).fetchone()
         if attempt is None:
-            raise RunnerError("INVALID_ARGUMENT", "The reserved builder start has no matching claim")
+            raise RunnerError("INVALID_ARGUMENT", "The reserved start has no matching claim")
         turn = dict(thread_id=thread, turn_id=observation["turn_id"], client_id=client, mode="start",
                     announced_seq=pending["announced_seq"])
         known = db.execute("SELECT thread_id,turn_id,final_status FROM hosted_turns WHERE attempt_id=?",
                            (attempt["id"],)).fetchone()
         if known and (known["thread_id"], known["turn_id"]) != (thread, turn["turn_id"]):
-            raise RunnerError("INVALID_ARGUMENT", "The reserved builder start names a different turn")
-        builder_wake.record_delivery(db, actor, pending["wake_source"], attempt["id"], pending.get("wake_kind"),
-                                     pending.get("wake_checks", ()))
+            raise RunnerError("INVALID_ARGUMENT", "The reserved start names a different turn")
+        if "wake_source" in pending:
+            builder_wake.record_delivery(db, actor, pending["wake_source"], attempt["id"], pending.get("wake_kind"),
+                                         pending.get("wake_checks", ()))
         ended = db.execute("SELECT final_status,error_code FROM hosted_turns INDEXED BY hosted_turns_turn "
                            "WHERE thread_id=? AND turn_id=? AND final_status IS NOT NULL LIMIT 1",
                            (thread, turn["turn_id"])).fetchone()
         if known is None:
             self._insert_hosted_hand(db, now, attempt, turn, ended)
             if ended is None:
+                self._refreshes_handed(db, attempt["id"], actor, pending.get("refresh_deliveries", []),
+                                       turn["announced_seq"], now)
                 self._record_uncounted_start(db, attempt["id"])
                 self._turn_handed(db, attempt, turn, now, False)
         if ended is not None or observation["active"] or observation.get("replay_end"):
@@ -735,6 +752,7 @@ class Runner:
             db.execute("UPDATE hosted_turns SET " + ",".join(key + "=?" for key in sorted(counts)) + " WHERE attempt_id=?",
                        [counts[key] for key in sorted(counts)] + [rows[0]["attempt_id"]])
         for row in rows:
+            self._refreshes_turn_ended(db, row["attempt_id"], row["recipient_id"], now)
             if row["mode"] == "start":
                 uncounted = db.execute("DELETE FROM metadata WHERE key=?",
                                        (UNCOUNTED_START + row["attempt_id"],)).rowcount

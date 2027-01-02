@@ -1,3 +1,4 @@
+import { pieceFailed } from './recovery.mjs';
 // Share one request, including a close and reopen before the first response.
 let loading;
 export function loadOverview() {
@@ -13,7 +14,7 @@ export function loadOverview() {
 export function overview(doc, signal, paint) {
   const win = doc.defaultView, page = doc.getElementById('clew');
   const list = doc.getElementById('all-threads'), back = doc.getElementById('back-to-thread');
-  const close = doc.getElementById('close-thread'), history = win.history;
+  const close = doc.getElementById('close-thread'), heldClose = doc.getElementById('held-close-thread'), history = win.history;
   const startButton = doc.getElementById('new-thread'), heading = doc.getElementById('thread-heading');
   const controls = [...doc.querySelectorAll('[aria-controls=all-threads]')];
   const views = doc.getElementById('topic-views'), space = doc.createElement('div');
@@ -37,7 +38,8 @@ export function overview(doc, signal, paint) {
       if (pending !== request || signal.aborted || list.hidden) return;
       pending = null;
       list.removeAttribute('aria-busy');
-      total.textContent = 'Couldn’t load threads. Reload the page to try again.';
+      total.textContent = 'Couldn’t load threads. Try again.';
+      pieceFailed('Threads', signal);
     });
   }
   function show(open) {
@@ -78,7 +80,7 @@ export function overview(doc, signal, paint) {
     else show(false);
   }
   function open(trigger) {
-    if (!available || signal.aborted || doc.documentElement.matches('.show-team, .show-knowledge')) return;
+    if (!available || signal.aborted || doc.documentElement.matches('.show-team, .show-knowledge, .show-pins')) return;
     if (!list.hidden) return dismiss();
     restore = trigger;
     try { history.pushState({ ...history.state, clewThreads: true }, ''); }
@@ -87,8 +89,8 @@ export function overview(doc, signal, paint) {
   }
   for (const button of controls) button.addEventListener('click', () => open(button), { signal });
   // Let the next page claim history after the list has given it back.
-  list.addEventListener('click', event => {
-    const button = event.target.closest('.topic-tabs button:enabled');
+  page.addEventListener('click', event => {
+    const button = event.target.closest('.topic-tabs button:enabled, #pins-rail .pin-row, #pins-rail [data-pins=large]');
     if (!button || list.hidden) return;
     event.preventDefault();
     event.stopPropagation();
@@ -110,7 +112,7 @@ export function overview(doc, signal, paint) {
   let start;
   page.addEventListener('touchstart', event => {
     const point = event.touches[0];
-    start = narrow.matches && !list.inert && list.hidden && !event.target.closest('#team-list, #knowledge') && !page.dataset.panel && event.touches.length === 1 &&
+    start = narrow.matches && !list.inert && list.hidden && !event.target.closest('#team-list, #knowledge, #pins-gallery') && !page.dataset.panel && event.touches.length === 1 &&
       !event.target.closest('a,button,textarea,input,pre,.md-table-wrap,[contenteditable]') &&
       point.clientX < win.innerWidth - 24 && doc.getSelection()?.isCollapsed ? point : null;
   }, { signal, passive: true });
@@ -127,12 +129,12 @@ export function overview(doc, signal, paint) {
   signal.addEventListener('abort', () => {
     restore = null;
     show(false);
-    close.hidden = true;
+    close.hidden = heldClose.hidden = true;
     for (const id of ['day-list','past-list','thread-total','overview-title','overview-path'])
       doc.getElementById(id).replaceChildren();
   }, { once: true });
   function sync(active) {
-    close.hidden = !active;
+    close.hidden = heldClose.hidden = !active;
     if (!available) {
       available = true;
       if (history.state?.clewThreads && !history.state?.clewSettings) show(true);

@@ -7,7 +7,7 @@ import json
 from . import builder_wake, checks_watch
 from .contract import _json
 from .route_pins import RoutePinError
-from .runner import CLIENT_PREFIX, MAX_SEQ, RunnerError, _bounded, _text, _thread
+from .runner import CLIENT_PREFIX, MAX_SEQ, RunnerError, _bounded, _refresh_deliveries, _text, _thread
 
 
 def _key(actor, thread):
@@ -25,6 +25,14 @@ def _write(db, actor, thread, state):
 
 
 class HostedPrompts:
+    def _has_pending_refresh_handoff(self, db, actor):
+        try:
+            thread = self._hosted_thread(db, actor)
+        except RoutePinError:
+            return False
+        pending = _state(db, actor, thread).get('pending') if thread else None
+        return bool(pending and pending.get('refresh_deliveries'))
+
     def _applied_hosted_prompt_version(self, db, actor):
         try:
             thread = self._hosted_thread(db, actor)
@@ -47,7 +55,7 @@ class HostedPrompts:
         _text(child_id, 'child_id')
         if observation is not None:
             required = {'turn_id', 'active', 'clients', 'settled_client'}
-            if (type(observation) is not dict or not required <= set(observation) <= required | {'turn_status', 'announced_seq', 'replay_end'} or
+            if (type(observation) is not dict or not required <= set(observation) <= required | {'turn_status', 'announced_seq', 'replay_end', 'refresh_deliveries'} or
                     type(observation['active']) is not bool or type(observation['clients']) is not list or
                     len(observation['clients']) > 128 or any(type(client) is not str or len(client) > 200 for client in observation['clients']) or
                     observation['turn_id'] is None and (observation['active'] or observation['clients'])):
@@ -66,8 +74,10 @@ class HostedPrompts:
             if 'announced_seq' in observation:
                 _bounded(observation['announced_seq'], 0, MAX_SEQ, 'announced_seq')
 
+        refresh_deliveries = _refresh_deliveries(observation.get('refresh_deliveries', [])) if observation else []
+
         def action(db, now):
-            attempt = db.execute('SELECT a.id,a.captured_seq FROM wake_attempts a JOIN recipient_schedule r ON r.claim_token=a.claim_token '
+            attempt = db.execute('SELECT a.id,a.captured_seq,r.last_seq FROM wake_attempts a JOIN recipient_schedule r ON r.claim_token=a.claim_token '
                                  'AND r.recipient_id=a.recipient_id WHERE a.claim_token=? AND a.runner_token=? '
                                  'AND a.recipient_id=? AND a.lease_until_ms>?', (claim_token, runner_token, actor, now)).fetchone()
             if attempt is None or self._ownership(self._runner_state(db), guard, runner_token, now) != 'running':
@@ -93,16 +103,18 @@ class HostedPrompts:
                     reply['pending_start'] = {'client_id': pending['client_id'], 'settled': settled, 'prior_pid': prior_pid}
                     if 'wake_source' in pending:
                         reply['pending_start']['builder_wake'] = True
+                    if pending.get('refresh_deliveries'):
+                        reply['pending_start']['refresh_handoff'] = True
                 return reply, False
 
             before = observation['turn_id']
             repaired, recovered = False, {}
             if pending:
                 if before != pending['previous_turn'] and pending['client_id'] in observation['clients']:
-                    if 'wake_source' in pending:
+                    if 'wake_source' in pending or pending.get('refresh_deliveries'):
                         if observation.get('turn_status') is None:
                             return {'status': 'unconfirmed'}, False
-                        self._recover_builder_hand(db, now, actor, thread, pending, observation)
+                        self._recover_start_hand(db, now, actor, thread, pending, observation)
                         recovered["recovered_start"] = {"turn_id": before, "client_id": pending["client_id"]}
                     if pending.get('apply_prompt', True):
                         state.update(applied_version=pending['version'], applied_turn=before)
@@ -110,7 +122,8 @@ class HostedPrompts:
                     return {'status': 'unconfirmed'}, False
                 del state['pending']
                 repaired = True
-            superseded = recovered and wake and builder_wake.supersede_recovered_checks(db, wake, pending)
+            superseded = (recovered and wake and 'wake_source' in pending
+                          and builder_wake.supersede_recovered_checks(db, wake, pending))
             if wake and builder_wake.was_delivered(db, actor, wake['source']):
                 if repaired:
                     _write(db, actor, thread, state)
@@ -129,11 +142,17 @@ class HostedPrompts:
             state['pending'] = {'client_id': CLIENT_PREFIX + attempt['id'],
                                 'version': version if version is not None else state.get('applied_version', 0),
                                 'previous_turn': before, 'child': child_id}
-            if wake:
+            if wake or refresh_deliveries:
                 announced = observation.get('announced_seq', 0)
-                if announced > attempt['captured_seq']:
+                if wake and announced > attempt['captured_seq']:
                     raise RunnerError('INVALID_ARGUMENT', 'A wake can only announce captured deliveries')
-                state['pending'].update(wake_source=wake['source'], wake_kind=wake['notice']['kind'], announced_seq=announced,
+                if announced > attempt['last_seq']:
+                    raise RunnerError('INVALID_ARGUMENT', 'A notice cannot announce a delivery that does not exist')
+                state['pending']['announced_seq'] = announced
+            if refresh_deliveries:
+                state['pending']['refresh_deliveries'] = refresh_deliveries
+            if wake:
+                state['pending'].update(wake_source=wake['source'], wake_kind=wake['notice']['kind'],
                                         apply_prompt=version is not None)
                 # Recovery can run under a different claim with a different batch.
                 checks = checks_watch.results(wake["notice"])

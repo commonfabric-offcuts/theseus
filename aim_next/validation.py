@@ -133,6 +133,7 @@ COMMANDS = {
     "message.edit": "_command_message_edit",
     "message.design": "_command_message_design",
     "message.refresh": "_command_message_refresh",
+    "refresh.complete": "_command_refresh_complete",
     "message.edit_open": "_command_message_edit_open", "message.edit_draft": "_command_message_edit_draft",
     "message.edit_close": "_command_message_edit_close",
     "topic.read_through": "_command_topic_read_through",
@@ -339,6 +340,7 @@ REQUIRED_EXPECTED = {"release_card.update": "message_revision", "current_rule.up
                      "stack.place": "place_revision", "stack.level": "level_revision", "stack.name": "name_revision", "stack.join": "join_revision",
                      "stack.trash": "trash_revision", "stack.tag": "tag_revision",
                      "stack.move": "move_revision", "stack.cover": "cover_revision", "stack.cover_refresh": "cover_revision"}
+EXPECTED["refresh.complete"] = set()
 EXPECTED["workspace.delegation_set"] = set()
 EXPECTED["workspace.hosted_seat_refresh_delegate_set"] = set()
 EXPECTED["pipeline.clock_record"] = {"clock_revision"}
@@ -524,9 +526,9 @@ VIEWS = {
     "rail_pins": {"cursor", "limit"},
     "topic_pulse": {"topic_id"},
     "outcome_pulse": {"workspace_id"},
-    "reply_destination": {"topic_id"}, "topic_opening": {"topic_id", "message_id", "dismissed_answers"},
+    "reply_destination": {"topic_id"}, "topic_opening": {"topic_id", "message_id", "dismissed_answers", "position_format"},
     "topic_messages": {"topic_id", "cursor", "limit", "audience", "direction", "items", "message_ids", "include_dossier_title", "dossier_id", "dossier_branch", "position_format", "exchanges", "exchange_layout", "read_marks", "window_snapshot"}, "source": {"source_ref", "kind", "id", "revision"},
-    "topic_dossiers": {"topic_id", "cursor", "through", "limit", "dismissed_answers"}, "topic_dossier_counts": {"topic_id", "window", "dismissed_answers"},
+    "topic_dossiers": {"topic_id", "cursor", "through", "limit", "dismissed_answers", "position_format"}, "topic_dossier_counts": {"topic_id", "window", "dismissed_answers"},
     "topic_open_dossiers": {"topic_id", "cursor", "limit", "one_dossier", "include_notices", "include_moving"},
     "dossier_oldest_unread": {"topic_id", "root_id"},
     "topic_links": {"topic_id", "cursor", "limit"},
@@ -713,7 +715,7 @@ def _view_arguments(name, args):
     if name == "knowledge_page_photos" and "overview" in args:
         if type(args["overview"]) is not bool or (args["overview"] and args.keys() & {"cursor", "limit"}):
             raise Refusal("INVALID_ARGUMENT", "A photo overview does not take a cursor or limit")
-    if name in ("topic_messages", "stack_positions") and "position_format" in args:
+    if name in ("topic_messages", "stack_positions", "topic_opening", "topic_dossiers") and "position_format" in args:
         from .dossier_positions import FORMAT
         if args["position_format"] != FORMAT:
             raise Refusal("INVALID_ARGUMENT", "Unsupported dossier position format")
