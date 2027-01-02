@@ -148,11 +148,13 @@ class OpenCase(StartLineCase):
                          (said, ["owner"], said))
 
     def test_the_switch_widens_it_to_every_user_facing_feature_and_only_those(self):
-        cases = [((), False), (("--every-feature",), False), (("--user-facing",), False),
-                 (("--every-feature", "--user-facing"), True), (("--owner-decides",), True)]
-        for flags, told in cases:
+        first = [(1, "Kite page ", 86)]
+        both = [(3, "Kite page --user-facing", 91), (2, "Kite page --every-feature", 91), (1, "Kite page ", 80)]
+        cases = [((), False, ()), (("--every-feature",), False, first), (("--user-facing",), False, first),
+                 (("--every-feature", "--user-facing"), True, both), (("--owner-decides",), True, first)]
+        for flags, told, duplicates in cases:
             with self.subTest(flags=flags):
-                number = self.add("Kite page %s" % "".join(flags), "Agent-found words.")
+                number = self.add("Kite page %s" % "".join(flags), "Agent-found words.", duplicates=duplicates)
                 result = self.opened(number, *flags)
                 self.assertEqual((result["owners_item"], result["to_owner"]), (False, told))
                 self.assertEqual(self.told(result["message_id"]), ["owner"] if told else [])

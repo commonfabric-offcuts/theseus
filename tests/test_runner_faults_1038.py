@@ -456,34 +456,48 @@ class FaultCase(effects.EffectsRunnerCase):
 
     def test_1038_actual_continuing_writer_exhausts_without_partial_mutation(self):
         def check(runner, guard, token):
-            # This observation measures actual SQLite waits and elapsed time;
-            # it deliberately selects the production clock rather than virtual time.
-            runner.storage_clock = time.monotonic
+            # SQLite still waits on the real writer. Charge the retry budget
+            # exactly the configured busy timeout per refusal. A descheduled
+            # process can otherwise miss its first retry on a loaded host.
+            spent = [0.0]
+            runner.storage_clock = lambda: spent[0]
             writer = sqlite3.connect(str(self.path), isolation_level=None)
             before = self.sql('SELECT version,runner_token,lease_until_ms FROM runner_state')
             calls, delays = [], []
             original = self.store.renew_runner
             def renew():
-                calls.append(time.monotonic()); return original(guard, token)
+                start = time.monotonic()
+                try:
+                    return original(guard, token)
+                finally:
+                    calls.append(time.monotonic() - start)
+                    spent[0] += effects_runner.WRITE_BUSY_MS / 1000
             def sleep(delay):
-                delays.append(delay); time.sleep(delay)
+                delays.append(delay)
+                time.sleep(delay)
+                spent[0] += delay
             runner.storage_sleep = sleep
             writer.execute('BEGIN IMMEDIATE'); started = time.monotonic()
             try:
                 with self.assertRaises(RunnerError) as caught: runner._storage(renew)
             finally:
                 writer.close()
-            elapsed = time.monotonic() - started
+            observed = time.monotonic() - started
+            elapsed = runner.storage_clock()
             self.assertEqual(caught.exception.code, 'DATABASE_BUSY')
             # The budget permits a retry after one five-second busy timeout.
             # The in-flight second attempt can finish after the retry deadline.
             self.assertEqual(len(calls), 2)
+            self.assertEqual(delays, [.1])
+            self.assertGreaterEqual(min(calls), 5)
+            self.assertGreaterEqual(observed, 10)
+            self.assertLess(observed, 14, calls)
             self.assertGreaterEqual(elapsed, 10)
             self.assertLess(elapsed, 14)
             self.assertLessEqual(sum(delays), 2.5)
             self.assertEqual(self.sql('SELECT version,runner_token,lease_until_ms FROM runner_state'), before)
             print(json.dumps({'actual_sqlite_exhaustion_attempts': len(calls), 'backoffs': delays,
-                              'observed_seconds': round(elapsed, 4), 'partial_mutation': False}))
+                              'observed_seconds': round(observed, 4), 'budget_seconds': elapsed, 'partial_mutation': False}))
         self.storage(check)
 
     def test_1038_real_writer_prevents_pause_without_inventing_a_kept_record(self):

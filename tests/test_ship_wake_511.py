@@ -46,6 +46,10 @@ class ShipWakeCase(QueueWakeFixture):
                     body="Begin the piece.", attachments=[]),
                                     opening, {"opening_revision": 0}, actor=actor))
         root = self.committed(self.command("opening.publish", {}, opening, {"opening_revision": 1}, actor=actor))
+        # A pending topic can outlive the test clock's jump to renewal.
+        # Keep a Wheelhouse request from turning a ship-only wake into a mixed wake.
+        self.committed(self.command("topic.pulse_cadence", {"cadence": "hand"}, {"topic_id": topic},
+                                    {"cadence_revision": 0}, actor=BUILDER))
         return {"kind": "message", "id": root["message_id"], "revision": 1}
 
     def start(self, item, lane, topic, *, actor="owner", source=None, take=False):

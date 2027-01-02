@@ -37,7 +37,8 @@ class CoverCapacityCase(fixtures.CoverCase):
         for text in (board, 'Long cover ' + 'x' * (20000 - len('Long cover '))):
             with self.subTest(characters=len(text)):
                 code, output, error = self.run_cli('cover', root, '--nature', 'Tracking', '--stands', text)
-                self.assertEqual((code, error), (0, 'TLDR_LONG: keep the first sentence of --stands to 160 characters\n'), output)
+                chart = 'Try Chart for this comparison. See aim-next cover --parts.\n' if text == board else ''
+                self.assertEqual((code, error), (0, chart + 'TLDR_LONG: keep the first sentence of --stands to 160 characters\n'), output)
                 self.assertIn('  stands: ' + text + '\n', output)
                 code, output, error = self.run_cli('cover', root)
                 self.assertEqual((code, error), (0, ''), output)

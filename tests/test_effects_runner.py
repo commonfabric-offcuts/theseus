@@ -1200,7 +1200,7 @@ finally:db.close()
         # In WAL the runner must finish a hinted read of the old snapshot
         # before the writer may finish. A second hint must lead to a fresh
         # schedule read after commit or rollback. In DELETE the writer
-        # starts after the runner's first read, holds its spilled transaction
+        # starts after startup sampling, holds its spilled transaction
         # until the runner's own read is refused by it, and the runner is
         # stopped once it has read the finished transaction and has nothing
         # left to do at once. A loaded machine changes how long each step
@@ -1215,8 +1215,8 @@ finally:db.close()
         #   storage refused from its first call. The writer needs a successful
         #   first read. If storage also refuses renewals the loop could keep
         #   retrying without reaching a later stop;
-        # - in WAL, the runner reaches renewal without going idle after the
-        #   startup health write, so the writer never started;
+        # - the runner reaches renewal without going idle after the startup
+        #   health write, so the writer never started;
         # - the first read begun after the writer is done is refused (a lock
         #   outlived its transaction);
         # - the runner begins two lease renewals with no read begun between
@@ -1241,7 +1241,7 @@ finally:db.close()
         started=time.monotonic();original_connect=sqlite3.connect
         original_read=Store.runner_schedule;original_loop_read=api.EffectsLoop._read
         original_wait = api.EffectsLoop._wait
-        original_renew=Store.renew_runner
+        original_renew = api.EffectsLoop._renew
         def stop(reason):
             # Runs on the runner's own thread, so the stop is seen at its next step.
             stops.append(reason);os.kill(os.getpid(),signal.SIGTERM)
@@ -1257,6 +1257,12 @@ finally:db.close()
             finally:db.close()
         class Spill(sqlite3.Connection):
             def commit(db):
+                # A slow spill can cross the next runner renewal. Pin this
+                # fixture topic to manual Wheelhouse updates in the same
+                # transaction so renewal cannot enqueue an unrelated request.
+                from aim_next import pulse_cadence
+                pulse_cadence.configure(db, 'spill-topic', 'hand', {'cadence_revision': 0},
+                                        current=None, now=int(time.time() * 1000))
                 # After Core releases its SAVEPOINT, force actual dirty-page
                 # eviction in this same uncommitted transaction.
                 # A large application value alone did not reliably spill.
@@ -1297,25 +1303,26 @@ finally:db.close()
             thread.start()
         def loop_wait(loop, timeout):
             # The first health sample writes immediately after the initial
-            # schedule read. Holding the WAL writer then would block the loop
+            # schedule read. Holding either writer then could block the loop
             # before it could service the hint that releases that writer.
             # Wait for the recorded sample and drain any startup hints first.
-            if (wal and not threads and reads and timeout > 0
+            if (not threads and reads and timeout > 0
                     and loop.machine_due > 0 and loop.dirty_at is None):
                 start_writer()
                 if not at_commit.wait(10):
                     release.set()
-                    stop('the WAL writer never reached the spill')
+                    stop('the writer never reached the spill')
             return original_wait(loop, timeout)
         def loop_read(loop,hint):
             asked.append(hint);return original_loop_read(loop,hint)
-        def renew(store,*args,**kwargs):
-            if wal and not threads:
+        def renew(loop):
+            # One lease renewal can retry a busy storage call.
+            if not threads:
                 stop('the runner never went idle after the startup health write')
             if at_commit.is_set():
                 quiet[0]+=1
                 if quiet[0]==2:stop('the runner renewed twice with no read while the writer was at COMMIT or done')
-            return original_renew(store,*args,**kwargs)
+            return original_renew(loop)
         def wal_schedule(store, routed, row):
             # Observe the runner's own schedule transaction. A different
             # connection can see a different snapshot.
@@ -1347,9 +1354,7 @@ finally:db.close()
             # an ok read begun after the writer was done.
             if after_done or (not wal and any(r['status']=='DATABASE_BUSY' for r in reads)):final.set()
             reads.append(dict(row,at=time.monotonic()-started,status='ok',due=value['next_due_ms']))
-            if not wal and not threads:
-                start_writer()
-            elif wal and row['hint'] and hints and not release.is_set():
+            if wal and row['hint'] and hints and not release.is_set():
                 release.set()
                 if not done.wait(10):
                     stop('the WAL writer did not finish after the runner read')
@@ -1373,7 +1378,7 @@ finally:db.close()
             if event['event']=='settled':os.kill(os.getpid(),signal.SIGTERM)
         try:
             with mock.patch.object(sqlite3,'connect',connect),mock.patch.object(Store,'runner_schedule',read), \
-                    mock.patch.object(api.EffectsLoop,'_read',loop_read),mock.patch.object(Store,'renew_runner',renew), \
+                    mock.patch.object(api.EffectsLoop,'_read',loop_read),mock.patch.object(api.EffectsLoop,'_renew',renew), \
                     mock.patch.object(api.EffectsLoop, '_wait', loop_wait), \
                     mock.patch.object(api,'NativeWatch',Watch):
                 result=api.run_foreground(self.profile_path,'spill-loop',self.map_path,
@@ -1410,11 +1415,20 @@ finally:db.close()
                             'real cache spill must block the read its write hint asked for')
         self.assertTrue(final.is_set(),'the runner must read the finished transaction')
         self.assertEqual(result['status'],'stopped')
-        expected=[('accepted',)] if commit else []
-        self.assertEqual(self.sql('SELECT outcome FROM wake_results'),expected)
-        self.assertEqual(self.sql('SELECT count(*) FROM deliveries'),[(1 if commit else 0,)])
-        self.assertEqual(self.sql('SELECT count(*) FROM wake_attempts'),[(1 if commit else 0,)])
-        if commit:self.assertEqual(receipts[0]['status'],'committed')
+        opening = None
+        if commit:
+            self.assertEqual(len(receipts), 1)
+            self.assertEqual(receipts[0]['status'], 'committed')
+            opening = receipts[0]['result']['message_id']
+        deliveries = self.sql('SELECT d.message_id,m.author_id,d.recipient_id FROM deliveries d '
+                              'LEFT JOIN messages m ON m.id=d.message_id')
+        # Distinguish a duplicate opening from a different message without logging bodies.
+        details = dict(opening=opening, deliveries=deliveries)
+        count = [(1 if commit else 0,)]
+        self.assertEqual(self.sql('SELECT outcome FROM wake_results'), [('accepted',)] if commit else [], details)
+        self.assertEqual(self.sql('SELECT count(*) FROM wake_attempts'), count, details)
+        self.assertEqual(self.sql('SELECT count(*) FROM deliveries'), count, details)
+        self.assertEqual(deliveries, [(opening, 'owner', 'agent-a')] if commit else [], details)
 
     def test_native_precommit_spill_busy_then_commit_discovers_real_work(self):
         self._native_spill(True)

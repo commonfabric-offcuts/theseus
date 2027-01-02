@@ -162,6 +162,15 @@ class RecoveryCase(unittest.TestCase):
         self.store.end_hosted_turn(self.g, self.t, turn['thread_id'], turn['turn_id'], 'completed')
         self.sql("UPDATE recipient_schedule SET next_due_ms=? WHERE recipient_id='agent-a'", (self.now,))
 
+    def warm_activity_cli(self):
+        # Keep cold imports outside the locked read's six-second deadline.
+        # Import only. Selecting a profile here would itself record activity.
+        root = Path(__file__).resolve().parents[1]
+        subprocess.run(['/usr/bin/python3', '-I', '-X',
+                        'pycache_prefix=' + str(self.path.parent / 'direct-cli-pycache'),
+                        '-c', 'import sys; sys.path.insert(0, sys.argv[1]); import aim_next.cli', str(root)],
+                       capture_output=True, check=True, timeout=30)
+
     def activity_cli(self, *arguments):
         profile = self.path.parent / 'contention-profile.json'
         if not profile.exists():
@@ -173,6 +182,7 @@ class RecoveryCase(unittest.TestCase):
                               capture_output=True, text=True, timeout=6)
 
     def test_hosted_cli_read_dispatches_while_activity_writer_is_locked(self):
+        self.warm_activity_cli()
         self.activity_turn('locked-read')
         pending = {item['id'] for item in self.pending()['items']}
         self.assertTrue(pending)
@@ -234,6 +244,7 @@ class RecoveryCase(unittest.TestCase):
 
     def test_lost_activity_records_allow_replacement_with_honest_receipt(self):
         self.assertIn('without recorded CLI activity', REASON)
+        self.warm_activity_cli()
         before = self.store.cli_activity('agent-a')['seq']
         for number in range(3):
             claim, turn = self.activity_turn('lost-activity-%s' % number)
@@ -294,8 +305,14 @@ class RecoveryCase(unittest.TestCase):
                 exchange(bridge.path, dict(method='view', binding=dict(bridge.binding, actor_id='agent-b'),
                                            name='deliveries', args={}))
             self.assertEqual(error.exception.code, 'BINDING_MISMATCH')
-            receipt, body = exchange(bridge.path, dict(method='command', binding=bridge.binding,
-                                                      envelope=envelope))
+            # The optional activity write and the command both hit the real
+            # lock. Exercise both refusals inside the unchanged frame deadline.
+            from unittest.mock import patch
+            from aim_next import hosted_cli, store
+            self.assertGreater(hosted_cli.DEADLINE, 2 * store.WRITE_BUSY_MS / 1000)
+            with patch.object(store, 'WRITE_BUSY_MS', 250):
+                receipt, body = exchange(bridge.path, dict(method='command', binding=bridge.binding,
+                                                          envelope=envelope))
             self.assertEqual(receipt['operation_id'], envelope['operation_id'])
             self.assertEqual(receipt['error']['code'], 'DATABASE_BUSY')
             self.assertTrue(receipt['error']['retryable'])

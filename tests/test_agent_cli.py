@@ -335,7 +335,7 @@ class AgentCLICase(AgentCLIBase):
             self.assertEqual(code, 0)
             self.committed(receipt)
         sent = self.source({"kind": "message", "id": receipt["result"]["message_id"]})
-        self.assertEqual(sent["body"], "Reply without a quote:\n\n> " + reason + "\n\n" + save["args"]["body"])
+        self.assertEqual(sent["body"], "> " + reason + "\n\n" + save["args"]["body"])
         self.assertEqual(sent["quotes"], save["args"]["quotes"])
         self.assertEqual(sent["addressees"], ["owner"])
 
@@ -720,7 +720,7 @@ class AgentCLICase(AgentCLIBase):
         self.assertEqual(output["selected"]["body"], "Selected revision one")
         message = self.source({"kind": "message", "id": output["sent"]["result"]["message_id"]})
         self.assertEqual(message["author"], "agent-a")
-        self.assertEqual(message["body"], "Reply without a quote:\n\n> " + reason + "\n\nExact documented reply")
+        self.assertEqual(message["body"], "> " + reason + "\n\nExact documented reply")
         self.assertEqual(message["quotes"], [{"source": selected, "excerpt": "Selected revision one"}])
         self.assertEqual(message["addressees"], ["owner"])
         self.assertEqual(message["intent"], "tell")

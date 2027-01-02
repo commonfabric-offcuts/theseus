@@ -201,16 +201,16 @@ class ImagesFixtureControls(unittest.TestCase):
         self.assertEqual(self.control("reset_drafts"), [])
 
     def test_a_save_that_comes_in_during_a_reset_waits_and_meets_its_revision(self):
-        # A page's save that reaches the server while the reset writes waits
-        # for it, then is refused at the revision it read before the reset.
+        # Concurrent edits in the same generation take effect in commit order.
+        # The late page save must wait for the reset and take the next revision.
         source = self.ready["sources"][1]
         authority = {key: self.authority()[key] for key in ("authority_id", "authority_epoch")}
-        def save(operation, revision, body):
+        def save(operation, revision, body, generation="held-generation"):
             return self.http("/api/command", {
                 "v": 1, "instance_id": self.ready["instance_id"], "kind": "draft.save",
                 "operation_id": operation, "target": {"draft_id": "held-draft"},
                 "expected": {"draft_revision": revision, "authority": authority},
-                "args": {"source_ref": source, "topic_id": "t1", "generation": "held-generation", "body": body}})
+                "args": {"source_ref": source, "topic_id": "t1", "generation": generation, "body": body}})
         status, receipt = save("first-save", 0, "Words before the reset")
         self.assertEqual((status, receipt["status"]), (200, "committed"), receipt)
         self.send("reset_drafts")
@@ -226,10 +226,16 @@ class ImagesFixtureControls(unittest.TestCase):
         self.assertEqual(self.mark(), "reached", "the page's save reached the Store once the reset was done")
         self.assertEqual(self.answer(), ["held-draft"])
         sender.join()
-        self.assertEqual([(status, receipt["status"], receipt["error"]["code"], receipt["error"]["current_versions"]) for status, receipt in late],
-                         [(200, "rejected", "REVISION_CONFLICT", {"draft_revision": 2})], late)
+        self.assertEqual([(status, receipt["status"], receipt["result"]) for status, receipt in late],
+                         [(200, "committed", {"draft_id": "held-draft", "draft_revision": 3, "generation": "held-generation"})], late)
         draft = self.view("editor_state", {"source_ref": source, "topic_id": "t1"})["draft"]
-        self.assertEqual((draft["body"], draft["revision"]), ("", 2))
+        self.assertEqual((draft["body"], draft["revision"]), ("Words after the reset", 3))
+
+        # A different generation cannot overwrite those words, even at the current revision.
+        status, refused = save("other-generation", 3, "Stale tab", generation="other-generation")
+        self.assertEqual((status, refused["status"], refused["error"]["code"]),
+                         (200, "rejected", "REVISION_CONFLICT"))
+        self.assertEqual(self.view("editor_state", {"source_ref": source, "topic_id": "t1"})["draft"], draft)
 
     def test_epoch_waits_for_a_request_holding_the_authority_shared(self):
         locks = list(Path(self.tmp.name).glob("aim-ux-http-*/control/authority.json.lock"))

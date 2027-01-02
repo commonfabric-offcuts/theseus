@@ -33,7 +33,9 @@ class KeptIdleCase(unittest.TestCase):
         self.addCleanup(sock.close)
         return sock
 
-    def request_bytes(self, extra=b'', path=b'/'):
+    def request_bytes(self, extra=b'', path=None):
+        if path is None:
+            path = fixtures.served_path(self.server.build, 'app.mjs').encode()
         return b'GET ' + path + b' HTTP/1.1\r\nHost: ' + self.server.authority.encode() + b'\r\n' + extra + b'\r\n'
 
     def answer(self, sock):

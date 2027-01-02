@@ -168,9 +168,8 @@ class HostReview(unittest.TestCase):
         for reason, status in [('runner_lease_lost', 'ownership_lost'), ('seat_runner_paused', 'paused'),
                                ('seat_schedule_invalid', 'paused')]:
             with self.subTest(reason=reason):
-                loop = EffectsLoop.__new__(EffectsLoop)
-                loop.profile = SimpleNamespace(instance_id='fixture')
-                loop.cleanup_uncertain = False
+                loop = EffectsLoop(SimpleNamespace(instance_id='fixture'), store=None, guard=None,
+                                   watch=None, routes={}, selected_executable=None)
                 loop._wait = Mock(side_effect=codex_host.HostFault(reason))
                 def pause(code, *, fault):
                     self.assertEqual(code, 'storage_failure')
@@ -179,7 +178,11 @@ class HostReview(unittest.TestCase):
                 loop._fault = Mock(side_effect=pause)
                 result = loop.run()
                 self.assertEqual(result['status'], status)
-                if reason != 'seat_schedule_invalid':
+                self.assertEqual(result['pause_saved'], status == 'paused')
+                self.assertTrue(result['cleanup_confirmed'])
+                if reason == 'seat_schedule_invalid':
+                    loop._fault.assert_called_once()
+                else:
                     loop._fault.assert_not_called()
 
 

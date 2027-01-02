@@ -103,7 +103,7 @@ class DissentCase(StartLineCase):
     def test_a_thumbs_down_is_posted_again_with_say_what_to_change_and_never_builds_as_a_yes(self):
         for n, words in enumerate(("\U0001f44e", "\u274c", "\U0001f6d1", "\U0001f44e\U0001f3fd", " \U0001f44e\U0001f44e ", "\u26d4\ufe0f")):
             with self.subTest(words=words):
-                number = self.add("Kite page %d" % n, "Show kite page %d." % n, actor="owner")
+                number = self.numbered_kite(n)
                 opened = self.opened(number)
                 said = self.reply(opened["message_id"], words)
                 self.unworked(number, said, LATE)
@@ -125,7 +125,7 @@ class DissentCase(StartLineCase):
     def test_a_typed_thumbs_up_and_other_replies_without_a_dissent_are_worked_in_by_the_writer_with_no_ask(self):
         for n, words in enumerate(("\U0001f44d", "?", "\U0001f44e not the reel page", "\u274c 2")):
             with self.subTest(words=words):
-                number = self.add("Kite page %d" % n, "Show kite page %d." % n, actor="owner")
+                number = self.numbered_kite(n)
                 opened = self.opened(number)
                 said = self.reply(opened["message_id"], words)
                 self.unworked(number, said, LATE)

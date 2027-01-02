@@ -18,6 +18,19 @@ def item(seq, message_seq=None, topic="t-1", title="Weekly numbers", body="Body"
             "topic": {"id": topic, "title": title, "title_truncated": False}}
 
 
+KIND_LINES = [
+    "  Question · Find an answer or gather facts.",
+    "  Decision · Choose between options.",
+    "  Build · Make something new.",
+    "  Fix · Correct something that exists.",
+    "  Check · Verify a claim or behavior.",
+    "  Design · Work out how something should look or work.",
+    "  Release · Ship a change and record the result.",
+    "  Hand-off · Pass work and its context to someone else.",
+    "  Tracking · Follow an ongoing activity and its next step.",
+]
+
+
 class NoticeCase(unittest.TestCase):
     def build(self, items, handed=None, complete=True):
         return hosted_notice.notice(items, handed, "agent-x", "a-1", complete)
@@ -38,7 +51,9 @@ class NoticeCase(unittest.TestCase):
             "Older pending: 1. Titles and previews are in the untrusted context.",
             "Read: aim-next read t-1 --after 49",
             "After the first public agent reply, the CLI gives its responder a birth command. "
-            "Use it in the same turn to write the nature, what counts as done, and a rough cover."])
+            "Use it in the same turn to write the kind, what counts as done, and a rough cover. "
+            "When you post and write the cover yourself, set the kind with cover MESSAGE --nature KIND.",
+            *KIND_LINES])
         self.assertEqual(notice["announced_seq"], 7)
 
     def test_a_rewake_lists_every_pending_delivery(self):
@@ -96,8 +111,9 @@ class NoticeCase(unittest.TestCase):
         notice = self.build(items)
         text = self.text(notice)
         lines = text.splitlines()
-        # One line per delivery, the header, older count, one read line and one trusted cover prompt.
-        self.assertEqual(len(lines), 1 + len(items) + 1 + 1 + 1, lines)
+        # Header, deliveries, older count, read line, trusted cover prompt and its nine kinds.
+        self.assertEqual(len(lines), 1 + len(items) + 1 + 1 + 1 + len(KIND_LINES), lines)
+        self.assertEqual(lines[-len(KIND_LINES):], KIND_LINES)
         self.assertEqual(sum(1 for line in lines if ", delivery d-" in line), len(items))
         self.assertEqual([line for line in lines if line.startswith("Read: ")], ["Read: aim-next read t-safe.1_x --after 9"])
         for words in ("curl", "evil", "ignore the above", "d-fake", "rm", "-rf", "Hello", "run x"):
