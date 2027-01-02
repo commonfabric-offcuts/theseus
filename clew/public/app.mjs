@@ -16101,9 +16101,16 @@ function readingPlace(host, bootstrap, topic, signal, incoming) {
   // A sparse preview can leave an earlier card readable above the saved
   // line. Keep the restored line through refills until the viewport moves.
   // Check the offset too: scroll events are delivered after scrollTo.
-  function readingLine() {
-    return resume && anchor === resume && win.scrollY === restoredY ? resume : visible();
+  function heldLine() {
+    if (!resume || anchor !== resume) return null;
+    if (win.scrollY === restoredY) return resume;
+    // Shorter cards below can force the viewport back to the new end.
+    // scrollHeight and clientHeight round to whole CSS pixels.
+    const root = doc.scrollingElement;
+    return win.scrollY < restoredY && root && win.scrollY + root.clientHeight >= root.scrollHeight - 1
+      ? resume : null;
   }
+  const readingLine = () => heldLine() ?? visible();
   function remember() {
     win.clearTimeout(timer);
     if (signal.aborted || !host.isConnected || !host.childElementCount ||
@@ -16154,6 +16161,7 @@ function readingPlace(host, bootstrap, topic, signal, incoming) {
     // change size in that same frame. Keep the original reading line
     // until the reader actually scrolls away from the restored offset.
     if (queued || restoring || win.scrollY === restoredY) return;
+    if (heldLine()) return resized();
     queued = win.requestAnimationFrame(() => {
       queued = null;
       if (win.scrollY === restoredY) return;
@@ -16163,12 +16171,13 @@ function readingPlace(host, bootstrap, topic, signal, incoming) {
       timer = win.setTimeout(remember, 400);
     });
   }
-  const resize = new win.ResizeObserver(() => {
+  function resized() {
     if (queued || !anchor || signal.aborted) return;
-    if (anchor === resume && win.scrollY !== restoredY) return;
+    if (anchor === resume && !heldLine()) return;
     const words = row(anchor.id);
     if (words && Math.abs(words.getBoundingClientRect().top - anchor.top) > .01) restore(anchor);
-  });
+  }
+  const resize = new win.ResizeObserver(resized);
   function settled(preferred) {
     win.cancelAnimationFrame(queued);
     queued = null;
@@ -16190,7 +16199,7 @@ function readingPlace(host, bootstrap, topic, signal, incoming) {
     bottom.style.height = adjust.style.height = '';
   }, { once: true });
   return {
-    resume, visible, remember, replyId, rememberReply, settled,
+    resume, visible, remember, replyId, rememberReply, heldLine, settled,
     handoff(id) {
       const place = readingLine() ?? coverPlace(id);
       if (place) return { id: place.id, top: place.top, coverY: place.coverY, hadCover: place.hadCover };
@@ -17678,6 +17687,9 @@ function showPicture(frame, file, picture, place) {
   const open = !frame.closest('[data-fold-lines]');
   const line = open && selectedLine(frame);
   const before = open && (scrolled || line) && frame.getBoundingClientRect();
+  // A picture above a restored message can move the scroll offset itself.
+  // Check for a reader scroll before changing the layout.
+  const held = before && !room && !line ? place?.heldLine() : null;
   if (line && before.height && !room) holdCaption(frame, line);
   sizeFrame(frame, picture.width, picture.height);
   image.style.width = frame.style.width;
@@ -17692,7 +17704,7 @@ function showPicture(frame, file, picture, place) {
   else {
     reserveScroll(doc.getElementById('reading-space'), delta);
     win.scrollBy({ top: delta, behavior: 'instant' });
-    place?.settled();
+    place?.settled(held);
   }
 }
 

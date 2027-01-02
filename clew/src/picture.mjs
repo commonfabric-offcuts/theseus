@@ -129,6 +129,9 @@ export function showPicture(frame, file, picture, place) {
   const open = !frame.closest('[data-fold-lines]');
   const line = open && selectedLine(frame);
   const before = open && (scrolled || line) && frame.getBoundingClientRect();
+  // A picture above a restored message can move the scroll offset itself.
+  // Check for a reader scroll before changing the layout.
+  const held = before && !room && !line ? place?.heldLine() : null;
   if (line && before.height && !room) holdCaption(frame, line);
   sizeFrame(frame, picture.width, picture.height);
   image.style.width = frame.style.width;
@@ -143,6 +146,6 @@ export function showPicture(frame, file, picture, place) {
   else {
     reserveScroll(doc.getElementById('reading-space'), delta);
     win.scrollBy({ top: delta, behavior: 'instant' });
-    place?.settled();
+    place?.settled(held);
   }
 }
