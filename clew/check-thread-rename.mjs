@@ -137,7 +137,8 @@ async function scenario(browser, origin, width) {
       const button = input.form.querySelector('button').getBoundingClientRect();
       const title = document.getElementById('thread-title');
       return { height: rect.height, line: parseFloat(style.lineHeight),
-        textLeft: rect.left + parseFloat(style.borderLeftWidth) + parseFloat(style.paddingLeft) + parseFloat(style.textIndent),
+        textLeft: rect.left + parseFloat(style.borderLeftWidth) + parseFloat(style.paddingLeft),
+        direction: style.direction, align: style.textAlign, indent: style.textIndent,
         right: rect.right, viewport: document.documentElement.clientWidth,
         font: style.fontSize, titleFont: getComputedStyle(title).fontSize, buttonBelow: button.top > rect.bottom,
         covered: document.elementFromPoint(rect.left + 8, rect.top + 12) !== input,
@@ -147,6 +148,9 @@ async function scenario(browser, origin, width) {
       !layout.covered && !layout.clipped, JSON.stringify(layout));
     assert.equal(layout.font, layout.titleFont);
     if (phone) {
+      // The left content edge is the text origin only for unindented, left-aligned text.
+      assert(layout.direction === 'ltr' && ['left', 'start'].includes(layout.align), JSON.stringify(layout));
+      assert.equal(layout.indent, '0px', JSON.stringify(layout));
       assert(Math.abs(layout.textLeft - titleLeft) <= 1, JSON.stringify({ titleLeft, ...layout }));
       assert(layout.right <= layout.viewport, JSON.stringify(layout));
       assert.equal(layout.height, 3 * layout.line, JSON.stringify(layout));
