@@ -4438,7 +4438,7 @@ function railTips(signal) {
     words.observe(row, { childList: true, characterData: true, subtree: true });
     update();
   }
-  for (const rail of [get$1('outline'), get$1('thread-panel'), get$1('all-threads')]) {
+  for (const rail of [get$1('outline'), get$1('thread-panel'), get$1('topic-list'), get$1('all-threads')]) {
     rail.addEventListener('pointerover', event => {
       if (event.pointerType !== 'touch') point(event.target.closest('a[data-topic-id], a[data-thread-id], #current-thread'));
     }, { signal });
