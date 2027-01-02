@@ -166,7 +166,7 @@ async function check(browser, name, width) {
     }
 
     await open('choices');
-    await press(card.getByRole('button', { name: 'Later', exact: true }));
+    await press(card.getByRole('button', { name: 'Remind me later', exact: true }));
     const dialog = page.getByRole('dialog', { name: 'Snooze until' });
     await dialog.waitFor();
     const times = await dialog.locator('.clew-ask-preset-time').allTextContents();
@@ -176,12 +176,12 @@ async function check(browser, name, width) {
     if (width !== 1280) await capture('later');
     await page.evaluate(() => window.askFixture.remount());
     await dialog.waitFor({ state: 'hidden' });
-    await press(card.getByRole('button', { name: 'Later', exact: true }));
+    await press(card.getByRole('button', { name: 'Remind me later', exact: true }));
     await dialog.waitFor();
     await press(dialog.getByRole('button', { name: 'Cancel', exact: true }));
     await dialog.waitFor({ state: 'hidden' });
     assert.deepEqual(await state('commands'), []);
-    await press(card.getByRole('button', { name: 'Later', exact: true }));
+    await press(card.getByRole('button', { name: 'Remind me later', exact: true }));
     await dialog.locator('input').fill('2020-01-01T09:00');
     await press(dialog.getByRole('button', { name: 'Snooze', exact: true }));
     await dialog.getByText('Choose a valid time within the next 365 days.').waitFor();

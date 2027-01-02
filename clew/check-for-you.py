@@ -48,12 +48,12 @@ def seed_cards(board):
     board.command("participation.set", {"actor_id": "worker", "present": True}, topic,
                   {"topic_revision": board.view("topic", topic)["topic"]["version"]})
     cards = []
-    for count in (3, 4):
-        options = ["Hold the two halves", "Hold the one day", "Wait for confirmation",
+    for count, edited in ((3, False), (4, False), (4, True)):
+        options = ["Hold the two halves", "Later", "Wait for confirmation",
                    "Ask the volunteers before changing the time of the afternoon talk"][:count]
         prompt = "Which [seed swap](https://example.com/swap) plan should I hold?"
         # One card has the question after the facts, split across lines.
-        # The other stores the question separately from the current body.
+        # The four-option Ask starts with its question stored separately.
         if count == 3:
             question = "Which seed swap plan should I hold?"
             body = "@reader The hall is free on both days.\n\n**" + prompt.replace("plan ", "plan\n") + "**"
@@ -66,7 +66,21 @@ def seed_cards(board):
                        ask_wait={"root_id": None, "cover_revision": 0, "questions": [
                            {"actor_id": "reader", "text": question, "options": options,
                             "default": options[2], "reason": None}]})
-        cards.append({"message": message, "options": options})
+        item, = board.view("topic_messages", dict(topic, message_ids=[message]))["items"]
+        sent = item["sent_ms"]
+        if edited:
+            # For you takes its edited prompt from the body. Use the same
+            # question on all surfaces after the author removes the details.
+            revised = question
+            board.command("message.edit", {"body": revised}, {"message_id": message}, {"message_revision": 1},
+                          actor="worker")
+            item, = board.view("topic_messages", dict(topic, message_ids=[message]))["items"]
+            assert item["sent_ms"] == sent and item["edited_ms"] > sent
+        cards.append({"message": message, "options": options, "sent": sent, "revision": item["revision"]})
+        # Give the reader enough room to scroll past the title and open
+        # the same Ask from the held cover, including at desktop widths.
+        for n in range(1, 9):
+            board.post("orchard", f"Table {n} needs two chairs and a label.\n\nPlease leave the aisle clear.", message)
     return {"cards": cards}
 
 

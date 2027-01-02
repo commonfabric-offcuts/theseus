@@ -589,13 +589,15 @@ async function check(browser, origin, width) {
     await child.evaluate(() => { scrollTo(0, 0); return document.fonts.ready; });
     await child.locator('#thread-cover').waitFor();
     await child.locator('#thread-asks > div').first().waitFor();
-    await child.getByRole('button', { name: 'Later', exact: true }).waitFor();
+    await child.getByRole('button', { name: 'Remind me later', exact: true }).waitFor();
     const first = child.locator('#messages .message-card').first();
     for (const selector of ['.message-face', '.message-name', '.message-link']) {
       assert(await first.locator(selector).isVisible(), selector);
     }
     const time = await first.locator('.message-link').boundingBox();
     assert(time.x >= 0 && time.x + time.width < (await first.locator('.message-words').boundingBox()).x);
+    const askTime = await child.locator('#thread-asks .clew-ask-time').boundingBox();
+    assert(Math.abs(askTime.x - time.x) <= 1, JSON.stringify({ askTime, time }));
     const stamp = await child.locator('.cover-credit').boundingBox();
     const refresh = await child.locator('.cover-refresh').boundingBox();
     assert(stamp.x < refresh.x && Math.abs(stamp.y + stamp.height / 2 - refresh.y - refresh.height / 2) < 2);

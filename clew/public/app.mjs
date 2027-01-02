@@ -14860,7 +14860,7 @@ function laterMenu(opener, now, select, signal) {
   dialog.showModal();
 }
 
-function mountAsk(host, { ask: item, api, instanceId, authority, signal: visit, openReply, settled, refreshAsk, showReceipt }) {
+function mountAsk(host, { ask: item, stamp, api, instanceId, authority, signal: visit, openReply, settled, refreshAsk, showReceipt }) {
   visit.throwIfAborted();
   mounted.get(host)?.abort();
   const life = new AbortController();
@@ -15014,7 +15014,14 @@ function mountAsk(host, { ask: item, api, instanceId, authority, signal: visit, 
     finish(outcome.result, until === undefined ? pressed.textContent : null, until);
   }
 
-  card.append(node(doc, 'p', 'clew-ask-author', ask.author + ' asks you'));
+  const author = node(doc, 'p', 'clew-ask-author', ask.author + ' asks you');
+  if (stamp) {
+    const meta = node(doc, 'header', 'message-meta');
+    const clock = node(doc, 'span', 'clew-ask-time');
+    clock.append(stamp.time);
+    meta.append(clock, author);
+    card.append(stamp.day, meta);
+  } else card.append(author);
   paintAskWords(card, ask);
   if (ask.canChoose) {
     if (ask.goAhead) {
@@ -15052,7 +15059,7 @@ function mountAsk(host, { ask: item, api, instanceId, authority, signal: visit, 
     });
   }
   if (ask.canSnooze && (optionButtons.length || ask.snoozeWithoutChoices)) {
-    const later = button(links, 'Later', 'clew-ask-link', el => laterMenu(el, Date.now(),
+    const later = button(links, 'Remind me later', 'clew-ask-link', el => laterMenu(el, Date.now(),
       until => { if (alive()) start('ask.snooze', { until_ms: until }, el); }, signal));
     later.setAttribute('aria-haspopup', 'dialog');
     later.setAttribute('aria-expanded', 'false');
@@ -15133,7 +15140,11 @@ function showAsk(entry, item, ask, session, handlers) {
   };
   entry.meta.insertBefore(jump, entry.meta.querySelector('.message-edited'));
   entry.askHost = host;
+  // The card moves with the cover. Give it its own copy of the original
+  // message time, independent of the thread's grouped day dividers.
+  entry.askDay = entry.day.cloneNode(false);
   mountAsk(host, {
+    stamp: { day: entry.askDay, time: entry.time.cloneNode(true) },
     ask: { ...ask, ...messageAskWords(item, ask.question, bootstrap.actor) },
     api, signal: AbortSignal.any([handlers.signal, life.signal]),
     instanceId: bootstrap.instance_id, authority: () => bootstrap.authority,
@@ -15150,7 +15161,7 @@ function showAsk(entry, item, ask, session, handlers) {
       const pane = host.closest('#cover-drop, #cover-side');
       const above = pane || host.getBoundingClientRect().bottom <= top;
       handlers.place.paint(() => {
-        entry.askHost = null;
+        entry.askHost = entry.askDay = null;
         host.remove();
         jump.remove();
         entry.card.append(receipt());
@@ -15167,7 +15178,7 @@ function showAsk(entry, item, ask, session, handlers) {
     },
   });
   return () => {
-    entry.askHost = null;
+    entry.askHost = entry.askDay = null;
     life.abort();
     jump.remove();
     host.remove();
@@ -17962,6 +17973,12 @@ function restoreByline(card, afterHidden, previous, priorMarker) {
   run.paint(afterHidden, previous, priorMarker);
 }
 
+function paintAskDay({ askDay, sent }, now) {
+  if (!askDay) return;
+  const label = calendarDay(sent, now);
+  askDay.textContent = label === 'Today' ? '' : label;
+}
+
 function paintRow(entry, item, reader, nameOf, gap, session, onExpanded, handlers) {
   const { card, divider, day, wait, meta, link, time, face, name, words } = entry;
   const own = item.author_id === reader;
@@ -18054,6 +18071,7 @@ function paintRow(entry, item, reader, nameOf, gap, session, onExpanded, handler
       revised ? editCaption(item, entry.placement) : undefined, handlers?.confirmEdit);
     if (ask && !keepReceipt) entry.releaseAsk = showAsk(entry, item, ask, session, handlers);
   }
+  if (entry.askDay) paintAskDay(entry, Date.now());
 }
 
 function paintMoveMarker(entry, name, jump) {
@@ -18170,8 +18188,10 @@ function mountCards(host, signal, session, onRead, handlers) {
   }, { once: true });
   signal.addEventListener('abort', watchDays({ doc, win: doc.defaultView, repaint() {
     const now = Date.now();
-    for (const { day, sent } of cards.values()) {
+    for (const entry of cards.values()) {
+      const { day, sent } = entry;
       if (day.textContent) day.textContent = calendarDay(sent, now);
+      paintAskDay(entry, now);
     }
     for (const { marker, old } of moveRows.get(host) ?? []) {
       const day = marker.firstElementChild.firstElementChild;

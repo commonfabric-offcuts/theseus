@@ -350,7 +350,7 @@ export async function openForYou({ requested, parent, opener, session, workspace
         return envelope('message.thumb', { message_id: row.id }, { thumbed: true },
           { message_revision: item.revision, thumb_revision: item.reactions.thumb_revision });
       }, result => result?.message_id === row.id && result.topic_id === row.topic && result.thumbed === true), 'for-you-accept');
-      const later = action(actions, 'Later', () => laterMenu(later, Date.now(), until => {
+      const later = action(actions, 'Remind me later', () => laterMenu(later, Date.now(), until => {
         void mutation(row, entry, () => envelope('ask.snooze', { message_id: row.id }, { until_ms: until }),
           result => result?.message_id === row.id && result.until_ms === until)();
       }, entry.signal));

@@ -118,6 +118,12 @@ export function restoreByline(card, afterHidden, previous, priorMarker) {
   run.paint(afterHidden, previous, priorMarker);
 }
 
+function paintAskDay({ askDay, sent }, now) {
+  if (!askDay) return;
+  const label = calendarDay(sent, now);
+  askDay.textContent = label === 'Today' ? '' : label;
+}
+
 function paintRow(entry, item, reader, nameOf, gap, session, onExpanded, handlers) {
   const { card, divider, day, wait, meta, link, time, face, name, words } = entry;
   const own = item.author_id === reader;
@@ -210,6 +216,7 @@ function paintRow(entry, item, reader, nameOf, gap, session, onExpanded, handler
       revised ? editCaption(item, entry.placement) : undefined, handlers?.confirmEdit);
     if (ask && !keepReceipt) entry.releaseAsk = showAsk(entry, item, ask, session, handlers);
   }
+  if (entry.askDay) paintAskDay(entry, Date.now());
 }
 
 function paintMoveMarker(entry, name, jump) {
@@ -326,8 +333,10 @@ export function mountCards(host, signal, session, onRead, handlers) {
   }, { once: true });
   signal.addEventListener('abort', watchDays({ doc, win: doc.defaultView, repaint() {
     const now = Date.now();
-    for (const { day, sent } of cards.values()) {
+    for (const entry of cards.values()) {
+      const { day, sent } = entry;
       if (day.textContent) day.textContent = calendarDay(sent, now);
+      paintAskDay(entry, now);
     }
     for (const { marker, old } of moveRows.get(host) ?? []) {
       const day = marker.firstElementChild.firstElementChild;
