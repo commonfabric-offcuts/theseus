@@ -146,6 +146,7 @@ class LiveStreamTests(unittest.TestCase):
             "expected": {"authority": dict(self.pin), "workspace_revision": 0},
             "args": {"id": "w-live-%d" % self.revision, "title": title, "team": []}})
         self.assertTrue(result.get("recorded"), result)
+        self.conversation = result["result"]["conversation_id"]
 
     def seq(self):
         with sqlite3.connect(str(self.db)) as db:
@@ -174,6 +175,12 @@ class LiveStreamTests(unittest.TestCase):
             message["browser_versions"] = {"content": seq, "reading": 0, "for_you": seq if for_you is None else for_you}
         return message
 
+    def created_message(self, seq=None):
+        message = self.message(seq)
+        message["changed"] = {"from": message["seq"] - 1, "topic_ids": [self.conversation],
+                              "outcome": True, "directory": False, "reader": False}
+        return message
+
     def bootstrap(self):
         connection = http.client.HTTPConnection(*self.server.server_address, timeout=5)
         try:
@@ -189,7 +196,7 @@ class LiveStreamTests(unittest.TestCase):
         self.assertEqual(self.line(other), self.message())
         for _ in range(3):
             self.commit()
-            expected = self.message()
+            expected = self.created_message()
             self.assertEqual(self.line(client), expected)
             self.assertEqual(self.line(other), expected)
 
@@ -204,7 +211,7 @@ class LiveStreamTests(unittest.TestCase):
             self.assertEqual(int(reader.execute(seq).fetchone()[0]), start)
             for n in (1, 2):
                 self.commit()
-                self.assertEqual(self.line(client), self.message(start + n))
+                self.assertEqual(self.line(client), self.created_message(start + n))
                 self.assertEqual(int(reader.execute(seq).fetchone()[0]), start)
         finally:
             reader.close()
@@ -245,7 +252,10 @@ class LiveStreamTests(unittest.TestCase):
         finally:
             connection.close()
         self.assertEqual((receipt["status"], receipt["result"]["mark_revision"]), ("committed", 1), receipt)
-        self.assertEqual((self.line(client), self.seq()), (self.message(start + 1, for_you=start), start + 1))
+        expected = self.message(start + 1, for_you=start)
+        expected["changed"] = {"from": start, "topic_ids": ["t1"], "outcome": False,
+                               "directory": False, "reader": False}
+        self.assertEqual((self.line(client), self.seq()), (expected, start + 1))
 
     def runner_state(self):
         with sqlite3.connect(str(self.db)) as db:
@@ -366,7 +376,7 @@ class LiveStreamTests(unittest.TestCase):
             db.execute("UPDATE metadata SET value=CAST(value AS INTEGER)+1 WHERE key='commit_seq'")
         self.assertEqual(self.line(client), {"seq": self.seq(), "outcomes": '0', "attention": self.empty_attention()})
         self.commit()
-        self.assertEqual(self.line(client), self.message(), "the next commit that settles it says it again")
+        self.assertEqual(self.line(client), self.created_message(), "the next commit that settles it says it again")
 
     def test_a_stop_no_runner_follows_is_settled_and_announced_once_it_has_lasted_with_no_other_commit(self):
         """A deploy refused after its stop, or a runner sent TERM: nothing more is committed, and the team is told."""
@@ -491,7 +501,7 @@ class LiveStreamTests(unittest.TestCase):
         self.assertEqual(self.store.view("test-human", "workspaces", {}).get("error"), None)
         self.commit()
         # The next message is the commit's number, so the read sent none of its own.
-        self.assertEqual(self.line(client), self.message(start + 1))
+        self.assertEqual(self.line(client), self.created_message(start + 1))
 
     def test_bootstrap_offers_live_only_when_the_instance_has_it(self):
         live = self.bootstrap()["transport"]["live"]
@@ -539,7 +549,7 @@ class LiveStreamTests(unittest.TestCase):
         client.send(9, b"hi")
         self.assertEqual(client.frame(), (10, b"hi"))
         self.commit()
-        self.assertEqual(self.line(client), self.message())
+        self.assertEqual(self.line(client), self.created_message())
         client.send(8, b"\x03\xe8bye")
         self.assertEqual(client.frame(), (8, b"\x03\xe8"))
         self.assertEqual(client.connection.recv(1), b"")
@@ -604,7 +614,7 @@ class LiveStreamTests(unittest.TestCase):
         # answered once, by the answer to the latest of them.
         self.assertLess(answers, count // 2)
         self.commit()
-        self.assertEqual(self.line(client), self.message())
+        self.assertEqual(self.line(client), self.created_message())
 
     def test_streams_are_bounded_and_a_closed_stream_frees_its_slot(self):
         self.stop()
@@ -699,7 +709,7 @@ class LiveStreamTests(unittest.TestCase):
         holder.execute("COMMIT")
         holder.close()
         self.commit()
-        self.assertEqual(self.line(client), self.message())
+        self.assertEqual(self.line(client), self.created_message())
         settled()
         opens, opened = self.count_opens()
         # WAL ordinarily permits readers during a spill. Take the exclusive
@@ -724,7 +734,7 @@ class LiveStreamTests(unittest.TestCase):
             holder.execute("ROLLBACK")
             holder.close()
         self.commit()
-        self.assertEqual(self.line(client), self.message())
+        self.assertEqual(self.line(client), self.created_message())
         self.assertIsNone(self.server.live_feed.state()[1])
 
     def test_stopping_does_not_wait_for_a_writer_that_holds_its_lock(self):
@@ -806,7 +816,7 @@ class LiveStreamTests(unittest.TestCase):
         self.assertEqual(self.line(client), self.message())
         self.assertIn("live", self.bootstrap()["transport"])
         self.commit()
-        self.assertEqual(self.line(client), self.message())
+        self.assertEqual(self.line(client), self.created_message())
 
     def test_without_a_feed_a_stream_is_still_refused_its_session_and_origin_first(self):
         self.stop()
@@ -888,7 +898,7 @@ class LiveStreamTests(unittest.TestCase):
             self.assertEqual(hashlib.sha256(self.db.read_bytes()).digest(), before)
         self.assertIsNone(feed.state()[1])
         self.commit()
-        self.assertEqual(self.line(client), self.message(start + 1))
+        self.assertEqual(self.line(client), self.created_message(start + 1))
         self.assertIsNone(self.server.live_feed.state()[1])
 
     def test_without_a_native_watch_the_instance_serves_and_leaks_nothing(self):

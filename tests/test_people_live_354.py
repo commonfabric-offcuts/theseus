@@ -153,7 +153,7 @@ class PeopleLiveCase(unittest.TestCase):
         self.line(client)
         with feed.lock:
             feed.seq = 10**6
-            feed.outcomes = 'private-local-stamp'
+            feed.signal.message['outcomes'] = 'private-local-stamp'
             feed.ended = 'stopped'
             feed._wake_all()
         self.assert_closed(client)

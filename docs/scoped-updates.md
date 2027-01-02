@@ -63,9 +63,24 @@ Each people stream checks the session and reads the person's key in the same
 snapshot on every wake. Sign-out, passkey revocation, switch-off and expiry
 end that stream. A busy database or authority pauses sending until the next
 check succeeds. A stream's own traffic does not extend its idle lifetime.
-The stream names no records: the page reads the open topic's changes through
-the usual views, and what is red is what every page may read already, so the
-stream adds no new way to see anything.
+
+A commit can also carry an optional hint about which views to read again.
+For example, a message in one readable topic can produce
+`"changed":{"from":32,"topic_ids":["t-1"],"outcome":false,"directory":false,"reader":false}`
+on commit 33. The page must have applied commit 32 on this connection to use
+the hint. The three flags cover changes to readable outcomes, the directory,
+and personal records such as pins or a loss of access. Topic IDs are distinct.
+They carry no words or counts and grant no permission. The page still reads
+records through the usual authorized views.
+
+An absent `changed` means to refresh as before. It is different from an empty
+list with all flags false. The first frame on every connection, a missed save,
+more than 128 change rows, an unknown change, a content advance without rows
+or a session read ahead of the feed omits the hint. Core checks topic access
+at the announced commit. A private change cannot name a topic to a bystander,
+even when a whisper also advances a shared topic version. Older pages ignore
+the extra field.
+
 A last message `{"end": reason}`, followed by a close, says the server stopped
 (`stopped`), the database or authority anchor moved (`database_moved`,
 `binding_changed`), or the commit number could not be read (`unconfirmed`). The

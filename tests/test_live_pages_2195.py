@@ -212,6 +212,38 @@ class LivePagesTests(unittest.TestCase):
             for client in clients[2:]:
                 self.assertEqual(self.case.line(client)['seq'], seq + 1)
 
+    def test_same_session_shares_one_read_but_only_the_current_tab_gets_the_hint(self):
+        from aim_next import server
+
+        session = self.case.signed('alice', 10)
+        current, behind = [self.case.open(session)[1] for _ in range(2)]
+        seq = self.case.line(current)['seq']
+        self.assertEqual(self.case.line(behind)['seq'], seq)
+
+        def commit(room):
+            result = self.case.command('workspace.create', dict(id=room, title=room), actor='alice')
+            self.assertEqual(result['status'], 'committed', result)
+            return result['result']['conversation_id']
+
+        # Withhold one notification. Both tabs still share the following wake.
+        with self.feed.lock:
+            fd = list(self.feed.wakers)[-1]
+            held = self.feed.wakers.pop(fd)
+        try:
+            commit('first')
+            self.assertEqual(self.case.line(current)['changed']['from'], seq)
+        finally:
+            with self.feed.lock:
+                self.feed.wakers[fd] = held
+        with patch.object(server, 'person_snapshot', wraps=server.person_snapshot) as reads:
+            topic = commit('second')
+            fresh, late = self.case.line(current), self.case.line(behind)
+            self.assertEqual(reads.call_count, 1)
+            self.assertEqual(fresh['seq'], seq + 2)
+            self.assertEqual(fresh.pop('changed'), {'from': seq + 1, 'topic_ids': [topic],
+                                                    'outcome': True, 'directory': False, 'reader': False})
+            self.assertEqual(late, fresh)
+
     def test_failed_superseded_or_expired_reads_cannot_authorize_a_follower(self):
         from aim_next import live
         from aim_next.people_http import PersonRequest
@@ -224,8 +256,8 @@ class LivePagesTests(unittest.TestCase):
         self.assertIsNone(ended)
         self.assertIsNotNone(seq)
         reader = live.LiveAttention('alice')
-        snapshot = (seq, None, '0', None, {}, 100)
-        updated = (seq + 1, None, '1', None, {}, 200)
+        snapshot = (seq, None, 100)
+        updated = (seq + 1, None, 200)
         for ident, initial, snooze in [('busy', OSError(), None), ('ahead', updated, None),
                                        ('expired', snapshot, None), ('snoozed', snapshot, 50)]:
             with self.subTest(ident=ident):

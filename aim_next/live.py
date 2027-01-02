@@ -10,7 +10,8 @@ from .contract import StoreError
 from .effects_watch import NativeWatch, WatchError
 from .health import committed_browser_light
 from .live_attention import LiveAttention
-from .live_pages import LIVE_PAGE_LIMIT, LivePages
+from .live_changes import LiveChanges
+from .live_pages import LIVE_PAGE_LIMIT, LivePages, PageSignal
 from . import delivery, request_trace
 from .passkey_sign_in import SESSION_MAX_IDLE, require_person_session, session_refusal
 from .store import StoreOpenError, _connect
@@ -21,7 +22,7 @@ from .store import StoreOpenError, _connect
 LOCK_WAIT_MS = 2 ** 31 - 1
 
 
-def person_snapshot(store, person, attention):
+def person_snapshot(store, person, attention, changes=None):
     """Authorize the session and read its private counters in one snapshot."""
     def read(db):
         session = require_person_session(db, store.binding, person.cookie, delivery._now_ms())
@@ -36,7 +37,13 @@ def person_snapshot(store, person, attention):
         last_used = session['last_used_ms'] if session['last_used_ms'] is not None else session['created_ms']
         expires = min(session['expires_ms'], last_used + SESSION_MAX_IDLE)
         light, browser_versions = _light(values.get('health_light'), seq, values.get(read_key, '0'))
-        return seq, light, values.get(outcome_key, '0'), browser_versions, attention.read(db), expires
+        # The authorized read may have overtaken the wake. Never use an old
+        # window with newer permissions (or read the range again per tab).
+        window = changes if changes is not None and changes.seq == seq else LiveChanges(db, None)
+        changed = window.for_reader(db, session['person_id'])
+        signal = PageSignal(seq, light, values.get(outcome_key, '0'), browser_versions,
+                            attention.read(db, window), changed)
+        return seq, signal, expires
 
     try:
         return store._passkey_read(read)
@@ -110,8 +117,7 @@ class LiveFeed:
         self.light = None  # what is red at self.seq, or None when Core kept none for it
         self.actor = actor
         self.reader = LiveAttention(actor) if actor else None
-        self.attention = None
-        self.outcomes = '0'
+        self.changes = self.signal = None
         self.browser_versions = None
         self.ended = None
         self.stopped = False
@@ -159,20 +165,27 @@ class LiveFeed:
             values = dict(db.execute("SELECT key,value FROM metadata WHERE key IN "
                                      "('commit_seq','health_due','health_light',?,?,?,?)",
                                      (outcome_key, read_key, owner_wait_due_key, DONE_NOTICE_DUE)))
-            attention = self.reader.read(db) if self.reader else None
+            row = values.get("commit_seq")
+            if not isinstance(row, str) or not row.isascii() or not row.isdigit():
+                raise ValueError("commit_seq is unreadable")
+            seq = int(row)
+            light, browser_versions = _light(values.get("health_light"), seq, values.get(read_key, '0'))
+            changes, signal = self.changes, self.signal
+            if seq != self.seq:
+                unchanged = (browser_versions is not None and self.browser_versions is not None
+                             and browser_versions['content'] == self.browser_versions['content'])
+                changes = LiveChanges(db, changes.through if changes else None, self.seq, seq,
+                                      content_unchanged=unchanged)
+                signal = PageSignal(seq, light, values.get(outcome_key, '0'), browser_versions,
+                                    self.reader.read(db, changes) if self.reader else None,
+                                    changes.for_reader(db, self.actor) if self.reader else None)
             runner = db.execute("SELECT runner_pid FROM runner_state WHERE id=1 AND state='running'").fetchone()
         finally:
             db.close()
-        row = values.get("commit_seq")
-        if not isinstance(row, str) or not row.isascii() or not row.isdigit():
-            raise ValueError("commit_seq is unreadable")
         moments = (values.get("health_due"), values.get(owner_wait_due_key), values.get(DONE_NOTICE_DUE))
         due = min((int(moment) for moment in moments
                    if isinstance(moment, str) and moment.isascii() and moment.isdigit()), default=None)
-        seq = int(row)
-        light, browser_versions = _light(values.get("health_light"), seq, values.get(read_key, '0'))
-        return (seq, runner[0] if runner else None, due,
-                light, values.get(outcome_key, '0'), browser_versions, attention)
+        return seq, runner[0] if runner else None, due, light, browser_versions, changes, signal
 
     def _settled_seq(self):
         """Read the current snapshot, or return None when stopping.
@@ -202,11 +215,11 @@ class LiveFeed:
                     read = self._settled_seq()
                     if read is None:
                         break
-                    seq, runner, due, light, outcomes, browser_versions, attention = read
+                    seq, runner, due, light, browser_versions, changes, signal = read
                     with self.lock:
                         if seq != self.seq:
-                            self.seq, self.light, self.outcomes, self.browser_versions = seq, light, outcomes, browser_versions
-                            self.attention = attention
+                            self.seq, self.light, self.browser_versions = seq, light, browser_versions
+                            self.changes, self.signal = changes, signal
                             self._wake_all()
                     if not self._watch_runner(runner):
                         break
@@ -337,9 +350,9 @@ class LiveFeed:
             return self.seq, self.light, self.ended
 
     def commit_snapshot(self):
-        """The same commit's light, reader's outline key and browser refresh numbers."""
+        """One commit, its shared change window and the local reader's signal."""
         with self.lock:
-            return self.seq, self.light, self.outcomes, self.browser_versions, self.attention, self.ended
+            return self.seq, self.changes, self.signal, self.ended
 
     def session_snapshot(self, seq, person, reader, read):
         """Share the authorized snapshot for one commit wake, never a connection or cookie."""
