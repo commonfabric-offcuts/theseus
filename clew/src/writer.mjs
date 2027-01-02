@@ -40,7 +40,8 @@ export async function restoreReply(context, state, journal, signal) {
   const initial = { ...(remote ?? { id: crypto.randomUUID(), revision: 0, generation: crypto.randomUUID() }) };
   if (Number.isSafeInteger(page.reply_through)) initial.reply_through = page.reply_through;
   // Reader can select a different reply after the main field opens.
-  const row = await journal.own(key) ?? await recoverTopicReply(journal, key, signal)
+  const row = journal.heldWriter ? null :
+    await journal.own(key) ?? await recoverTopicReply(journal, key, signal)
     ?? await journal.resumeInterruptedSend?.(key) ?? await journal.resumeUnsaved(key, initial);
   const snapshot = row?.snapshot;
   if (row && (row.scope !== JSON.stringify([instanceId, actor]) || row.editorKey !== key ||
@@ -96,12 +97,23 @@ export async function checkReply(session, item, beforeResume = () => true) {
 export async function openWriter({ bootstrap, topicId, target, api, editor: opening, journal,
   signal, changed, published, schedule, cancelSave, commit, live }) {
   const context = replyContext(bootstrap, topicId, target);
-  const state = !target && opening ? opening : await api.view('editor_state', {
-    source_ref: context.sourceRef, topic_id: topicId, limit: 1, unsent: true,
-  }, { signal });
+  // Another tab can save while the opening or the journal is in flight.
+  // A reading-only update cannot have changed this draft.
+  const superseded = () => target && live?.seq > commit && !live.contentCurrentAt?.(commit);
+  const matches = opening && !target?.withdrawal && same(opening.source_ref, context.sourceRef) &&
+    opening.instance_id === context.instanceId && same(opening.destination, { topic_id: topicId });
   signal.throwIfAborted();
-  const { editor, snapshot } = await restoreReply(context, state, journal, signal);
+  let restored = matches && !superseded() ? await restoreReply(context, opening, journal, signal) : null;
   signal.throwIfAborted();
+  if (!restored || superseded()) {
+    const state = await api.view('editor_state', {
+      source_ref: context.sourceRef, topic_id: topicId, limit: 1, unsent: true,
+    }, { signal });
+    signal.throwIfAborted();
+    restored = await restoreReply(context, state, journal, signal);
+    signal.throwIfAborted();
+  }
+  const { editor, snapshot } = restored;
   editor.observedReplyCommit = () => live?.seq ?? commit;
   if (target && target.author_id !== bootstrap.actor) editor.offerAddressees([target.author_id]);
   const authority = bootstrap.authority;

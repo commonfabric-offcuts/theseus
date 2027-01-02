@@ -566,21 +566,23 @@ def cover_pictures(db, actor, ids):
     """Only verified, available pictures, in attachment order. A held edit cannot supply a new hero."""
     from .file_tags import FILE_AVAILABLE, FILE_CARRIER_UNHELD
     from .media import INLINE_TYPES
+    from . import image_dimensions
 
     if not ids:
         return
     for row in db.execute(
-        "SELECT m.id,a.value FROM json_each(:ids) p CROSS JOIN messages m ON m.id=p.value "
+        "SELECT m.id,a.value,d.value AS dimensions FROM json_each(:ids) p CROSS JOIN messages m ON m.id=p.value "
         "JOIN topics t ON t.id=m.topic_id JOIN workspaces w ON w.id=t.workspace_id "
         "CROSS JOIN json_each(m.attachments) a JOIN media_intents i ON i.id=json_extract(a.value,'$.id') "
+        "LEFT JOIN metadata d ON d.key=:prefix||i.sha256||':'||i.id "
         "WHERE i.inline=1 AND i.content_type IN (SELECT value FROM json_each(:types)) AND "
         + READABLE + " AND " + VISIBLE + " AND " + ACTIVE + " AND " + FILE_AVAILABLE +
         " AND " + FILE_CARRIER_UNHELD +
         " AND NOT EXISTS (SELECT 1 FROM message_withdrawals w WHERE w.message_id=m.id) "
         "ORDER BY m.id,a.key",
-        dict(ids=json.dumps(ids), actor=actor, types=json.dumps(sorted(INLINE_TYPES))),
+        dict(ids=json.dumps(ids), actor=actor, types=json.dumps(sorted(INLINE_TYPES)), prefix=image_dimensions.PREFIX),
     ):
-        yield row["id"], json.loads(row["value"])
+        yield row["id"], dict(json.loads(row["value"]), **image_dimensions.fields(row["dimensions"]))
 
 
 def payload_images(db, actor, covers):

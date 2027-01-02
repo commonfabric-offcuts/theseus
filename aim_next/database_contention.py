@@ -32,25 +32,43 @@ class ReadWaits:
     def __init__(self):
         self.buckets = {}
 
-    def record(self, now, arrived, refused):
+    def record(self, now, arrived, refusal=None):
+        """A refusal is a (read class, bounded view name) pair. Grants only contribute a wait."""
         second = int(now)
-        self.buckets = _recent(self.buckets, second)
-        refusals, maximum = self.buckets.get(second, (0, 0))
+        if second not in self.buckets:
+            # Prune once per second, even when the queue is full.
+            self.buckets = _recent(self.buckets, second)
+            self.buckets[second] = ({}, 0)
+        counts, maximum = self.buckets[second]
+        if refusal is not None:
+            counts[refusal] = counts.get(refusal, 0) + 1
         wait_ms = max(0, round((now - arrived) * 1000))
-        self.buckets[second] = (refusals + int(refused), max(maximum, wait_ms))
+        if wait_ms > maximum:
+            self.buckets[second] = (counts, wait_ms)
 
     def snapshot(self, now):
         recent = _recent(self.buckets, int(now))
         max_wait, winning_second = max(((wait, second) for second, (_, wait) in recent.items() if wait),
                                        default=(None, None))
-        expiring = [second for second, (count, _) in recent.items() if count]
+        by_class = {}
+        expiring = []
+        for second, (counts, _) in recent.items():
+            if counts:
+                expiring.append(second)
+            for (read_class, name), count in counts.items():
+                lane = by_class.setdefault(read_class, {'total': 0, 'by_view': {}})
+                lane['total'] += count
+                views = lane['by_view']
+                views[name] = views.get(name, 0) + count
         if winning_second is not None:
             expiring.append(winning_second)
-        return {'lane_refusals': sum(count for count, _ in recent.values()),
+        return {'lane_refusals': sum(lane['total'] for lane in by_class.values()),
+                'refusals_by_class': by_class,
                 'longest_wait_ms': max_wait, 'refresh_in_ms': refresh_after_ms(now, expiring)}
 
     def refusals(self, now):
-        return {second: count for second, (count, _) in _recent(self.buckets, int(now)).items() if count}
+        return {second: sum(counts.values())
+                for second, (counts, _) in _recent(self.buckets, int(now)).items() if counts}
 
 
 def _refusals_filename(path):

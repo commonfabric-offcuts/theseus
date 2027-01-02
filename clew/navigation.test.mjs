@@ -68,6 +68,7 @@ test('inclusive active list uses its own bounded cursor and carries Keep rows wi
   const page = await listPage(read, 't', 'Open', [9, 5], null, 24, true);
   assert.deepEqual(calls, [{ name: 'topic_open_dossiers', args: { topic_id: 't', limit: 24, cursor: [9, 5] } }]);
   assert.equal(page.rows[0].newest, 7);
+  assert.deepEqual(page.rows[0].menuTarget, { id: 'm', through: 7, aside: undefined, kept: true, blocked: false });
   assert.equal(page.rows[0].title, 'Still active');
   assert.equal(page.rows[0].count, 2);
   assert.deepEqual(page.next, [7, 4]);

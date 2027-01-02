@@ -50,8 +50,8 @@ test('dossier gaps follow known neighbors across interleaved topics and a sparse
   const thread = { id: 'm1', messages: rows(1, 8, 50, 90), newest: 90 };
   gaps.opening(thread, { message_cursor: 50 }, 1);
   const initial = [
-    { left: 'm1', right: 'm8', cursor: 8 },
-    { left: 'm8', right: 'm50', cursor: 50 },
+    { left: 'm1', right: 'm8', cursor: 8, leftSeq: 1, rightSeq: 8 },
+    { left: 'm8', right: 'm50', cursor: 50, leftSeq: 8, rightSeq: 50 },
   ];
   assert.deepEqual(gaps.breaks(thread.messages), initial);
   gaps.loaded(50, rows(8, 22, 31), true);
@@ -59,7 +59,7 @@ test('dossier gaps follow known neighbors across interleaved topics and a sparse
   assert.deepEqual(gaps.breaks(rows(1, 4, 8, 22, 31, 50, 90)), []);
   assert.deepEqual(gaps.breaks(rows(1, 4, 8, 50, 90)), [initial[1]]);
   // If an older page also falls away, restore its edge before advancing.
-  assert.deepEqual(gaps.breaks(rows(1, 4, 50, 90)), [{ left: 'm4', right: 'm50', cursor: 50 }]);
+  assert.deepEqual(gaps.breaks(rows(1, 4, 50, 90)), [{ left: 'm4', right: 'm50', cursor: 50, leftSeq: 4, rightSeq: 50 }]);
   gaps.opening(thread, { message_cursor: 50 }, 2);
   assert.deepEqual(gaps.breaks(thread.messages), initial);
 });
@@ -67,7 +67,7 @@ test('dossier gaps follow known neighbors across interleaved topics and a sparse
 test('a completely clipped preview has one trailing gap and no phantom end marker', () => {
   const gaps = historyGaps(), root = message(1);
   gaps.opening({ id: root.id, messages: [root], newest: 1 }, { message_cursor: 94 }, 3);
-  assert.deepEqual(gaps.breaks([root]), [{ left: root.id, right: undefined, cursor: 94 }]);
+  assert.deepEqual(gaps.breaks([root]), [{ left: root.id, right: undefined, cursor: 94, leftSeq: 1, rightSeq: 94 }]);
   gaps.loaded(94, [message(93)], false);
   assert.deepEqual(gaps.breaks([root, message(93)]), []);
 });

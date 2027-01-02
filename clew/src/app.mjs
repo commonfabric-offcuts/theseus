@@ -1,10 +1,15 @@
+import { offerPins } from './pins-load.mjs';
 import { afterPaint } from '../../web/after-paint.mjs';
 import { mountOutline } from './outline.mjs';
 import { checkedView, readFailure } from '../../web/freshness.mjs';
-import { ClewOpening, observeVisibility } from './opening.mjs';
+import { build, ClewOpening, observeVisibility } from './opening.mjs';
+import { sendClock, sentCard } from './send-timing.mjs';
+import { timingCall } from '../../web/action-timing.mjs';
 import { readingOptions } from './reading-options.mjs';
 import { settingsPage } from './settings-load.mjs';
 import { connect } from './session.mjs';
+import { refreshQueue } from './refresh.mjs';
+import { waitingCount } from './waiting-count.mjs';
 import { reader, workingSet } from './reader.mjs';
 import { leaveFormattedText } from './format-visit.mjs';
 import { publicTarget } from './threads.mjs';
@@ -20,10 +25,13 @@ import { mountCards } from './cards.mjs';
 import { mountReply, replyTarget } from './reply.mjs';
 import { pendingReturn } from './window-return.mjs';
 import { mountWriting, writingJournal, closeWriting } from './new-thread.mjs';
+import { teamAskWords } from './feed-ask.mjs';
+import { paintAskWords, showSuggested } from './ask.mjs';
 import { mountTeamCards } from './team-cards-load.mjs';
 import { refreshesContent } from '../../web/live.mjs';
 import { commandLetter, onMac, typingField } from '../../web/writing-input.mjs';
 import { inlineWords, parseBlocks } from '../../web/message-format.mjs';
+import { fullAppPath } from './full-app-links.mjs';
 
 function shownWords(blocks) {
   return blocks.map(block => {
@@ -43,11 +51,13 @@ const denied = error => ['authority', 'forbidden', 'reconnect'].includes(readFai
 const inspection = Symbol.for('theseus.topicWorkingSet');
 const life = new AbortController();
 const visibility = observeVisibility(document, window, life.signal);
-let cold = new URLSearchParams(location.search).get('topic') ? new ClewOpening('cold', visibility) : null;
-let knowledge, team, teamCards, visit, session, settings, outline, reload, keepReply, dismissMenus, visitURL, navigation = 0;
+const entry = new URL(location.href);
+const handoff = fullAppPath(entry);
+let cold = !handoff && entry.searchParams.get('topic') ? new ClewOpening('cold', visibility) : null;
+let pins, knowledge, team, teamCards, visit, session, settings, outline, reload, keepReply, dismissMenus, visitURL, navigation = 0;
 
 let forYouWriterRetired = Promise.resolve();
-let forYou, forYouWorkspace, forYouMessages, topicWriter, countsStarted = false, countsSequence = -1, addressed, countRead;
+let forYou, forYouWorkspace, forYouMessages, topicWriter, countsStarted = false, countsSequence = -1, addressed;
 const forYouButton = get('for-you'), retry = get('retry');
 
 function forYouArrivals(counts, sequence) {
@@ -59,22 +69,21 @@ function forYouArrivals(counts, sequence) {
   return arrivalsChanged;
 }
 
-function showWaitingCount(count) {
-  if (!Number.isSafeInteger(count) || count < 0) return;
-  countRead?.abort();
+const waiting = waitingCount(life.signal, async options => {
+  const value = await session.api.view('for_you', {}, options);
+  return checkedView(value, session.bootstrap.instance_id).count;
+}, count => {
   forYouButton.toggleAttribute('data-waiting', count > 0);
   get('for-you-waiting').textContent = count > 0 ? ' ' + count : '';
+});
+
+function readWaitingCount(readClass = 'background') {
+  if (countsStarted && !session.api.peopleChecking) void waiting.refresh(readClass);
 }
 
-function readWaitingCount() {
-  if (!countsStarted || session.api.peopleChecking) return;
-  countRead?.abort();
-  const request = countRead = new AbortController();
-  const signal = AbortSignal.any([life.signal, request.signal]);
-  void session.api.view('for_you', {}, { signal, readClass: 'background', whileBusy: () => !signal.aborted })
-    .then(value => {
-      if (!signal.aborted) showWaitingCount(checkedView(value, session.bootstrap.instance_id).count);
-    }).catch(() => {});
+function answeredForYou(result, timing) {
+  readWaitingCount('foreground');
+  return refreshSaved(result, timing);
 }
 
 function offerForYou(workspace, signal) {
@@ -102,7 +111,8 @@ async function openForYou() {
       parent: page, opener: forYouButton, session, workspace: forYouWorkspace, visit: signal,
       navigate: href => navigate(new URL(href, location.href).href), replyTo: writeForYouReply,
       usable: () => !session.api.peopleChecking && !page.hidden,
-      updateWaitCount: showWaitingCount, loaded: id => forYouMessages?.get(id),
+      panelRead: waiting.panelRead, answered: answeredForYou, loaded: id => forYouMessages?.get(id),
+      snoozed: () => readWaitingCount('foreground'),
     });
   } catch {
     if (!signal.aborted) status.textContent = 'Couldn’t open For you. Try again.';
@@ -145,7 +155,15 @@ async function writeForYouReply(host, item, signal, published, close, beforeSubm
     }
     signal.throwIfAborted();
     const keep = await mountReply(host, { ...session, topicId: item.topic_id, signal, selection,
-      messages: () => new Map([[target.id, target]]), journal: lease.journal, refresh,
+      messages: () => new Map([[target.id, target]]), journal: lease.journal,
+      refresh(result, timing) {
+        // For you can answer a different topic while the reader stays put.
+        if (item.topic_id !== page.dataset.topic) {
+          timingCall(timing, 'finish', 'incomplete', 'unknown');
+          timing = undefined;
+        }
+        return result?.answered_ask?.id === target.id ? answeredForYou(result, timing) : refreshSaved(result, timing);
+      },
       confirmed: published, close, beforeSubmit, commit: item.commit_seq });
     signal.throwIfAborted();
     signal.addEventListener('abort', release, { once: true });
@@ -268,106 +286,12 @@ function mountPhoneNav(host, close, signal, searchOwner) {
   return nav;
 }
 
-const pinLayouts = new Map();
-
-function offerPins(signal, { topicId, workspaceId, place }) {
-  const rail = get('pins-rail'), entry = get('open-pins');
-  page.querySelector('.topic-tabs [data-more]')?.after(entry);
-  const saved = pinLayouts.get(topicId);
-  if (saved) rail.style.minHeight = saved.height + 'px';
-  rail.hidden = entry.hidden = false;
-  const { api, bootstrap } = session;
-  const current = () => !signal.aborted && !api.peopleChecking && !page.hidden && page.dataset.topic === topicId;
-  const buttons = [...rail.querySelectorAll('[data-pins]'), entry];
-  const busy = value => buttons.forEach(button => button.toggleAttribute('aria-busy', value));
-  let pins, opening, summary, version = 0;
-  const showCount = pieces => {
-    entry.textContent = 'Pinned' + (pieces.length ? ' ' + pieces.length : '');
-  };
-  async function readSummary() {
-    const stamp = ++version;
-    const result = checkedView(await api.view('topic_pins', { topic_id: topicId },
-      { signal, readClass: 'background', whileBusy: current }), bootstrap.instance_id);
-    if (!current() || stamp !== version) return;
-    if (result.topic_id !== topicId || !Array.isArray(result.pins)) throw Error('Couldn’t verify pinned pieces.');
-    summary = result.pins;
-    showCount(summary);
-    pins?.update(summary);
-  }
-  signal.addEventListener('abort', () => {
-    rail.hidden = entry.hidden = true;
-    rail.style.minHeight = '';
-    entry.textContent = 'Pinned';
-    busy(false);
-  }, { once: true });
-  async function open(button) {
-    if (opening || !current()) return;
-    if (button?.dataset.pins === 'large') cancelPendingSearch();
-    try {
-      if (!pins) {
-        busy(true);
-        opening = import('./pinned-pieces.mjs');
-        const module = await opening;
-        signal.throwIfAborted();
-        pins = module.mountPins({ page, rail, entry, signal, session, topicId, workspaceId, place, current,
-          initialPins: summary, compactOpen: saved?.compact ?? false, mountPhoneNav, cancelPendingSearch,
-          onSummary: pieces => { version++; summary = pieces; showCount(pieces); },
-          remember: (height, compact) => pinLayouts.set(topicId, { height, compact }),
-          navigate: (topic, message) => {
-            const destination = new URL('/clew/', location.href);
-            destination.searchParams.set('topic', topic);
-            if (message) destination.searchParams.set('message', message);
-            return navigate(destination.href);
-          } });
-      }
-      if (button) await pins.toggle(button);
-    } catch {
-      if (!signal.aborted) status.textContent = 'Couldn’t open pinned pieces. Try again.';
-    } finally {
-      opening = null;
-      if (!signal.aborted) busy(false);
-    }
-  }
-  for (const button of buttons) button.addEventListener('click', () => {
-    const team = button.closest('#team-list');
-    if (!team) { void open(button); return; }
-    // Team moves the shared tab row and owns a history entry. Leave it
-    // through its Feed action before opening the pinned gallery.
-    const closed = new MutationObserver(() => {
-      if (!team.hidden) return;
-      closed.disconnect();
-      void open(button);
-    });
-    closed.observe(team, { attributes: true, attributeFilter: ['hidden'] });
-    signal.addEventListener('abort', () => closed.disconnect(), { once: true });
-    team.querySelector('.open-feed').click();
-  }, { signal });
-  window.addEventListener('clew:pins', event => {
-    if (event.detail === topicId) void readSummary().catch(() => {});
-  }, { signal });
-  // Wait for both the writer and a painted frame, including after a
-  // failed draft open. A reader can still use the plain button meanwhile.
-  const ready = new MutationObserver(() => {
-    if (reply.dataset.journal !== 'ready') return;
-    ready.disconnect();
-    const cancel = afterPaint(window, () => {
-      if (!current() || version || opening || pins) return;
-      void readSummary().then(() => {
-        if (current() && saved && rail.getBoundingClientRect().width) return open();
-      }).catch(() => {}); // The plain button can retry on demand.
-    });
-    signal.addEventListener('abort', cancel, { once: true });
-  });
-  ready.observe(reply, { attributeFilter: ['data-journal'] });
-  signal.addEventListener('abort', () => ready.disconnect(), { once: true });
-}
-
 function leave() {
   closeSearch();
   rememberPlace = null;
   if (visit) leaveFormattedText();
   visit?.abort();
-  knowledge = team = teamCards = keepReply = forYou = topicWriter = null;
+  pins = knowledge = team = teamCards = keepReply = forYou = topicWriter = null;
   forYouWorkspace = forYouMessages = null;
   forYouButton.hidden = true;
   dismissMenus = settings = null;
@@ -401,7 +325,7 @@ function expired() {
 }
 
 history.scrollRestoration = 'manual';
-async function open(timing, write, replyTo, searchTarget, transfer, closed) {
+async function open(timing, write, replyTo, searchTarget, transfer, closed, sent) {
   if (life.signal.aborted) return;
   leave();
   const { api, bootstrap } = session;
@@ -439,17 +363,26 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed) {
     if (page.dataset.topic && api.peopleChecking && readFailure(error).unreached) return;
     timing?.report(session, signal, null, error);
     messages.removeAttribute('aria-busy');
-    notice.failed();
+    notice.failed(error);
+    // A refused first opening has no after-paint callback to start the list.
+    if (topicId && !page.dataset.topic && !session.windowView && !api.signedOut &&
+        readFailure(error).code === 'VIEW_TOO_LARGE') outline.show();
   };
   const threadRows = new WeakMap();
   const menus = mountMenus(page, signal, session, { threadRows,
+    async keepDraft() {
+      if (teamCards?.canClose() === false || forYou && !await forYou.keep()) return false;
+      if (signal.aborted || !topicWriter) return !signal.aborted;
+      if (room.keep && !await room.keep()) return false;
+      return !signal.aborted && topicWriter.flush();
+    },
     reply: id => navigate(new URL('/clew/?' + new URLSearchParams({ topic: topicId, message: id }),
       location.href).href + (session.windowView ? location.hash : ''), { replyTo: id }),
     refresh, list: outline.refresh, life: life.signal, navigate, closed, room: () => room,
   });
   dismissMenus = menus.dismiss;
   outline.bindMenus(menus, signal);
-  const restoreTab = () => knowledge?.restoreEntry() || team?.restoreEntry();
+  const restoreTab = () => knowledge?.restoreEntry() || team?.restoreEntry() || pins?.restoreEntry();
   settings = settingsPage(page, signal, session, outline, dismissMenus, restoreTab, cancelPendingSearch);
   if (history.state?.clewSettings) settings();
   if (!topicId) {
@@ -480,17 +413,21 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed) {
   });
   const paint = mountCards(messages, signal, { ...session, refresh, place, topicOnly, closed, threadRows,
     away: (topic, root) => session.windows?.away(topic, root) }, outline.refresh, {
-    signal, refresh, place, openReply: (id, done) => writer.answer(id, done),
+    signal, refresh, refreshSaved, place, openReply: (id, done) => writer.answer(id, done),
+    revealMoved: id => fold.reveal(id),
+    confirmEdit: source => paging.confirmEdit(source),
   });
-  const room = { ...session, topicId, refresh, signal, place, more: menus.more,
+  const room = { ...session, topicId, refresh, refreshSaved, signal, place, more: menus.more,
     messages: () => currentMessages, handoff: () => writer?.handoff(), get primary() { return writer?.primary(); } };
   const fold = mountFolds(messages, signal, room, topicId, place, menus, searchTarget);
   const paging = threadHistory({ fold, api, bootstrap, signal, topicId, messageId, topicOnly, place, host: messages, paint,
-    failed: error => { if (denied(error)) expired(); } });
+    refreshes: session.refreshes, failed: error => { if (denied(error)) expired(); } });
   room.paging = paging;
   let deferred, currentMessages;
   const read = reader({ prepare: paging.prepare, api, bootstrap, live: session.live, topicId, messageId,
-    selection, signal, changed, preview(views, opening) {
+    pinnedSource: item => pins?.watches(item),
+    pinsChanged: session.windowView ? null : hits => pins?.refresh(hits),
+    selection, signal, changed, refreshes: session.refreshes, warn: notice.failed, confirmed, preview(views, opening) {
       if (!page.hidden && !page.hasAttribute('data-new-thread')) paging.preview(views, opening);
     } });
   function changed(update) {
@@ -511,8 +448,17 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed) {
     get('topic-views').querySelector('.topic-summary').textContent =
       activity > 0 ? 'Last ' + shownTime(activity) : '';
     knowledge?.topic(views.topic);
+    pins?.updateTopic();
     if (initial) get('new-thread').hidden = Boolean(session.windowView || views.topic.archived || views.topic.replaced_by);
-    if (initial && !session.windowView) offerPins(signal, { topicId, workspaceId: views.topic.workspace_id, place });
+    if (initial && !session.windowView) pins = offerPins(page, signal, session, {
+      topicId, workspaceId: views.topic.workspace_id, place, mountPhoneNav, cancelPendingSearch, dismissMenus,
+      navigate(topic, message) {
+        const destination = new URL('/clew/', location.href);
+        destination.searchParams.set('topic', topic);
+        if (message) destination.searchParams.set('message', message);
+        return navigate(destination.href);
+      },
+    });
     room.views = views;
     room.commit = opening.commit;
     currentMessages = forYouMessages = views.messages;
@@ -528,7 +474,8 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed) {
     offerForYou(views.topic.workspace_id, signal);
     teamCards = mountTeamCards(page, signal, session, {
       topicId, workspace: views.topic.workspace_id, dismissMenus: menus.dismiss, showForYou: openForYou,
-      cancelPendingSearch,
+      cancelPendingSearch, paintAskWords, showSuggested,
+      teamAskWords: row => teamAskWords(row, currentMessages, topicId, bootstrap.actor),
       openMessage(topic, message, asReply) {
         const url = new URL('/clew/', location.href);
         url.searchParams.set('topic', topic);
@@ -572,7 +519,8 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed) {
     }
     if (!messageId && thread) place.rememberReply(selection.id);
     const priorThread = thread?.id;
-    topicWriter = writer = mountWriting(reply, { ...session, topicId, threadId: priorThread, transfer, editor: opening.editor, signal, refresh,
+    topicWriter = writer = mountWriting(reply, { ...session, topicId, threadId: priorThread, transfer, signal, refresh: refreshSaved,
+      editor: opening.editor, replyEditor: opening.replyEditor,
       // A reopened reply uses the current window. Never retain the first
       // history page in the writer after it has been replaced.
       messages: () => currentMessages, selection, commit: opening.commit }, {
@@ -581,11 +529,11 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed) {
         if (deferred) changed(deferred);
         deferred = null;
       },
-      published(id, target) {
-        if (signal.aborted || location.href !== visitURL) return;
+      published(id, target, clock) {
+        if (signal.aborted || location.href !== visitURL) return timingCall(clock, 'finish', 'incomplete', 'retired');
         const destination = new URL(visitURL);
         destination.searchParams.set('message', id);
-        void navigate(destination.href, { previous: target || priorThread });
+        void navigate(destination.href, { previous: target || priorThread, sent: clock && { id, timing: clock } });
       },
     });
     keepReply = async () => (!room.keep || await room.keep()) && writer.keep();
@@ -595,28 +543,38 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed) {
       timing?.report(session, signal, opening);
     }, error => timing?.report(session, signal, null, error));
   }
-  const confirmed = () => {
+  function confirmed() {
     // A retry can confirm the same commit without another paint.
     if (signal.aborted || !notice.topicFailed) return;
     notice.clear();
     status.textContent = write && !messages.childElementCount ? 'Nothing here yet' : '';
+  }
+  reload = (direct, receipt) => {
+    const loaded = direct ? read.foreground(receipt?.timing) : read();
+    return receipt ? loaded.then(() => sentCard(messages, receipt, room.messages), failed) : loaded.catch(failed);
   };
-  reload = () => read().then(confirmed, failed);
-  await reload();
+  await reload(Boolean(sent), sent);
 }
 
-function refresh() {
+function refreshSaved(result, timing) {
+  const sent = timing && { id: result?.message_id, timing };
+  if (sent && (!page.dataset.topic || !reload)) timingCall(timing, 'finish', 'incomplete', 'unknown');
+  return refresh(true, sent);
+}
+
+function refresh(direct = false, sent) {
   if (life.signal.aborted) return;
   void outline?.refresh();
   void teamCards?.update();
-  return reload?.();
+  return reload?.(direct === true, sent);
 }
-async function navigate(href, { write = false, previous, replyTo, searchTarget, transfer, departed, closed } = {}) {
+async function navigate(href, { write = false, previous, replyTo, searchTarget, transfer, departed, closed, sent } = {}) {
   const hasTopic = new URL(href ?? location.href).searchParams.get('topic');
   const timing = cold ?? (hasTopic ? new ClewOpening('switch', visibility) : null);
   cold = null;
   const step = ++navigation;
   if (teamCards?.canClose() === false || forYou && !await forYou.keep() || !departed && keepReply && !await keepReply()) {
+    timingCall(sent?.timing, 'finish', 'incomplete', 'cancelled');
     // Back and Forward have already changed the address. Keep it paired
     // with the visible draft if the device could not retain the writing.
     if (step === navigation && !life.signal.aborted) {
@@ -627,7 +585,7 @@ async function navigate(href, { write = false, previous, replyTo, searchTarget, 
     }
     return;
   }
-  if (life.signal.aborted || step !== navigation) return;
+  if (life.signal.aborted || step !== navigation) return timingCall(sent?.timing, 'finish', 'incomplete', 'retired');
   if (previous && history.state?.clewReply?.id !== previous) {
     // Keep the original URL and its reading position when the reply was
     // recorded. For an unpinned visit, Back still needs a destination.
@@ -639,7 +597,10 @@ async function navigate(href, { write = false, previous, replyTo, searchTarget, 
   }
   if (href && new URL(href).pathname === '/') return location.assign(href);
   if (href) history.pushState(closed ? { clewTopic: hasTopic } : null, '', href);
-  void open(timing, write, replyTo, searchTarget, transfer, closed).catch(error => { if (error?.name !== 'AbortError') expired(); });
+  void open(timing, write, replyTo, searchTarget, transfer, closed, sent).catch(error => {
+    timingCall(sent?.timing, 'finish', 'incomplete', 'retired');
+    if (error?.name !== 'AbortError') expired();
+  });
 }
 
 window.addEventListener('pagehide', () => {
@@ -650,7 +611,9 @@ window.addEventListener('pageshow', event => { if (event.persisted) location.rel
 // The keyboard can shrink or pan the visible area independently of
 // the layout viewport. Only watch the geometry while there is a note.
 function connectionNote(note) {
-  const failure = () => page.dataset.summary ? 'Couldn’t refresh this summary.' : 'Couldn’t refresh this topic.';
+  let tooLarge = false;
+  const failure = () => page.dataset.summary ? 'Couldn’t refresh this summary.' :
+    tooLarge ? 'This topic is too large to open. Choose another topic, or retry.' : 'Couldn’t refresh this topic.';
   const topics = get('topics-failure');
   let watch, showing, waiting = false, topicFailed = false, listFailed = false;
   function place() {
@@ -686,7 +649,10 @@ function connectionNote(note) {
     retry.hidden = !topicFailed || (floating && waiting);
     topics.hidden = !listFailed || (floating && (waiting || topicFailed));
     if (!floating && topicFailed) status.textContent = failure();
-    if (showing === next) return;
+    if (showing === next) {
+      if (next === retry) note.firstChild.data = failure();
+      return;
+    }
     if (showing === retry) status.after(retry);
     if (showing === topics) title.before(topics);
     showing = next;
@@ -715,7 +681,8 @@ function connectionNote(note) {
   }
   return {
     get topicFailed() { return topicFailed; },
-    failed() {
+    failed(error) {
+      tooLarge = readFailure(error).code === 'VIEW_TOO_LARGE';
       topicFailed = true;
       render();
     },
@@ -738,7 +705,9 @@ function connectionNote(note) {
   };
 }
 const notice = connectionNote(get('connection-note'));
-connect({ timing: cold, token: document.querySelector('meta[name="aim-next-session"]').content,
+// Replace a pasted full-app address before Clew reads a topic or claims its draft.
+if (handoff) location.replace(handoff);
+else connect({ timing: cold, token: document.querySelector('meta[name="aim-next-session"]').content,
   reconnecting: notice.reconnecting,
   signal: life.signal, refresh, reading: () => page.dataset.summary ? refresh() : outline?.refresh(), expired, cover: hidden => {
     // The first paint or a live arrival can land while People is checking
@@ -759,6 +728,8 @@ connect({ timing: cold, token: document.querySelector('meta[name="aim-next-sessi
 }).then(async result => {
   if (life.signal.aborted) return;
   session = result;
+  session.refreshes = refreshQueue(session.api);
+  session.sendClock = sendClock(session, life.signal, build);
   session.readingOptions = readingOptions(window, session.bootstrap);
   const { signal } = life;
   if (location.hash.startsWith('#thread-window=')) {
@@ -800,12 +771,12 @@ connect({ timing: cold, token: document.querySelector('meta[name="aim-next-sessi
     // The thread list has its own history entry within a visit. No new
     // opening, journal handoff or scroll reset when going Back to the reader.
     const list = get('all-threads');
-    if (visit && location.href === visitURL && (knowledge?.restoreEntry() || team?.restoreEntry())) return;
+    if (visit && location.href === visitURL && (knowledge?.restoreEntry() || team?.restoreEntry() || pins?.restoreEntry())) return;
     if (visit && location.href === visitURL && (!list.hidden || history.state?.clewThreads)) {
       list.dispatchEvent(new Event('restore'));
     } else void navigate();
   }, { signal });
-  retry.addEventListener('click', refresh, { signal });
+  retry.addEventListener('click', refreshSaved, { signal });
   // One opener in reading order, beside the brand or between the phone controls.
   const narrow = matchMedia('(max-width: 1199px)');
   const positionSearch = () => {
@@ -839,7 +810,7 @@ connect({ timing: cold, token: document.querySelector('meta[name="aim-next-sessi
       else closeSearch();
     }
   }, { signal, capture: true });
-  mountKeys(page, signal, { navigate, reveal: outline.reveal });
+  mountKeys(page, signal, { navigate, reveal: outline.reveal, topicFolder: outline.topicFolder });
   forYouButton.addEventListener('click', openForYou, { signal });
   const off = session.live?.listen(event => {
     const arrivalsChanged = event.attention && forYouArrivals(event.attention, event.seq);
