@@ -444,7 +444,11 @@ refused read. The unit tests replay the extra error WebKit sometimes emits.
 The cover check supplies short and long covers in the loopback opening
 response and stubs the refresh receipt. It checks the target and revision,
 the section tabs, cover replacement and the held name in both engines at
-three widths. Opening the drop-down keeps one cover in the document.
+three widths. At 1280 px it samples both connectors on the first frame of
+each scroll step, including both directions across the pinned title. One,
+two and four lines exercise focus, the actions menu and the cover or info
+drop-down. At 390 px it checks that native overscroll remains enabled.
+Opening the drop-down keeps one cover in the document.
 Moving it beside the chat anchors the first readable message as text
 wraps. The phone keeps the drop-down and omits the side view. Set
 `CLEW_CAPTURE_DIR` to keep the screenshots on the external disk.

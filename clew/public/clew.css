@@ -229,6 +229,8 @@ button:enabled, a[href] { cursor: pointer; }
   .held-header ~ #held #held-connector { display: block; }
   .held-line { gap: 0; padding-block: 8px; border-bottom: none; }
   .held-header ~ #held .held-line {
+    /* The inline row reaches --held-top with no inset above its controls. */
+    padding-block-start: 0;
     display: grid;
     grid-template-columns: 0 minmax(0, 1fr) 44px;
     box-shadow: 0 -1px var(--room);
@@ -424,6 +426,9 @@ button:enabled, a[href] { cursor: pointer; }
   #clew #reply { margin-bottom: calc(86px + env(safe-area-inset-bottom, 0px)); }
 }
 @media (min-width: 1200px) {
+  /* Keep the fixed rail connectors and sticky headings in one viewport.
+     Leave the phone's native end-of-page bounce alone. */
+  :root { overscroll-behavior-y: none; }
   #thread-panel #threads { padding-bottom: calc(60px + env(safe-area-inset-bottom, 0px)); }
 }
 

@@ -1,4 +1,5 @@
 // Cover projections and receipts are synthetic and confined to the loopback fixture.
+import { checkHeader } from './check-header.mjs';
 import { expandPositions } from '../web/dossier-positions.mjs';
 import assert from 'node:assert/strict';
 import { watchPage } from './check-page-errors.mjs';
@@ -43,6 +44,7 @@ async function exercise(browser, origin, engine, width, update) {
     if (CLEW_CAPTURE_DIR) await page.screenshot({ path: join(CLEW_CAPTURE_DIR, engine + '-p' + n + '-' + width + '.png') });
   };
   const visits = watchPage(page);
+  let heading = 'While the garden bed waits';
   let long = false, structured = false, available = true, destination;
   await page.route(origin + '/api/view', async route => {
     const { name, args } = route.request().postDataJSON();
@@ -51,7 +53,7 @@ async function exercise(browser, origin, engine, width, update) {
     json.feed = expandPositions(json.feed);
     const feed = json.feed, first = feed.items[0], reply = feed.items.at(-1);
     destination ??= reply.id;
-    const facts = { name: { text: 'While the garden bed waits' }, cover: sample(long), cover_revision: 4 };
+    const facts = { name: { text: heading }, cover: sample(long), cover_revision: 4 };
     if (structured) facts.cover.stands += '\n\n- **Paint** the rails.\n- Fit the gate.\n\n' +
       '| Part | Count |\n|---|---|\n| Hinges | 2 |';
     if (!available) facts.cover = null;
@@ -121,6 +123,24 @@ async function exercise(browser, origin, engine, width, update) {
       assert.deepEqual(style, ['15px', '400', 'rgb(163, 174, 172)']);
     }
     assert.equal(await cover.locator('.md-list strong').evaluate(el => getComputedStyle(el).color), 'rgb(243, 244, 241)');
+    if (width === 1280) {
+      await checkHeader(page, 1, true);
+      available = false;
+      heading = 'Orchard gates after the winter rains and before the next planting season near the north end';
+      await update();
+      await page.locator('#thread-title span').filter({ hasText: heading }).waitFor();
+      await checkHeader(page, 2, false);
+      available = true;
+      heading += ' on the eastern hillside. The oak fence needs a fresh coat of paint before the west gate opens.';
+      await update();
+      await page.locator('#thread-title span').filter({ hasText: heading }).waitFor();
+      await checkHeader(page, 4, true);
+      heading = 'While the garden bed waits';
+      await update();
+      await page.locator('#thread-title span').filter({ hasText: heading }).waitFor();
+    } else if (width === 390) {
+      assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).overscrollBehaviorY), 'auto');
+    }
     await atTop('long');
     await capture('3-list');
     structured = false;

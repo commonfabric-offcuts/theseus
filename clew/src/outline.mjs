@@ -89,7 +89,7 @@ function route(from, y, turn, top, to) {
     ' Q' + turn + ' ' + top + ' ' + (turn + radius) + ' ' + top + ' H' + to;
 }
 
-// A single animation frame measures both paths without touching message rows.
+// Measure both paths together without touching message rows.
 function connector(rail, signal) {
   const line = get('topic-line'), title = get('topic-title'), outcome = get('outcomes');
   const thread = get('thread-line'), name = get('thread-title'), active = get('current-thread');
@@ -158,7 +158,14 @@ function connector(rail, signal) {
   }
   words.observe(held, { attributes: true, attributeFilter: ['hidden', 'inert'], childList: true, subtree: true });
   for (const node of [name, active, get('threads')]) words.observe(node, { childList: true, characterData: true, subtree: true });
-  for (const node of [window, rail, panel, outcome, get('threads'), get('all-threads')]) node.addEventListener('scroll', schedule, { signal, passive: true });
+  // Viewport scrolling moves the headings against fixed SVGs. Draw in
+  // this scroll step, after the document has chosen the visible heading.
+  window.addEventListener('scroll', () => {
+    if (window.innerWidth < 1200) return;
+    if (frame) cancelAnimationFrame(frame);
+    draw();
+  }, { signal, passive: true });
+  for (const node of [rail, panel, outcome, get('threads'), get('all-threads')]) node.addEventListener('scroll', schedule, { signal, passive: true });
   window.addEventListener('resize', schedule, { signal });
   get('all-threads').addEventListener('toggle', schedule, { signal });
   document.fonts.ready.then(() => { if (!signal.aborted) schedule(); });

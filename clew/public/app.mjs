@@ -4473,7 +4473,7 @@ function route(from, y, turn, top, to) {
     ' Q' + turn + ' ' + top + ' ' + (turn + radius) + ' ' + top + ' H' + to;
 }
 
-// A single animation frame measures both paths without touching message rows.
+// Measure both paths together without touching message rows.
 function connector(rail, signal) {
   const line = get$1('topic-line'), title = get$1('topic-title'), outcome = get$1('outcomes');
   const thread = get$1('thread-line'), name = get$1('thread-title'), active = get$1('current-thread');
@@ -4542,7 +4542,14 @@ function connector(rail, signal) {
   }
   words.observe(held, { attributes: true, attributeFilter: ['hidden', 'inert'], childList: true, subtree: true });
   for (const node of [name, active, get$1('threads')]) words.observe(node, { childList: true, characterData: true, subtree: true });
-  for (const node of [window, rail, panel, outcome, get$1('threads'), get$1('all-threads')]) node.addEventListener('scroll', schedule, { signal, passive: true });
+  // Viewport scrolling moves the headings against fixed SVGs. Draw in
+  // this scroll step, after the document has chosen the visible heading.
+  window.addEventListener('scroll', () => {
+    if (window.innerWidth < 1200) return;
+    if (frame) cancelAnimationFrame(frame);
+    draw();
+  }, { signal, passive: true });
+  for (const node of [rail, panel, outcome, get$1('threads'), get$1('all-threads')]) node.addEventListener('scroll', schedule, { signal, passive: true });
   window.addEventListener('resize', schedule, { signal });
   get$1('all-threads').addEventListener('toggle', schedule, { signal });
   document.fonts.ready.then(() => { if (!signal.aborted) schedule(); });
@@ -17103,18 +17110,39 @@ function mountCover(doc, signal, { api, bootstrap, refresh, place }) {
     }
     words.parentElement.style.setProperty('--caret-offset', offset + 'px');
   }
-  let observer;
+  let observer, desktopTop;
+  const controls = [
+    [title, name],
+    [doc.getElementById('thread-more'), doc.getElementById('held-more')],
+    [doc.getElementById('close-thread'), doc.getElementById('held-close-thread')],
+  ];
+  function alignTitle() {
+    if (!active || !desktopTop) return;
+    const inline = titleRow.getBoundingClientRect().top >= desktopTop;
+    if (inline === held.hidden) return;
+    const focus = doc.activeElement;
+    held.hidden = inline;
+    if (inline) position.atTitle();
+    for (const [original, copy] of controls) {
+      if (focus === (inline ? copy : original)) (inline ? original : copy).focus({ preventScroll: true });
+    }
+  }
+  // The document sees viewport scrolls before the window draws the rail
+  // paths. IntersectionObserver alone can deliver the swap after paint.
+  doc.addEventListener('scroll', alignTitle, { signal, passive: true });
   function observe() {
     observer?.disconnect();
     const height = header.getBoundingClientRect().height;
     const top = desktop.matches && !doc.documentElement.hasAttribute('data-shrink') && height < doc.defaultView.innerHeight / 2 ? Math.ceil(height) : 0;
+    desktopTop = top;
     const early = top > 0 || phone.matches;
     header.classList.toggle('held-header', !!top);
     header.parentElement.style.setProperty('--held-top', top + 'px');
     observer = new IntersectionObserver(([entry], source) => {
       if (source !== observer || !active) return;
-      // On desktop the topic header already covers a partially visible
-      // first line. Swap titles at its leading edge without changing flow.
+      // Layout changes can cross the same edge without scrolling. Read
+      // the current row in case a newer scroll overtook the observation.
+      if (top) return alignTitle();
       held.hidden = early ? entry.boundingClientRect.top >= top :
         entry.isIntersecting || entry.boundingClientRect.bottom > 0;
       if (held.hidden) position.atTitle();
