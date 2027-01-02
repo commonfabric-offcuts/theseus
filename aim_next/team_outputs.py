@@ -8,6 +8,7 @@ from heapq import merge
 from itertools import islice
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from . import image_dimensions
 from .contract import LIMITS, READABLE, Refusal, _bounded_page, _identifier, _json, _page_size
 from .cover_values import stored_value
 from .delivery import _now_ms
@@ -498,7 +499,9 @@ class TeamOutputs:
         try:
             rows = merge(releases, *sources, key=lambda row: row[0], reverse=True)
             eligible = (row for row in rows if before is None or row[0] < before)
-            return list(eligible if limit is None else islice(eligible, limit))
+            page = list(eligible if limit is None else islice(eligible, limit))
+            image_dimensions.measure_page(db, (output for _, output in page))
+            return page
         finally:
             for source in sources:
                 source.close()

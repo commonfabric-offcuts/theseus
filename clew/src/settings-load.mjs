@@ -1,3 +1,4 @@
+import { pieceFailed } from './recovery.mjs';
 import { pencilShortcut } from '../../web/pencil-keys.mjs';
 
 // This entry belongs to the existing visit. Never replace the journal,
@@ -75,7 +76,7 @@ export function settingsPage(page, signal, session, outline, dismiss, restoreTab
       opening.stop = module.renderSettings(host, session, () => close());
     } catch {
       if (active === opening) close(() => {
-        doc.getElementById('reader-status').textContent = 'Couldn’t open Settings. Try again.';
+        pieceFailed('Settings', signal);
       });
     }
   }
@@ -89,7 +90,7 @@ export function settingsPage(page, signal, session, outline, dismiss, restoreTab
   button.addEventListener('click', () => active ? close() : show(true), { signal });
   page.addEventListener('click', event => {
     if (!active) return;
-    const control = event.target.closest('#thread-heading button, #phone-nav [aria-controls=all-threads]');
+    const control = event.target.closest('[data-pins=large], .pin-row, #thread-heading button, #phone-nav [aria-controls=all-threads]');
     if (!control) return;
     event.preventDefault();
     event.stopPropagation();

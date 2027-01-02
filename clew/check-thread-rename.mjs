@@ -28,8 +28,7 @@ async function open(page, href) {
   await page.locator('#reply[data-journal=ready]').waitFor({ state: 'attached' });
 }
 async function fromMenu(page, phone) {
-  const bounds = await title(page).boundingBox();
-  await gesture(phone, title(page), { position: { x: bounds.width - 16, y: phone ? 25 : 12 } });
+  await gesture(phone, page.locator('#thread-more'));
   await gesture(phone, page.getByRole('menuitem', { name: 'Rename', exact: true }));
   await editor(page).waitFor();
 }
@@ -245,6 +244,14 @@ async function scenario(browser, origin, width) {
         await held.click();
         const rename = page.getByRole('menuitem', { name: 'Rename', exact: true });
         await rename.waitFor({ timeout: 6500 });
+        // The short menu puts filing first. Check each keyboard stop
+        // before using the same Rename action as the original menu.
+        if (await page.getByRole('menuitem', { name: 'More', exact: true }).count()) {
+          for (const command of ['mark-done', 'aside', 'close-thread']) {
+            assert.equal(await page.evaluate(() => document.activeElement.dataset.command), command);
+            await page.keyboard.press('ArrowDown');
+          }
+        }
         assert(await rename.evaluate(button => button === document.activeElement));
         await page.keyboard.press('Enter');
         await field.waitFor({ timeout: 6500 });

@@ -1,5 +1,6 @@
+import { pieceFailed } from './recovery.mjs';
 import { glyph } from '../../web/glyphs.mjs';
-import { emojiKey } from '../../web/emoji-catalog.mjs';
+import { emojiKey, loadEmojiCatalog } from '../../web/emoji-catalog.mjs';
 import { mayReact } from '../../web/emoji-reactions.mjs';
 import { openEmojiPicker, refreshEmojiPicker } from '../../web/emoji-picker.mjs';
 import { suggestedEmoji } from '../../web/emoji-suggestions.mjs';
@@ -27,7 +28,8 @@ export function messageBar(page, signal, { api, bootstrap }, { current, actions,
   const doc = page.ownerDocument, viewer = bootstrap.actor;
   const owner = { instanceId: bootstrap.instance_id, viewer, api, doc, current, session: () => bootstrap.outline_session };
   const pending = new Map(), pinning = new Map();
-  let bar, target, pressed, pins, loading, resize;
+  let bar, track, heldLine, target, pressed, pins, loading, resize;
+  const byline = '.message-name, .message-edited, .asked-you';
   const buttons = {};
   const picker = () => buttons.react?.getAttribute('aria-expanded') === 'true';
   const allowed = card => card?.isConnected && !card.closest('[hidden]') && current() && lookup(card);
@@ -113,7 +115,8 @@ export function messageBar(page, signal, { api, bootstrap }, { current, actions,
     if (button === buttons.reply) return reply(item.id);
     if (button === buttons.pin) return pin(item);
     if (button === buttons.thumb) return react(pick, '👍', !on(item));
-    if (button === buttons.react) openEmojiPicker(button, {
+    if (button !== buttons.react) return;
+    openEmojiPicker(button, {
       suggest: () => suggestedEmoji(owner),
       state() {
         const row = valid(pick);
@@ -126,15 +129,53 @@ export function messageBar(page, signal, { api, bootstrap }, { current, actions,
       },
       choose: (emoji, value) => { if (pick === target) void react(pick, emoji, value); },
     });
+    // The shared picker and this observer use the same catalog request.
+    void loadEmojiCatalog().catch(() => {
+      if (!picker() || target !== pick) return;
+      // Retire the picker and its outside-press shield before exposing Reload.
+      openEmojiPicker(buttons.react, {});
+      pieceFailed('Reactions', signal, { id: item.id });
+    });
   }
   function build() {
+    track = doc.createElement('div');
+    track.className = 'message-bar-track';
+    heldLine = doc.querySelector('#held .held-line');
     resize = new ResizeObserver(entries => {
+      const bubble = track.parentElement;
+      if (!bubble) return;
+      const box = bubble.getBoundingClientRect(), beside = box.width < 340;
+      const { meta } = target;
+      if (meta && !meta.hidden && meta.classList.contains('sharing-actions') === beside) {
+        // Preserve the original height even when a wrapped name is shortened.
+        if (beside) meta.style.removeProperty('--byline-height');
+        else meta.style.setProperty('--byline-height', meta.getBoundingClientRect().height + 'px');
+        meta.classList.toggle('sharing-actions', !beside);
+      }
+      // Credits and edit marks on your own messages end at the right.
+      // Use the opposite corner even when the byline is too full to share.
+      const own = target.card.classList.contains('own');
+      const labels = Array.from(target.card.querySelectorAll(byline),
+        el => el.getBoundingClientRect()).filter(rect => rect.width);
+      const named = !beside && labels.length > 0;
+      const room = Math.min(...labels.map(rect => own ? rect.left - box.left : box.right - rect.right));
+      const needed = bar.offsetWidth + 8;
+      track.classList.toggle('beside', beside);
+      track.classList.toggle('left', named && own);
+      track.classList.toggle('above', named && (!own || room >= needed));
+      // Borrow the gutter on the same side as the actions. Only a
+      // crowded credit on the reader's own message uses the overlap.
+      const offset = named ? Math.max(0, needed - room) : 0;
+      track.style.setProperty('--bar-outset', -(own ? Math.min(offset, needed) : offset) + 'px');
       for (const entry of entries) {
-        if (entry.target === bar.parentElement) bar.classList.toggle('beside', entry.contentRect.width < 340);
+        if (entry.target === heldLine) {
+          track.style.setProperty('--held-height', entry.borderBoxSize[0].blockSize + 'px');
+        }
       }
     });
     bar = doc.createElement('div');
     bar.className = 'message-bar';
+    track.append(bar);
     bar.setAttribute('role', 'group');
     bar.setAttribute('aria-label', 'Message actions');
     for (const [name, text] of Object.entries({ reply: 'Reply', thumb: 'Thumbs up', react: 'React', pin: 'Pin message', more: 'Message menu' })) {
@@ -151,11 +192,16 @@ export function messageBar(page, signal, { api, bootstrap }, { current, actions,
     bar.addEventListener('pointerdown', () => { pressed = target; });
     bar.addEventListener('click', activate);
   }
+  function detach() {
+    resize.disconnect();
+    target.meta?.classList.remove('sharing-actions');
+    target.meta?.style.removeProperty('--byline-height');
+    track.remove();
+  }
   function hide() {
     if (picker()) openEmojiPicker(buttons.react, {}); // same anchor toggles the shared picker closed
     if (target) {
-      resize.disconnect();
-      bar.remove();
+      detach();
       doc.body.removeAttribute('data-message-bar');
       target = null;
     }
@@ -166,13 +212,15 @@ export function messageBar(page, signal, { api, bootstrap }, { current, actions,
     if (!item || !bubble) return hide();
     if (!bar) build();
     if (card !== target?.card || !valid(target)) {
-      target = { card, id: item.id, revision: item.revision };
-      // Size only the active bubble. A late font or an edit may move
-      // it across the threshold while the controls stay on that card.
-      resize.disconnect();
-      bar.classList.toggle('beside', bubble.getBoundingClientRect().width < 340);
-      bubble.prepend(bar);
+      if (target) detach();
+      const meta = card.classList.contains('own') ? null : card.querySelector('.message-meta');
+      target = { card, id: item.id, revision: item.revision, meta };
+      // Observe only the active message and the wrapping title.
+      // CSS keeps the bar between them as the reader scrolls.
+      bubble.prepend(track);
       resize.observe(bubble);
+      for (const label of card.querySelectorAll(byline)) resize.observe(label);
+      resize.observe(heldLine, { box: 'border-box' });
       doc.body.setAttribute('data-message-bar', '');
     }
     paint();

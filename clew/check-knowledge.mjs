@@ -1,5 +1,6 @@
 // Exercise the actual bundle, loopback reads and writes. Replace one receipt
 // after commit so a second operation would create a duplicate.
+import { beforePreload } from './check-cold.mjs';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
@@ -21,6 +22,7 @@ async function exercise(browser, width, { origin, instance, message }) {
   const phone = width === 390;
   const page = await browser.newPage({ viewport: { width, height: phone ? 844 : 900 },
     isMobile: phone, hasTouch: phone, colorScheme: 'dark' });
+  await beforePreload(page);
   page.setDefaultTimeout(8000);
   const errors = [], assets = [], reads = [], writes = [];
   page.on('pageerror', error => errors.push(error.message));

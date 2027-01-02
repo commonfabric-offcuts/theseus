@@ -20,7 +20,7 @@ from .withdrawal import OWN_WITHDRAWN_ASK
 from .outside_agents import records_for as outside_records
 from .removal import VISIBLE as NOT_UNSENT
 from .stacks import (
-    ARCHIVE_RETURN, GROUPED_MEMBERS, MEMBERS, StackRoots, _dossier_totals, current_acts,
+    ARCHIVE_RETURN, GROUPED_MEMBERS, StackRoots, _dossier_totals, current_acts,
     dossier_members, dossier_unread_for_roots, dossier_unread_rows, human_reader, topic_stars,
 )
 from .topic_preview import opening
@@ -563,45 +563,12 @@ def _cover_waits_on(cover, actor):
     return any((wait.get("actor_id") or cover.get("owner")) == actor for wait in cover.get("waiting", []))
 
 
-def recent_members(db, actor, topic_id, roots):
-    """Read the contiguous tail plus one lookahead for history paging."""
-    replies = {root["id"]: [] for root in roots}
-    if not replies:
-        return replies
-    probe = 64
-    recent = db.execute(
-        "SELECT m.id,m.seq FROM messages m INDEXED BY topic_messages WHERE m.topic_id=:topic AND " + VISIBLE +
-        " ORDER BY m.seq DESC LIMIT :probe", {"topic": topic_id, "actor": actor, "probe": probe}).fetchall()
-    ancestry = StackRoots(db, actor)
-    complete = len(recent) < probe
-    try:
-        ancestry.prefetch(row["id"] for row in recent)
-        for row in recent:
-            root = ancestry.root(row["id"])
-            found = replies.get(root)
-            if found is not None and row["id"] != root and len(found) <= REPLIES:
-                found.append(row)
-    except Refusal as error:
-        if error.code != "STACK_CHANGED":
-            raise
-        # Unrelated ancestry must not stop a page of intact dossiers.
-        complete = False
-    if not complete:
-        for root, found in replies.items():
-            if len(found) <= REPLIES:
-                # Seek each member before sorting. A message-first plan can
-                # walk unrelated history backwards to satisfy ORDER BY.
-                replies[root] = db.execute(
-                    MEMBERS + " SELECT m.id,m.seq FROM members p CROSS JOIN messages m ON m.id=p.id"
-                    " WHERE m.id<>:root ORDER BY m.seq DESC LIMIT :limit",
-                    {"actor": actor, "root": root, "limit": REPLIES + 1}).fetchall()
-    return replies
-
-
-def collect_unread_preview(db, actor, topic_id, ancestry, known, preview, *, sent, followups):
+def collect_unread_preview(db, actor, topic_id, ancestry, known, preview, *, sent, followups, unread_ids=None):
     """Yield the rows used for counts while retaining a bounded preview for this page."""
     eligible = dossier_unread_rows(db, actor, topic_id, roots=ancestry)
     while batch := list(islice(eligible, 64)):
+        if unread_ids is not None:
+            unread_ids.update(row["id"] for row in batch)
         candidates = batch if sent else [row for row in batch if row["id"] not in known]
         ancestry.prefetch(row["id"] for row in candidates)
         for row in candidates:
@@ -641,25 +608,37 @@ def attention_preview_ids(waiting, unread, known):
             yield from (mid for mid in layer if mid is not None)
 
 
-def _row_members(db, actor, topic, root, groups, *, read_stars):
+def _row_members(db, actor, topic, ids, groups, *, read_stars):
     # The recursive arms seek the dossier's visible replies and joins. Each
     # fact then probes that member's own delivery, mark, star or addressee key.
-    delivery = unread_delivery(":actor", root=":root")
-    return db.execute(MEMBERS + """
-        SELECT m.seq,
+    delivery = unread_delivery(":actor", root="p.root")
+    # In a topic without joins every reply belongs to its original
+    # parent. Avoid probing both join indexes once for every message.
+    walk = GROUPED_MEMBERS
+    if not db.execute("SELECT 1 FROM message_acts INDEXED BY topic_join_acts "
+                      "WHERE topic_id=? AND kind='join' LIMIT 1", (topic["id"],)).fetchone():
+        walk = """
+            WITH RECURSIVE members(id,root) AS (
+                SELECT value,value FROM json_each(:roots)
+                UNION
+                SELECT m.id,p.root FROM members p CROSS JOIN messages m INDEXED BY stack_replies
+                ON m.reply_to=p.id AND m.topic_id=:topic WHERE """ + VISIBLE + ")"
+    return db.execute(walk + """
+        SELECT p.root,m.id,m.seq,
           m.sent_ms,
-          CASE WHEN m.author_id<>:actor THEN (
+          CASE WHEN :groups<>'[]' AND m.author_id<>:actor THEN (
             SELECT count(*) FROM deliveries d INDEXED BY ordinary_message_delivery
             WHERE d.message_id=m.id AND d.recipient_id=:actor AND d.answer_id IS NULL
               AND d.topic_id=:topic AND d.state='pending' AND d.group_id IN (SELECT value FROM json_each(:groups))
               """ + delivery + """
           ) ELSE 0 END AS pending,
-          EXISTS (
+          CASE WHEN EXISTS (SELECT 1 FROM message_marks INDEXED BY reader_marks
+                            WHERE actor_id=:actor AND topic_id=:topic AND revision%2=1) THEN EXISTS (
             SELECT 1 FROM message_marks k INDEXED BY sqlite_autoindex_message_marks_1
             CROSS JOIN topics t ON t.id=k.topic_id
             JOIN workspaces w ON w.id=t.workspace_id
             WHERE k.actor_id=:actor AND k.message_id=m.id AND k.topic_id=:topic AND """ + MARKED_BY_MESSAGE + """
-          ) AS marked,
+          ) ELSE 0 END AS marked,
           CASE WHEN :read_stars THEN coalesce((
             SELECT json_extract(s.value,'$.starred') FROM message_acts s
             WHERE s.message_id=m.id AND s.kind='star' AND s.owner=:actor AND s.topic_id=:topic
@@ -667,7 +646,7 @@ def _row_members(db, actor, topic, root, groups, *, read_stars):
           ),0) ELSE 0 END AS starred
         FROM members p CROSS JOIN messages m ON m.id=p.id
         WHERE m.topic_id=:topic AND """ + VISIBLE,
-        {"root": root, "actor": actor, "topic": topic["id"], "groups": groups, "read_stars": read_stars})
+        {"roots": json.dumps(ids), "actor": actor, "topic": topic["id"], "groups": groups, "read_stars": read_stars})
 
 
 def dossier_title(root, revision, name, body, *, own_withdrawn=False):
@@ -787,6 +766,11 @@ def open_list_items(db, actor, topic, rows, wait_kinds, wakes, *, include_placem
     outside_authors = outside_records(db, (source["author_id"] for source in first.values()))
     outside_names = dict(db.execute("SELECT id,name FROM actors WHERE id IN (SELECT value FROM json_each(?))",
                                     (json.dumps(list(outside_authors)),))) if outside_authors else {}
+    by_root = {root: [] for root in ids}
+    for member in _row_members(db, actor, topic, ids, groups, read_stars=stars is None):
+        by_root[member["root"]].append(member)
+    sends = {root: [] for root in ids} if human_reader(db, actor, {}) else None
+    unread_ids = set()
     items = []
     for row in rows:
         root = row["id"]
@@ -803,9 +787,13 @@ def open_list_items(db, actor, topic, rows, wait_kinds, wakes, *, include_placem
         wait_kind = wait_kinds.get(root)
         waits = wait_kind in ("questions", "to_accept")
         starred = stars is not None and root in stars
-        for member in _row_members(db, actor, topic, root, groups, read_stars=stars is None):
+        for member in by_root[root]:
             lone_notice = lone_notice and member["seq"] == row["seq"]
             signals = member["pending"] + member["marked"]
+            if sends is not None:
+                sends[root].append(member["id"])
+                if signals:
+                    unread_ids.add(member["id"])
             unread += signals
             if newest_unread and signals:
                 unread_through = max(unread_through or 0, member["seq"])
@@ -843,4 +831,9 @@ def open_list_items(db, actor, topic, rows, wait_kinds, wakes, *, include_placem
                                  "aside_keep": current.get("aside_keep", False),
                                  "trash_revision": current.get("trash_revision", 0)}
         items.append(item)
+    if sends is not None:
+        from .thread_hands import page_hands
+        states = page_hands(db, actor, topic, sends, unread_ids)
+        for item in items:
+            item.update(states[item["root_id"]])
     return items

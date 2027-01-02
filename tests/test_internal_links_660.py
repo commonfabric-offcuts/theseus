@@ -19,6 +19,73 @@ class InternalLinkCase(test_agent_verbs.AgentVerbCase):
         return self.committed(self.command("opening.publish", {}, target={"opening_id": key},
                                            expected={"opening_revision": 1}))
 
+    def test_clew_address_bar_and_copied_links_keep_the_authored_text(self):
+        origin = "https://ours.example"
+        self.store.register_link_origins([origin])
+        root = self.opening["id"]
+        topic = "?topic=t1"
+        message = f"{topic}&message={root}"
+        # The outcome name opens its summary. Topic and message menus copy
+        # the same addresses as navigation. A popup drops its fragment on load.
+        window = message + "#thread-window=50d0b6c6-d32c-44cc-9cd0-cd6542999fec"
+        for path in ("/clew", "/clew/"):
+            base = origin + path
+            for route in ("", "?outcome=w1", topic, message, window):
+                with self.subTest(path=path, route=route):
+                    link = base + route
+                    words = f"See {link} and [Open here]({link})."
+                    code, _, err = self.post(words, "--tells", "agent-b")
+                    self.assertEqual(code, 0, err)
+                    self.assertEqual(self.latest()[3], words)
+            # Both pages publish human messages through the same Core path.
+            words = f"{base}{topic}\n\n[Go to reply]({base}{message})"
+            sent = self.committed(self.command("message.post", {"body": words}, {"topic_id": "t1"}))["message_id"]
+            ref = {"kind": "message", "id": sent}
+            self.assertEqual(self.source(ref)["body"], words)
+            self.committed(self.command("message.edit", {"body": "Updated " + words},
+                                        {"message_id": sent}, {"message_revision": 1}))
+            self.assertEqual(self.source(ref)["body"], "Updated " + words)
+            code, _, err = self.run_cli("cover", root, "--nature", "Fix", "--payload", "Read",
+                                        "--from", root, "--link", base + message)
+            self.assertEqual(code, 0, err)
+            cover = self.store.view("agent-a", "dossier_cover", {"message_id": root})["cover"]
+            self.assertEqual(cover["payload"]["link"], base + message)
+
+    def test_clew_links_keep_recipient_checks_on_send_and_edit(self):
+        self.store.register_link_origins(["https://ours.example"])
+        hidden = self.limited_destination(["agent-a"])
+        code, _, err = self.post("Initial words", "--tells", "agent-b")
+        self.assertEqual(code, 0, err)
+        sent = self.latest()[0]
+        for path in ("/", "/clew", "/clew/"):
+            for route in ("?topic=t-shared-link", f"?topic=t-shared-link&message={hidden}",
+                          "?workspace=w-shared-link" if path == "/" else "?outcome=w-shared-link"):
+                with self.subTest(path=path, route=route):
+                    link = "https://ours.example" + path + route
+                    before = self.public_state()
+                    for code, _, err in (self.post(link, "--tells", "agent-b"),
+                                         self.run_cli("edit", sent, "--expected", "1", f"[Open]({link})")):
+                        self.assertEqual(code, 2, err)
+                        self.assertIn("LINK_UNOPENABLE", err)
+                        self.assertIn("Recipient agent-b cannot open", err)
+                    self.assertEqual(self.public_state(), before)
+                    self.assertEqual(self.source({"kind": "message", "id": sent})["body"], "Initial words")
+
+    def test_clew_paths_are_exact_and_outcome_is_clew_only(self):
+        self.store.register_link_origins(["https://ours.example"])
+        for address in ("/clew/x?topic=t1", "/clew//?topic=t1", "/clew-extra?topic=t1", "/Clew?topic=t1",
+                        "/clew/?topic=t1&topic=t1", "/clew?topic=missing", "/clew/?topic=t1&message=m-missing",
+                        "/clew/?outcome=missing", "/clew/?outcome=w1&topic=t1", "/clew/?outcome=w1&outcome=w1",
+                        "/?outcome=w1", "/clew/?topic=t1#act=unknown"):
+            with self.subTest(address=address):
+                code, _, err = self.post("https://ours.example" + address)
+                self.assertEqual(code, 2, err)
+                self.assertIn("LINK_UNOPENABLE", err)
+        external = "https://elsewhere.example/clew/?topic=missing"
+        code, _, err = self.post(external)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.latest()[3], external)
+
     def test_prints_and_posts_message_and_topic_links(self):
         message = self.opening["id"]
         expected = f"[Message in Topic](?topic=t1&message={message})"

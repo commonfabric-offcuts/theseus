@@ -753,6 +753,18 @@ send, editor opening and save per loaded build by action start time.
 These lists use the same capped hour of own-tab observations. Idle
 observations still count in totals, per-kind counts and unfinished actions.
 
+The Core `health` view also returns `tab_performance.recent_sends` from
+the same records, with no extra reads or writes. It lists the caller's
+20 most recent sends across builds, newest start first. Ties use the
+latest receipt, then tab and observation ID in ascending order. Each
+entry includes `started_ms`, `elapsed_ms`, `build`, `outcome`, `failure`,
+`dropped_phases` and the recorded `phases`. Failed, incomplete and running
+sends keep their observed duration and outcome. Phases keep their name,
+clock, offset, duration, opaque request ID and optional call name so
+the send and any follow-up read can be timed separately. This list omits
+operation and submission IDs and message content. The hour runs from
+receipt of the observation.
+
 When the browser cannot confirm a thumb or send preparation, Health shows
 “unconfirmed” for a failed observation with code `unknown`. An incomplete
 observation with that code reads “incomplete (unconfirmed)”. Other codes

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 
+from . import image_dimensions
 from .contract import Refusal, _bounded_page, _identifier, _json, _page_size, _revision
 from .dossier_attachment_titles import IMAGE_TYPES
 from .removal import value as removal
@@ -142,4 +143,5 @@ class ImageStars:
                 rows.append(dict(item, star=star, starred=True, star_revision=star))
             if len(rows) > limit:
                 break
+        image_dimensions.measure_page(db, rows[:limit])
         return _bounded_page({"instance_id": self.instance_id}, rows, limit, lambda row: row, "star")

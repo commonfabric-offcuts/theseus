@@ -15,7 +15,7 @@ export function mountThreadRename(page, signal, { api, bootstrap }, current, fin
     }
     // The command receipt can arrive before the projection. Keep the
     // confirmed name until the reader has caught up.
-    for (const heading of [title, heldTitle]) {
+    for (const heading of [title.firstElementChild, heldTitle]) {
       if (heading.textContent !== committed.name) heading.textContent = committed.name;
     }
     return committed;
@@ -28,8 +28,6 @@ export function mountThreadRename(page, signal, { api, bootstrap }, current, fin
       resize?.disconnect();
       form.remove();
       delete page.dataset.threadRenaming;
-      title.classList.remove('renaming');
-      title.tabIndex = 0;
     };
     editor = null;
     if (restore && restorePlace) restorePlace(draw);
@@ -143,7 +141,7 @@ export function mountThreadRename(page, signal, { api, bootstrap }, current, fin
   }
 
   function begin(id, returnFocus) {
-    if (!current() || title.hidden || page.hasAttribute('data-new-thread')) return;
+    if (!current() || title.parentElement.hidden || page.hasAttribute('data-new-thread')) return;
     if (editor) return editor.input.focus();
     const latest = visibleName(id);
     if (!latest) return;
@@ -211,10 +209,8 @@ export function mountThreadRename(page, signal, { api, bootstrap }, current, fin
       void submit(state, action);
     });
     cancel.addEventListener('click', () => close(true));
-    title.after(form);
+    title.parentElement.after(form);
     page.dataset.threadRenaming = '';
-    title.classList.add('renaming');
-    title.tabIndex = -1;
     if (from) win.scrollTo({ top: 0, behavior: 'instant' });
     if (!win.CSS.supports('field-sizing', 'content')) {
       const fit = () => {
