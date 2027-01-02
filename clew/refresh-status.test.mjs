@@ -73,9 +73,9 @@ test('topic readers keep permissions across unrelated headers without a workspac
   const calls = [], request = { ...asked, phase: 'quiet' };
   const api = { async view(name, args, options) {
     calls.push({ name, args, options });
-    const items = name === 'actors' ? [{ id: 'robin', kind: 'agent' }] :
-      [{ message_id: 'root', cover_refresh_eligible: true }];
-    return { instance_id: bootstrap.instance_id, topic_id: 'garden', items };
+    const actors = [{ id: 'robin', kind: 'agent', reachable: true }];
+    const items = [{ message_id: 'root', cover_refresh_eligible: true, cover_revision: 2 }];
+    return { instance_id: bootstrap.instance_id, topic_id: 'garden', items, actors };
   } };
   const { permitted } = refreshActions(controller.signal, { api, bootstrap }, () => view, assert.fail, () => {});
   const message = { type: 'message', id: 'reply', refresh: request };
@@ -92,7 +92,7 @@ test('topic readers keep permissions across unrelated headers without a workspac
   view.topic = { ...view.topic, version: 2 };
   assert.equal(permitted(cover), true);
   assert.equal(permitted(message), true);
-  assert.deepEqual(calls.map(c => c.name), ['dossier_selection', 'actors']);
+  assert.deepEqual(calls.map(c => c.name), ['dossier_selection', 'topic_mention_recipients']);
   assert(calls.every(c => c.options.readClass === 'background' && c.options.retryBusy === false));
   view.topic.archived = true;
   assert.equal(permitted(cover), false);
@@ -127,6 +127,31 @@ test('a busy pin read is bounded and a checked message menu cannot bypass revoca
   view.participants = [agent];
   view.topic.archived = true;
   assert.equal(lines.canAsk(item, 'update'), false);
+  item.acts.message_refresh.expires_ms = 0;
+  assert.equal(lines.canAsk(item, 'update'), false);
+  assert.equal(lines.canAsk({ ...item, acts: {} }, 'update'), false);
+  controller.abort();
+});
+
+test('a reader cannot send a retry after the off-roster writer loses topic access', async () => {
+  const controller = new AbortController();
+  const notices = [], calls = [];
+  const view = { topic: { id: 'garden' }, participants: [] };
+  const api = { async view(name, args, options) {
+    calls.push([name, args.tokens, options.readClass]);
+    return { instance_id: bootstrap.instance_id,
+      actors: [{ id: 'robin', kind: 'agent', reachable: calls.length === 1 }] };
+  } };
+  const target = { id: 'message', type: 'message', revision: 2, refresh: asked };
+  const { permitted, send } = refreshActions(controller.signal, { api, bootstrap }, () => view,
+    words => notices.push(words), () => {});
+  assert.equal(permitted(target), false);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(permitted(target), true);
+  await send({}, target, () => true);
+  assert.equal(notices.length, 1);
+  assert.match(notices[0], /writer changed/);
+  assert.deepEqual(calls, ['background', 'foreground'].map(c => ['topic_mention_recipients', ['robin'], c]));
   controller.abort();
 });
 

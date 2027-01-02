@@ -1,5 +1,5 @@
 import { actorId, actorName, nameForId } from '../../web/actor-names.mjs';
-import { messageTarget, pinRequest, refreshActions } from './refresh-action.mjs';
+import { messageTarget, openForRefresh, pinRequest, refreshActions } from './refresh-action.mjs';
 import { faceTone, initials } from './cards.mjs';
 
 const minute = 60_000;
@@ -50,7 +50,7 @@ export function refreshLines(signal, session, views, tell) {
   }
   function canAsk(item, choice) {
     const target = menuTarget(item, choice);
-    if (!target) return false;
+    if (!target || !openForRefresh(views())) return false;
     const request = target.refresh;
     if (!request) return true;
     if (request.state === 'pending') return mayRetry(target);

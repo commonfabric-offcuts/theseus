@@ -29,6 +29,10 @@ export function clewRequest(doc, target) {
   } };
 }
 
+export function openForRefresh({ topic, outcomeTarget }) {
+  return !topic.archived && !topic.replaced_by && outcomeTarget?.word !== 'reached';
+}
+
 function available(person) {
   return person?.kind === 'agent' && person.enabled && person.receiving !== false && !person.seat_ended;
 }
@@ -49,24 +53,30 @@ export function refreshActions(signal, { api, bootstrap }, views, tell, redraw) 
   // necessarily read the parent workspace. Outcome closure archives its
   // topics, and reaching a target is reported separately in that header.
   const checked = new Map(), covers = new Map(), authors = new Map();
+  async function eligible(ids, cover, background) {
+    const topic_id = views().topic.id;
+    if (cover) {
+      const result = await read('dossier_selection', { topic_id, message_ids: ids }, background);
+      return new Map(result.items.filter(item => result.topic_id === topic_id && item.cover_refresh_eligible)
+        .map(item => [item.message_id, item.cover_revision]));
+    }
+    // A global directory entry doesn't establish the author's topic access.
+    const result = await read('topic_mention_recipients', { topic_id, tokens: ids, excluded: [] }, background);
+    return new Map(result.actors.filter(item => item.kind === 'agent' && item.reachable).map(item => [item.id, true]));
+  }
   const check = async (batch, cover) => {
     if (signal.aborted) return;
-    const topic_id = views().topic.id;
     const rows = [...batch.values()];
     batch.clear();
     while (!signal.aborted && rows.length) {
       const group = rows.splice(0, 32);
       const ids = group.map(entry => entry.id);
       try {
-        const result = await read(cover ? 'dossier_selection' : 'actors',
-          cover ? { topic_id, message_ids: ids } : { kind: 'agent', ids, limit: ids.length }, true);
+        const allowed = await eligible(ids, cover, true);
         if (signal.aborted) return;
-        const allowed = new Set(cover ?
-          result.items.filter(item => result.topic_id === topic_id && item.cover_refresh_eligible).map(item => item.message_id) :
-          result.items.filter(item => item.kind === 'agent' && !item.seat_ended).map(item => item.id));
         for (const entry of group) {
           entry.allowed = allowed.has(entry.id);
-          entry.until = entry.allowed ? Infinity : Date.now() + 60_000;
+          entry.until = Date.now() + 60_000;
         }
         redraw();
       } catch {
@@ -81,8 +91,8 @@ export function refreshActions(signal, { api, bootstrap }, views, tell, redraw) 
     }
   };
   function permitted(target, person) {
-    const { topic, outcomeTarget } = views();
-    if (topic.archived || topic.replaced_by || outcomeTarget?.word === 'reached') return false;
+    const { topic } = views();
+    if (!openForRefresh(views())) return false;
     const cover = target.type === 'cover';
     if (!cover && person) return available(person);
     // An agent outside the active roster can still be the writer. For
@@ -110,7 +120,18 @@ export function refreshActions(signal, { api, bootstrap }, views, tell, redraw) 
         target = currentCover(target, current, views().topic.id);
         if (!target) return tell('The cover changed. Read the current cover before asking again.');
       }
-      if (signal.aborted || !target || stillQuiet && !stillQuiet(target)) return;
+      if (target.refresh) {
+        const cover = target.type === 'cover';
+        const id = cover ? target.id : target.refresh.recipient;
+        const allowed = await eligible([id], cover, false);
+        if (signal.aborted) return;
+        if (!allowed.has(id) || cover && allowed.get(id) !== target.revision) {
+          checked.clear();
+          redraw();
+          return tell('The piece or its writer changed. Please check the latest version.');
+        }
+      }
+      if (signal.aborted || !openForRefresh(views()) || stillQuiet && !stillQuiet(target)) return;
       const request = clewRequest(doc, target);
       if (!request) return tell('Read the current revision before asking for an update.');
       await request.send();

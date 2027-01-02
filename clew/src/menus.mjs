@@ -72,9 +72,7 @@ function sameMessage(item, next) {
     next.stack_position?.can_move === item.stack_position?.can_move && next.dossier?.can_move === item.dossier?.can_move &&
     next.stack_position?.aside_revision === item.stack_position?.aside_revision &&
     next.acts?.star_revision === item.acts?.star_revision &&
-    next.acts?.cover_revision === item.acts?.cover_revision &&
-    next.acts?.cover_refresh_revision === item.acts?.cover_refresh_revision &&
-    next.acts?.message_refresh_revision === item.acts?.message_refresh_revision;
+    next.acts?.cover_revision === item.acts?.cover_revision;
 }
 
 export function mountMenus(page, signal, session, { reply, refresh, list, room, life, navigate, closed, threadRows }) {
@@ -207,12 +205,9 @@ export function mountMenus(page, signal, session, { reply, refresh, list, room, 
     if (!topic && (!available(item) || item.topic_id !== page.dataset.topic)) return;
     const root = filingRoot(item, messages, bootstrap.actor_kind);
     if (key === 'wiki' && !root || key === 'reply' && item.whisper) return;
-    const canAsk = () => !topic && room().statusLine.canAsk(item, card ? 'update' : 'cover');
-    const offered = canAsk();
     const valid = () => current() && (!dialog || (dialog.open && dialog.dataset.message === id && card.isConnected)) &&
       anchor.isConnected && !anchor.closest('[hidden]') &&
       (topic ? topics.includes(topic) : (card ? card.dataset.id : threadId(rail)) === id && sameMessage(item, messages.get(id)) &&
-        offered === canAsk() &&
         (!root || sameMessage(root, filingRoot(item, messages, bootstrap.actor_kind))));
     const choose = choice => {
       if (!valid()) return;
@@ -223,7 +218,10 @@ export function mountMenus(page, signal, session, { reply, refresh, list, room, 
       if (choice === 'reply') return reply(id);
       if (choice === 'fold') return tools.toggle(card);
       if (choice === 'reader') return tools.openReader(card);
-      if (choice === 'update' || choice === 'cover') return room().statusLine.menu(doc, item, choice);
+      if (choice === 'update' || choice === 'cover') {
+        const latest = messages.get(id);
+        return room().statusLine.menu(doc, latest, choice);
+      }
       if (choice === 'wiki') return file(root, anchor);
       const address = new URLSearchParams({ topic: item.topic_id, message: id });
       if (choice === 'window') {
@@ -245,7 +243,8 @@ export function mountMenus(page, signal, session, { reply, refresh, list, room, 
         key, label: label.replace('Mark Done', 'Mark done').replace('Copy Link', 'Copy link').replace('Back to Active', 'Back to active'),
       }));
     const groups = topic ? [topicChoices(topic, true).map(t => ({ ...option(t.key, t.label),
-      disabled: !['settings', 'copy'].includes(t.key) }))] : choices(item, card, root, bootstrap.actor, Boolean(dialog), offered);
+      disabled: !['settings', 'copy'].includes(t.key) }))] : choices(item, card, root, bootstrap.actor, Boolean(dialog),
+        room().statusLine.canAsk(item, card ? 'update' : 'cover'));
     if (!groups[0].length) return;
     event.preventDefault();
     menu?.close();
