@@ -25,7 +25,10 @@ def seed(board):
     topic = "studio"
     board.topic(topic)
     other = board.post(topic, "Paint for the gate")
-    asks = [make_ask(board, topic, "Kiln firing on Friday"),
+    kiln = ("Which kiln should we use for the Friday workshop? The two morning classes made bowls, mugs, "
+            "and planters. We need space for the wide pieces along the bottom shelf and enough time for the kiln "
+            "to cool before the afternoon group arrives to pick up their work.")
+    asks = [make_ask(board, topic, "Kiln firing on Friday", kiln),
             make_ask(board, topic, "Pick up the garden tools", "When can you collect them?", ("Today", "Tomorrow"))]
     thread = board.post(topic, "Frame the harbor print", actor="reader", addressees=["worker"])
     answer = board.post(topic, "The shop opens at nine tomorrow.", thread, actor="worker",
@@ -38,15 +41,16 @@ def seed(board):
     clear = board.post("clear", "Copper label", actor="reader", addressees=["worker"])
     board.command("message.thumb", {"thumbed": True}, {"message_id": clear}, {"thumb_revision": 0}, actor="worker")
     board.topic("quiet")
+    quiet_sent = board.post("quiet", "Order the hose fitting", actor="reader", addressees=["worker"])
     with patch("aim_next.conversation._now_ms", return_value=int(time.time() * 1000) - 21 * 60 * 1000):
         quiet = board.post("quiet", "Check the irrigation timer", actor="reader", addressees=["worker"])
     board.topic("settle")
     only, _ = make_ask(board, "settle", "Confirm the workshop time", "Which day?", ("Friday", "Saturday"))
-    other_settle = board.post("settle", "Check the workshop locks")
     board.topic("schedule")
     other_table = board.post("schedule", "Review the roster")
     schedule = board.post("schedule", "Opening hours", actor="reader", addressees=["worker"])
-    board.post("schedule", "**These are the pickup times for the next two weeks.**\n\n"
+    table = board.post("schedule", "**These are the pickup times for the next two weeks.**\n\n"
+               "Use the **west entrance** for every pickup.\n\n"
                "| Day | Time | Notes |\n| --- | --- | --- |\n" +
                "\n".join(f"| Day {day} | 09:00 | Pick up at the west entrance. |" for day in range(1, 9)),
                schedule, actor="worker", addressees=["reader"], reply_without_quote="Entire request.")
@@ -55,7 +59,7 @@ def seed(board):
     other_editor = board.post("editor", "Lock up the studio")
     return {"topic": topic, "other": other, "held": held, "sent": sent, "asks": asks,
             "thread": thread, "answer": answer, "empty": clear,
-            "quiet": quiet, "only": only, "otherSettle": other_settle, "otherTable": other_table,
+            "quiet": quiet, "only": only, "otherTable": other_table, "table": table, "quietSent": quiet_sent,
             "editor": editor, "otherEditor": other_editor}
 
 

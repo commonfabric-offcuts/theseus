@@ -19,7 +19,7 @@ async function check(browser, width) {
   const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
   const { value } = await lines.next();
   assert(value, 'The isolated Core fixture did not start.');
-  const { origin, other, held, sent, asks, thread, topic, answer, empty, quiet, only, otherSettle, otherTable,
+  const { origin, other, held, sent, asks, thread, topic, answer, empty, quiet, only, otherTable, table, quietSent,
     editor, otherEditor } = JSON.parse(value);
   const control = async words => {
     child.stdin.write(words + '\n');
@@ -32,10 +32,10 @@ async function check(browser, width) {
   const find = selector => page.locator(selector);
   const title = id => find('#topic-home a[data-thread-id="' + id + '"]');
   const settle = id => find('#topic-home article[data-id="' + id + '"] .clew-ask-choice').first();
-  const picture = async name => {
+  const picture = async (name, fullPage = true) => {
     if (!CLEW_PICTURES) return;
     await page.evaluate(() => document.fonts.ready);
-    await page.screenshot({ fullPage: true, path: join(CLEW_PICTURES, browser.browserType().name() + '-' + width + '-' + name + '.png') });
+    await page.screenshot({ fullPage, path: join(CLEW_PICTURES, browser.browserType().name() + '-' + width + '-' + name + '.png') });
   };
   const press = node => phone ? node.tap() : node.press('Enter');
   const open = async (destination, message) => {
@@ -43,6 +43,27 @@ async function check(browser, width) {
     await find('#thread-title:visible').press('Meta+ArrowRight');
     await find('#topic-list[data-topic-home]:visible').waitFor();
   };
+  const composerGeometry = () => {
+    const start = document.getElementById('topic-new');
+    const a = start.getBoundingClientRect(), b = document.getElementById('for-you').getBoundingClientRect();
+    const x = a.right - 5, y = (a.top + a.bottom) / 2;
+    return {
+      start: a.toJSON(), forYou: b.toJSON(), x, y, scroll: window.scrollY,
+      maxScroll: document.scrollingElement.scrollHeight - innerHeight,
+      columnWidth: document.getElementById('topic-list').getBoundingClientRect().width,
+      hitsComposer: start.contains(document.elementFromPoint(x, y)),
+    };
+  };
+  const atScroll = async desired => {
+    await page.evaluate(y => window.scrollTo(0, y), desired);
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    return page.evaluate(composerGeometry);
+  };
+  const groupOf = id => find('#topic-active a[data-thread-id="' + id + '"]').evaluate(link => {
+    let heading = link.previousElementSibling;
+    while (heading && heading.tagName !== 'H2') heading = heading.previousElementSibling;
+    return heading?.textContent;
+  });
   let blocked = true, named = [];
   const release = Promise.withResolvers();
   let observedAnswer = false;
@@ -81,45 +102,26 @@ async function check(browser, width) {
       assert((await find('#topic-active').boundingBox()).y >= (await find('#topic-new').boundingBox()).y);
       assert(!await find('#topic-active a[data-thread-id="' + asks[0][0] + '"]').count());
       await find('#for-you:visible').waitFor();
-      const tapTargets = () => {
-        const start = document.getElementById('topic-new'), forYou = document.getElementById('for-you');
-        const a = start.getBoundingClientRect(), b = forYou.getBoundingClientRect();
-        const intersects = a.top < b.bottom && a.bottom > b.top && a.right > b.left;
-        const hit = document.elementFromPoint(a.right - 5, (a.top + a.bottom) / 2);
-        const original = document.elementFromPoint(320, 860);
-        const originalTarget = start.contains(original) ? 'New thread' : forYou.contains(original) ? 'For you' : null;
-        return { intersects, originalTarget, startTap: start.contains(hit), forYouTap: forYou.contains(hit),
-          start: a.toJSON(), forYou: b.toJSON(), scroll: window.scrollY };
-      };
-      const before = process.env.HOME_COMPOSER_PROBE && await page.evaluate(tapTargets);
-      await page.evaluate(() => {
-        const composer = document.getElementById('topic-new').getBoundingClientRect();
-        const fixed = document.getElementById('for-you').getBoundingClientRect();
-        window.scrollBy(0, composer.top - fixed.top - 4);
-      });
-      if (process.env.HOME_COMPOSER_PROBE) {
-        console.log(browser.browserType().name(), width, JSON.stringify({ before, aligned: await page.evaluate(tapTargets) }));
-        return;
-      }
-      await page.waitForFunction(() => {
-        const start = document.getElementById('topic-new'), forYou = document.getElementById('for-you');
-        const a = start.getBoundingClientRect(), b = forYou.getBoundingClientRect();
-        return a.top < b.bottom && a.bottom > b.top && a.right <= b.left &&
-          start.contains(document.elementFromPoint(a.right - 5, (a.top + a.bottom) / 2));
-      });
-      const tap = await page.evaluate(tapTargets);
-      await page.touchscreen.tap(tap.start.right - 5, (tap.start.top + tap.start.bottom) / 2);
-      await find('#reply[data-journal=ready] textarea').waitFor();
-      await find('#reply [data-close]:visible').tap();
-      await find('#topic-list:visible').waitFor();
-      await page.evaluate(() => window.scrollTo(0, 0));
-      const groupOf = id => find('#topic-active a[data-thread-id="' + id + '"]').evaluate(link => {
-        let heading = link.previousElementSibling;
-        while (heading && heading.tagName !== 'H2') heading = heading.previousElementSibling;
-        return heading?.textContent;
-      });
+      const initial = await atScroll(0);
+      const before = await atScroll(initial.start.top - initial.forYou.bottom - 2);
+      assert(before.start.top >= before.forYou.bottom);
+      await picture('composer-before-for-you', false);
+      const beside = await atScroll(initial.start.bottom - initial.forYou.bottom + 2);
+      assert(beside.start.top < beside.forYou.bottom && beside.start.bottom > beside.forYou.top);
+      assert(beside.start.right > beside.forYou.left);
+      await picture('composer-beside-for-you', false);
+      const after = await atScroll(before.maxScroll);
+      assert(after.start.bottom <= after.forYou.top, 'The full composer must clear the fixed button.');
+      assert(after.hitsComposer, 'The right edge must hit the composer after scrolling.');
+      assert.equal(before.start.width, before.columnWidth);
+      assert.equal(beside.start.width, before.start.width);
+      assert.equal(after.start.width, before.start.width);
+      await picture('composer-clear-of-for-you', false);
+      await atScroll(0);
+      console.log(browser.browserType().name(), width, 'composer positions', JSON.stringify({ before, beside, after }));
       assert.equal(await groupOf(held), 'In their hands');
-      assert.equal(await groupOf(sent), 'Other threads');
+      assert.equal(await groupOf(sent), 'In their hands');
+      assert.match(await find('#topic-active a[data-thread-id="' + sent + '"]').innerText(), /Sent/);
     }
     await picture('populated');
     const next = title(asks[1][0]), rest = title(thread);
@@ -156,8 +158,26 @@ async function check(browser, width) {
     await find('#topic-home-clear:visible').waitFor();
     assert.match(await find('#topic-home-clear').innerText(), /Nothing here needs you\..*One thread is with someone\./s);
     await picture('empty');
-    await open('settle', otherSettle);
+    await open('settle', only);
     await title(only).waitFor();
+    await find('#topic-home .clew-ask-choice').first().waitFor();
+    if (phone) {
+      assert.equal(await find('#topic-home > article').count(), 1);
+      assert.equal(await find('#topic-active a').count(), 0);
+      await find('#for-you:visible').waitFor();
+      const start = await page.evaluate(composerGeometry);
+      const clear = await atScroll(start.maxScroll);
+      assert.equal(clear.scroll, clear.maxScroll);
+      assert.equal(clear.start.width, start.columnWidth);
+      assert(clear.start.bottom <= clear.forYou.top);
+      assert(clear.hitsComposer);
+      await picture('shortest-page-maximum-scroll', false);
+      console.log(browser.browserType().name(), width, 'shortest populated page', JSON.stringify(clear));
+      await page.touchscreen.tap(clear.x, clear.y);
+      await find('#reply[data-journal=ready] textarea').waitFor();
+      await find('#reply [data-close]:visible').tap();
+      await find('#topic-list:visible').waitFor();
+    }
     await press(find('#topic-home .clew-ask-choice').first());
     await find('#topic-home-clear:visible').waitFor();
     assert.equal(await find('#topic-home > .topic-home-space').count(), 0);
@@ -165,11 +185,43 @@ async function check(browser, width) {
     await open('quiet', quiet);
     assert.match(await find('#topic-home-clear:visible').innerText(), /Nobody is asking you anything\.\s*One thread has no answer yet\./);
     await picture('no-answer');
+    if (phone) {
+      assert.equal(await groupOf(quiet), 'In your hands');
+      assert.equal(await groupOf(quietSent), 'In their hands');
+      assert.match(await find('#topic-active a[data-thread-id="' + quiet + '"]').innerText(), /No answer yet/);
+      assert.match(await find('#topic-active a[data-thread-id="' + quietSent + '"]').innerText(), /Sent/);
+      await picture('phone-groups');
+    }
     await open('schedule', otherTable);
     await find('#topic-home .message-words table').waitFor();
     assert.equal(await find('#topic-home .message-words table tbody tr').count(), 8);
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    const typography = await find('#topic-home .message-words').evaluate(words => {
+      const lead = words.querySelector('.message-lead');
+      const bold = words.querySelector('strong:not(.message-lead)'), cell = words.querySelector('td');
+      const panel = words.closest('.topic-home-entry');
+      const title = panel.querySelector('header > a');
+      const type = node => {
+        const { fontSize, fontWeight, lineHeight } = getComputedStyle(node);
+        return { fontSize, fontWeight, lineHeight };
+      };
+      return {
+        lead: type(lead), bold: type(bold), table: type(cell),
+        titleX: title.getBoundingClientRect().left + parseFloat(getComputedStyle(title).paddingInlineStart),
+        panelX: panel.getBoundingClientRect().left,
+      };
+    });
+    assert(parseFloat(typography.lead.fontSize) >= parseFloat(typography.table.fontSize));
+    assert.equal(typography.bold.fontSize, typography.table.fontSize);
+    assert(Math.abs(typography.titleX - typography.panelX) < 0.5);
     await picture('long-table');
+    await visits.goto(origin + '/clew/?' + new URLSearchParams({ topic: 'schedule', message: table }));
+    const threadBold = await find('#messages .message-words strong').filter({ hasText: 'west entrance' }).evaluate(bold => {
+      const { fontSize, fontWeight, lineHeight } = getComputedStyle(bold);
+      return { fontSize, fontWeight, lineHeight };
+    });
+    assert.deepEqual(typography.bold, threadBold);
+    console.log(browser.browserType().name(), width, 'typography', JSON.stringify(typography));
     await open('editor', otherEditor);
     await press(find('#topic-home').getByRole('button', { name: 'Answer in your own words' }));
     const field = find('.topic-home-editor textarea');
@@ -190,7 +242,7 @@ async function check(browser, width) {
 for (const engine of [chromium, webkit]) {
   const browser = await engine.launch(engine === chromium ? { executablePath: AIM_CHROME } : {});
   try {
-    const widths = process.env.HOME_COMPOSER_PROBE ? [390] : [1280, 390];
+    const widths = [1280, 390];
     for (const width of widths) await check(browser, width);
   } finally {
     await browser.close();

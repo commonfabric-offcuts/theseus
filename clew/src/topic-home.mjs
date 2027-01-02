@@ -9,40 +9,6 @@ import { homeRows, homeSource } from './topic-home-rows.mjs';
 const time = new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit' });
 const batchSize = 4;
 
-// The global For you control floats above the phone's scrolling column.
-// Give it room only while it would cover the topic's composer.
-export function keepComposerReachable(topic, composer, signal) {
-  const doc = topic.ownerDocument, win = doc.defaultView;
-  const forYou = doc.getElementById('for-you'), phone = win.matchMedia('(max-width: 760px)');
-  let frame;
-  const schedule = () => {
-    if (frame != null || signal.aborted) return;
-    frame = win.requestAnimationFrame(() => {
-      frame = null;
-      let clearance = 0;
-      if (phone.matches && !topic.hidden && topic.hasAttribute('data-topic-home') && !composer.hidden) {
-        const area = composer.getBoundingClientRect(), floating = forYou.getBoundingClientRect();
-        if (floating.height && area.top < floating.bottom && area.bottom > floating.top)
-          clearance = Math.ceil(Math.max(0, topic.getBoundingClientRect().right - floating.left + 8));
-      }
-      const inset = clearance + 'px';
-      if (composer.style.getPropertyValue('--composer-clearance') !== inset)
-        composer.style.setProperty('--composer-clearance', inset);
-    });
-  };
-  const resize = new win.ResizeObserver(schedule);
-  resize.observe(forYou);
-  resize.observe(topic);
-  win.addEventListener('scroll', schedule, { signal, passive: true });
-  win.addEventListener('resize', schedule, { signal });
-  signal.addEventListener('abort', () => {
-    resize.disconnect();
-    win.cancelAnimationFrame(frame);
-    composer.style.removeProperty('--composer-clearance');
-  }, { once: true });
-  return schedule;
-}
-
 export function mountTopicHome(host, signal, session) {
   const doc = host.ownerDocument, win = doc.defaultView;
   const { api, bootstrap } = session;

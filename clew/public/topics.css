@@ -225,8 +225,8 @@
   padding: 6px 10px;
   font-size: 14.5px;
 }
-#current-thread:empty, #threads strong:empty, #topic-list strong:empty { display: none; }
-#threads strong, #topic-list strong {
+#current-thread:empty, #threads strong:empty, #topic-list :is(#topic-active, #topic-past) strong:empty { display: none; }
+#threads strong, #topic-list :is(#topic-active, #topic-past) strong {
   grid-column: 1;
   font-size: 13px;
   font-weight: 600;
@@ -357,6 +357,7 @@
 #topic-home .topic-home-entry > header > a {
   display: inline-grid;
   margin: 0;
+  margin-inline-start: -4px;
   padding-inline: 4px;
   min-width: 0;
   color: var(--ink);
@@ -388,14 +389,6 @@
 }
 .topic-home-editor { margin-block-start: 12px; }
 #topic-list[data-topic-home] #topic-new { margin-block: 24px 12px; }
-@media (max-width: 760px) {
-  #topic-list[data-topic-home] #topic-new {
-    max-width: calc(100% - var(--composer-clearance, 0px));
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-}
 #topic-list[data-topic-home] #topic-past .rail-heading {
   display: flex;
   width: 100%;

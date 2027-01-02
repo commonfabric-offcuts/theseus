@@ -1,7 +1,7 @@
 import { faceTone, initials } from './face.mjs';
 import { byHands, clearHands, handOf, heldGroups, nextForYou, nextHandCheck, stateLine, watchHands } from './thread-hands.mjs';
 import { loadOverview, overview } from './overview-load.mjs';
-import { keepComposerReachable, mountTopicHome } from './topic-home.mjs';
+import { mountTopicHome } from './topic-home.mjs';
 import { checkedView } from '../../web/freshness.mjs';
 import { calendarHeadings } from '../../web/dossier-calendar.mjs';
 import { watchDays } from '../../web/times.mjs';
@@ -40,7 +40,6 @@ export function threadList(doc, signal, session, preview) {
   const home = mountTopicHome(doc.getElementById('topic-home'), signal, session);
   session.keepHome(home.keep);
   const homeClear = doc.getElementById('topic-home-clear');
-  let composerClearance;
   let focusPending = true, includeKept;
   const overviewPage = overview(doc, signal, paint);
   const page = doc.getElementById('clew');
@@ -227,24 +226,15 @@ export function threadList(doc, signal, session, preview) {
         unanswered ? unanswered + ' threads have no answer yet.' : emptyCopy);
     }
     if (hands) {
-      composerClearance ??= keepComposerReachable(topic, newThread, signal);
-      composerClearance();
       flatTopic = undefined;
-      const rows = [], groups = new Map([
-        ['In their hands', []], ['Answered', []], ['Other threads', []],
-      ]);
-      for (const row of all.values()) {
-        if (homeRows.has(row.id) || ['ask', 'unread_answer'].includes(row.hand.reason)) continue;
-        const { hands, who } = row.hand;
-        const group = hands === 'theirs' && who ? 'In their hands' : hands === 'answered' ? 'Answered' : 'Other threads';
-        groups.get(group).push(row);
-      }
-      for (const [group, items] of groups) {
-        if (!items.length) continue;
+      const rows = [];
+      for (const { group, items } of hands) {
+        const remaining = items.filter(row => !homeRows.has(row.id));
+        if (!remaining.length) continue;
         const title = element('topic-heading:' + group, 'h2');
         text(title, group);
         rows.push(title);
-        for (const row of items) rows.push(link(row, 'Open', 'topic'));
+        for (const row of remaining) rows.push(link(row, 'Open', 'topic'));
       }
       newThread.hidden = doc.getElementById('new-thread').hidden;
       text(newThread, 'Start a thread in ' + views.topic.title + '…');

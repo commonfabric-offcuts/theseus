@@ -11506,40 +11506,6 @@ function homeSource(item, row, topic, reader) {
 const time$3 = new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit' });
 const batchSize = 4;
 
-// The global For you control floats above the phone's scrolling column.
-// Give it room only while it would cover the topic's composer.
-function keepComposerReachable(topic, composer, signal) {
-  const doc = topic.ownerDocument, win = doc.defaultView;
-  const forYou = doc.getElementById('for-you'), phone = win.matchMedia('(max-width: 760px)');
-  let frame;
-  const schedule = () => {
-    if (frame != null || signal.aborted) return;
-    frame = win.requestAnimationFrame(() => {
-      frame = null;
-      let clearance = 0;
-      if (phone.matches && !topic.hidden && topic.hasAttribute('data-topic-home') && !composer.hidden) {
-        const area = composer.getBoundingClientRect(), floating = forYou.getBoundingClientRect();
-        if (floating.height && area.top < floating.bottom && area.bottom > floating.top)
-          clearance = Math.ceil(Math.max(0, topic.getBoundingClientRect().right - floating.left + 8));
-      }
-      const inset = clearance + 'px';
-      if (composer.style.getPropertyValue('--composer-clearance') !== inset)
-        composer.style.setProperty('--composer-clearance', inset);
-    });
-  };
-  const resize = new win.ResizeObserver(schedule);
-  resize.observe(forYou);
-  resize.observe(topic);
-  win.addEventListener('scroll', schedule, { signal, passive: true });
-  win.addEventListener('resize', schedule, { signal });
-  signal.addEventListener('abort', () => {
-    resize.disconnect();
-    win.cancelAnimationFrame(frame);
-    composer.style.removeProperty('--composer-clearance');
-  }, { once: true });
-  return schedule;
-}
-
 function mountTopicHome(host, signal, session) {
   const doc = host.ownerDocument, win = doc.defaultView;
   const { api, bootstrap } = session;
@@ -11921,7 +11887,6 @@ function threadList(doc, signal, session, preview) {
   const home = mountTopicHome(doc.getElementById('topic-home'), signal, session);
   session.keepHome(home.keep);
   const homeClear = doc.getElementById('topic-home-clear');
-  let composerClearance;
   let focusPending = true, includeKept;
   const overviewPage = overview(doc, signal, paint);
   const page = doc.getElementById('clew');
@@ -12108,24 +12073,15 @@ function threadList(doc, signal, session, preview) {
         unanswered ? unanswered + ' threads have no answer yet.' : emptyCopy);
     }
     if (hands) {
-      composerClearance ??= keepComposerReachable(topic, newThread, signal);
-      composerClearance();
       flatTopic = undefined;
-      const rows = [], groups = new Map([
-        ['In their hands', []], ['Answered', []], ['Other threads', []],
-      ]);
-      for (const row of all.values()) {
-        if (homeRows.has(row.id) || ['ask', 'unread_answer'].includes(row.hand.reason)) continue;
-        const { hands, who } = row.hand;
-        const group = hands === 'theirs' && who ? 'In their hands' : hands === 'answered' ? 'Answered' : 'Other threads';
-        groups.get(group).push(row);
-      }
-      for (const [group, items] of groups) {
-        if (!items.length) continue;
+      const rows = [];
+      for (const { group, items } of hands) {
+        const remaining = items.filter(row => !homeRows.has(row.id));
+        if (!remaining.length) continue;
         const title = element('topic-heading:' + group, 'h2');
         text$2(title, group);
         rows.push(title);
-        for (const row of items) rows.push(link(row, 'Open', 'topic'));
+        for (const row of remaining) rows.push(link(row, 'Open', 'topic'));
       }
       newThread.hidden = doc.getElementById('new-thread').hidden;
       text$2(newThread, 'Start a thread in ' + views.topic.title + '…');
