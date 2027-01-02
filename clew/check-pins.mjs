@@ -14,21 +14,23 @@ assert(fixture && scratch && AIM_PLAYWRIGHT_CORE && AIM_CHROME?.endsWith(
   '/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing'));
 const { chromium, webkit } = createRequire(import.meta.url)(AIM_PLAYWRIGHT_CORE);
 
-async function checkPinFocus(page, rows, capture) {
+async function checkPinFocus(engine, page, rows, capture) {
   const thread = page.locator('#threads a > span').first();
   await thread.waitFor();
   const start = (await thread.boundingBox()).x;
   await page.locator('#pins-rail [data-pins=large]').focus();
+  // macOS WebKit includes buttons in keyboard traversal with Option-Tab.
+  const tab = engine === webkit && process.platform === 'darwin' ? 'Alt+Tab' : 'Tab';
   const seen = new Set();
   for (const row of await rows.all()) {
-    await page.keyboard.press('Tab');
+    await page.keyboard.press(tab);
     const { focused, left, right, x, clipped } = await row.evaluate(button => {
       const style = getComputedStyle(button), box = button.getBoundingClientRect();
       const title = button.querySelector('span'), text = title.getBoundingClientRect();
       const end = button.lastElementChild.getBoundingClientRect().right;
       const offset = parseFloat(style.outlineOffset);
       return {
-        focused: button.matches(':focus-visible') && parseFloat(style.outlineWidth) > 0,
+        focused: button.matches(':focus-visible') && style.outlineStyle !== 'none' && parseFloat(style.outlineWidth) > 0,
         left: text.left - box.left + offset, right: box.right - end + offset,
         x: text.left, clipped: title.scrollWidth > title.clientWidth,
       };
@@ -180,7 +182,7 @@ async function exercise(engine, browser, width) {
       const color = () => rows.first().locator('span').evaluate(node => getComputedStyle(node).color);
       assert.equal(await color(), 'rgb(163, 174, 172)');
       await capture('five');
-      await checkPinFocus(page, rows, capture);
+      await checkPinFocus(engine, page, rows, capture);
       await rows.first().focus();
       assert.equal(await color(), 'rgb(243, 244, 241)');
       await rows.nth(1).focus();
