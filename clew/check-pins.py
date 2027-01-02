@@ -43,7 +43,13 @@ def main():
         for line in sys.stdin:
             if line.strip() == "stop":
                 return
-            if line.strip() == "reduce":
+            if line.startswith("edge "):
+                for index in range(int(line.split()[1])):
+                    mid = board.post("harbor", f"Dock inspection {index}")
+                    board.command("topic_pin.set", {"kind": "message", "pinned": True},
+                                  {"topic_id": "harbor", "message_id": mid}, actor="reader")
+                print(json.dumps([pin["id"] for pin in board.view("topic_pins", {"topic_id": "harbor"})["pins"]]), flush=True)
+            elif line.strip() == "reduce":
                 for pin in data["pins"][1:]:
                     board.command("topic_pin.set", {"kind": pin["kind"], "pinned": False},
                                   {"topic_id": "orchard", "message_id": pin["id"]}, actor="reader")

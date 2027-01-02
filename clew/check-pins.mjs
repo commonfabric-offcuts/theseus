@@ -296,6 +296,42 @@ async function exercise(engine, browser, width) {
     await frame();
     assert.equal(await height(), 0);
     assert.equal(await entry.textContent(), 'Pinned');
+    if (width === 1280 || phone) {
+      // Check both sides of the 90 px padding and of the viewport edge.
+      // At 980 px the fractional case puts the card at y=891.5.
+      const edge = Array.from({ length: 11 }, (_, i) => i - 5);
+      const offsets = [...edge.map(y => y - 90), 1.5 - 90, ...edge, 299 - 90, 301];
+      host.stdin.write('edge ' + offsets.length + '\n');
+      const ids = JSON.parse((await lines.next()).value);
+      assert.equal(ids.length, offsets.length);
+      await page.evaluate(() => { window.failPins = false; window.testPins.previews = []; });
+      await topic('harbor');
+      await counts(ids.length);
+      // Position real cards before the first observation. Loading one body
+      // must not push its neighbours out of the test range.
+      await page.addStyleTag({ content: [
+        '#pins-gallery > :not(.pins-grid) { position: absolute; }',
+        '#pins-gallery .pins-grid { margin: 0; }',
+        ...offsets.map((y, i) => '#pins-gallery .pins-card:nth-child(' + (i + 1) + ') ' +
+          '{ grid-area: 1 / 1; margin-top: ' + (page.viewportSize().height + y) + 'px; }'),
+      ].join('\n') });
+      assert.deepEqual(await page.evaluate(() => window.testPins.previews), []);
+      await open();
+      await cards.first().locator('.pin-words').waitFor({ state: 'attached' });
+      await frame();
+      const bottom = await gallery.evaluate(el => el.getBoundingClientRect().bottom);
+      const tops = await cards.evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect().top));
+      assert.deepEqual(tops, offsets.map(y => bottom + y));
+      assert.equal(await gallery.evaluate(el => el.scrollTop), 0);
+      const opened = await cards.evaluateAll(nodes => nodes.filter(node =>
+        node.querySelector('.pins-piece-name').getAttribute('aria-expanded') === 'true'
+      ).map(node => node.getBoundingClientRect().top));
+      console.log(JSON.stringify({ engine: engine.name(), width, bottom, tops, opened }));
+      assert.deepEqual(opened, tops.slice(0, -1));
+      await gallery.locator('.pin-words').nth(ids.length - 2).waitFor({ state: 'attached' });
+      assert.deepEqual(await page.evaluate(() => window.testPins.previews.sort()), ids.slice(0, -1).sort());
+      assert.equal(await cards.last().locator('.pins-piece-name').getAttribute('aria-expanded'), 'false');
+    }
     assert.deepEqual(errors, []);
     console.log(JSON.stringify({ engine: engine.name(), version: browser.version(), width, tap: phone,
       rail: !phone, edited: true, revisit: true, tabs: true, search: true, history: true, offset, home: true, readOnly: true, gap: 0 }));
