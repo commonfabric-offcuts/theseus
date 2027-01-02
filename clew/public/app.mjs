@@ -3174,6 +3174,31 @@ const pagedThreads = new WeakMap();
 const hasMessageActions = item => item && !item.removal && !item.withheld && !item.withdrawal &&
   !item.acts?.trashed && !item.stack_position?.trashed;
 
+// Resolve the destination at the press. The outcome in the rail can
+// change independently of the topic in the reader.
+function newButton(button, signal, destination, here) {
+  function activate(event) {
+    if (event.defaultPrevented) return;
+    if (event.type === 'auxclick') {
+      if (event.button !== 1) return;
+    } else if (!event.metaKey && !event.ctrlKey) return here();
+    event.preventDefault();
+    window.open('/clew/?' + new URLSearchParams(destination()) + '#compose', '_blank', 'noopener');
+  }
+  button.addEventListener('click', activate, { signal });
+  button.addEventListener('auxclick', activate, { signal });
+}
+
+// Consume the request before recording this visit's URL. Reload and
+// Back should open the ordinary outcome or topic after leaving the form.
+function takeComposer() {
+  if (location.hash !== '#compose') return;
+  const query = new URLSearchParams(location.search);
+  if (query.size !== 1 || !(query.get('outcome') || query.get('topic'))) return;
+  history.replaceState(history.state, '', location.pathname + location.search);
+  return Object.fromEntries(query);
+}
+
 // The form belongs to the selected outcome, which can differ from the
 // conversation in the reader. Only a confirmed topic goes through navigate.
 function mountNewTopic(session, signal, openTopic, refresh) {
@@ -3201,7 +3226,7 @@ function mountNewTopic(session, signal, openTopic, refresh) {
     submit.textContent = active?.busy ? 'Creating…' : active?.error ? 'Retry' : 'Create';
     note.textContent = active?.error || '';
   }
-  button.addEventListener('click', () => {
+  newButton(button, signal, () => ({ outcome: workspace }), () => {
     if (!form.hidden) return dismiss(true);
     active = pending.get(workspace);
     field.value = active?.name ?? '';
@@ -3210,7 +3235,7 @@ function mountNewTopic(session, signal, openTopic, refresh) {
     form.hidden = false;
     button.setAttribute('aria-expanded', 'true');
     field.focus({ preventScroll: true });
-  }, { signal });
+  });
   form.addEventListener('input', () => {
     if (!field.readOnly) active = null;
     paint();
@@ -22787,8 +22812,9 @@ function mountWriting(host, { editor, replyEditor, ...options }, { write, publis
       if (!signal.aborted) start.disabled = false;
     }
   }
-  start.addEventListener('click', () => show(true), { signal });
-  document.getElementById('topic-new').addEventListener('click', () => show(true), { signal });
+  for (const button of [start, document.getElementById('topic-new')]) {
+    newButton(button, signal, () => ({ topic: topicId }), () => show(true));
+  }
   // Only our own writing field may surrender a text shortcut. Other
   // inputs, open menus and input methods keep their keystrokes.
   function shortcut(event, input) {
@@ -23430,6 +23456,7 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed, sent
   leave();
   const { api, bootstrap } = session;
   visit = new AbortController();
+  const composer = takeComposer();
   visitURL = location.href;
   const { signal } = visit;
   api.openingTiming = timing;
@@ -23439,9 +23466,11 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed, sent
     page.hidden = Boolean(api.peopleChecking);
   }
   const returning = takeReturn(bootstrap);
-  if (returning?.writing) write = true;
-  const sidebar = returning?.piece.name === 'New topic' || returning?.piece.name === 'Menu' && returning.piece.topic
-    ? { piece: returning.piece, current: latestPress(signal) } : null;
+  if (returning?.writing || composer?.topic) write = true;
+  const piece = returning?.piece ?? (composer?.outcome &&
+    { name: 'New topic', workspace: composer.outcome, nameDraft: '' });
+  const sidebar = piece?.name === 'New topic' || piece?.name === 'Menu' && piece.topic
+    ? { piece, current: latestPress(signal) } : null;
   watchPieces(page, session, signal, async () => {
     if (teamCards?.canClose() === false || forYou && !await forYou.keep() || keepReply && !await keepReply()) return false;
     rememberPlace?.();

@@ -1,4 +1,5 @@
 import { pieceFailed } from './recovery.mjs';
+import { newButton } from './new-tab.mjs';
 // The form belongs to the selected outcome, which can differ from the
 // conversation in the reader. Only a confirmed topic goes through navigate.
 export function mountNewTopic(session, signal, openTopic, refresh) {
@@ -26,7 +27,7 @@ export function mountNewTopic(session, signal, openTopic, refresh) {
     submit.textContent = active?.busy ? 'Creating…' : active?.error ? 'Retry' : 'Create';
     note.textContent = active?.error || '';
   }
-  button.addEventListener('click', () => {
+  newButton(button, signal, () => ({ outcome: workspace }), () => {
     if (!form.hidden) return dismiss(true);
     active = pending.get(workspace);
     field.value = active?.name ?? '';
@@ -35,7 +36,7 @@ export function mountNewTopic(session, signal, openTopic, refresh) {
     form.hidden = false;
     button.setAttribute('aria-expanded', 'true');
     field.focus({ preventScroll: true });
-  }, { signal });
+  });
   form.addEventListener('input', () => {
     if (!field.readOnly) active = null;
     paint();
