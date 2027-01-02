@@ -101,6 +101,13 @@ test('Reader uses the first plain line without changing the source or decorating
   const link = { body: '[Pier](https://example.org/plan', preview: true };
   assert.equal(openerTitle(link, { reader: true }), '…');
   assert.equal(openerTitle({ ...link, body: link.body + ')' }, { reader: true }), 'Pier');
+  for (const [body, expected] of [
+    ['~~~\nhandlers[i](value)\n~~~\n\nLater', 'handlers[i](value)'],
+    ['`handlers[i](value)`', 'handlers[i](value)'],
+    ['`[Pier](some`\nLater', '[Pier](some'],
+  ]) {
+    assert.equal(openerTitle({ body, preview: true }, { reader: true }), expected);
+  }
   assert.equal(list({ ...root(1, 1), body: '> Blue boat' })[0].title, '“Blue boat”');
   assert.equal(list({ ...root(1, 1), body: '| Boat | ETA |\n| --- | --- |' })[0].title, 'Boat | ETA');
 });

@@ -19,7 +19,7 @@ export function messageTime(item, root) {
 
 // Interpret the original block structure once. A written link label can
 // itself begin with list, heading or quote punctuation. It is still text.
-function firstLine(blocks, reader) {
+function firstLine(blocks, reader, cut) {
   const quotes = [];
   for (const block of blocks) {
     if (block.kind === 'quote') {
@@ -33,17 +33,24 @@ function firstLine(blocks, reader) {
       }
       continue;
     }
-    const rows = block.kind === 'list' ? block.items.map(item => item.words.text) : [block.words?.text];
+    const rows = block.kind === 'list' ? block.items.map(item => item.words) : [block.words];
     for (const row of rows) {
       if (!row) continue;
       // Emphasis and link labels can continue on the following line.
-      const plain = reader && block.kind !== 'code' ? inlineWords(row) : row;
+      const plain = reader && block.kind !== 'code' ? inlineWords(row) : row.text;
       const line = plain.split('\n').find(part => part.trim());
-      if (line) return reader || block.kind === 'code' ? line : inlineWords(line);
+      if (!line) continue;
+      if (block.kind === 'code') return line;
+      if (!reader) return inlineWords(line);
+      // Only hide a clipped destination if closing it changes how the
+      // parser reads this line. Literal code and earlier lines stay put.
+      if (row.end() >= cut && line.includes('](') && plain.endsWith(line) &&
+          inlineWords(row.text + ')') !== plain + ')') return '…';
+      return line;
     }
   }
   for (const quote of quotes) {
-    const line = quote.blocks ? firstLine(quote.blocks, reader) : inlineWords(quote.words.text.split('\n')[0]);
+    const line = quote.blocks ? firstLine(quote.blocks, reader, cut) : inlineWords(quote.words.text.split('\n')[0]);
     if (!reader) return line ? '“' + line + '”' : '';
     if (line) return line;
   }
@@ -55,10 +62,9 @@ function firstLine(blocks, reader) {
 export function openerTitle(item, { reader = false } = {}) {
   if (!reader && !item.body?.includes('](')) return messagePreview(item);
   const blocks = parseBlocks(item.body ?? '', { partial: !!item.preview });
-  const title = firstLine(blocks, reader).replace(/\s+/g, ' ').trim();
+  const cut = reader && item.preview ? item.body?.trimEnd().length : Infinity;
+  const title = firstLine(blocks, reader, cut).replace(/\s+/g, ' ').trim();
   if (!reader && !title) return messagePreview(item);
-  // An excerpt may stop partway through a written link destination.
-  if (reader && item.preview && title.includes('](')) return '…';
   if (title.length <= 200) return title;
   const letters = Array.from(title);
   if (letters.length <= 200) return title;
