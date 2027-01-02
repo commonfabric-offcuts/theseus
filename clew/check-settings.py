@@ -12,7 +12,7 @@ from clew_fixture import running
 with running(checkout, scratch, [("orchard", ["Orchard"]), ("garden", ["Garden"])]) as (server, board):
     root = board.post("garden", "The garden in June")
     for day in range(1, 19):
-        board.post("garden", f"June {day}. Rain fell before dawn.\n\nThe roses are starting to bloom.", root)
+        board.post("garden", f"June {day}. Rain fell before dawn.\n\nThe roses are starting to bloom.\n\nThe gate is open.", root)
     board.command("topic.read_through", {"seq": board.ledger[-1]["seq"]}, {"topic_id": "garden"}, actor="reader")
     board.post("orchard", "Where should the apple trees go?", addressees=["reader"])
     board.post("orchard", "Can the pear trees stay by the wall?")

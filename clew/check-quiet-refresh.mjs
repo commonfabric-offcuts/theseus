@@ -1,5 +1,6 @@
 // Run with tools/clew_fixture.py and an empty scratch directory on a disposable board.
 import assert from 'node:assert/strict';
+import { openingFailuresKey } from './src/opening-retry.mjs';
 import { installClock } from './check-refresh-clock.mjs';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
@@ -41,18 +42,27 @@ async function exercise(browser, origin, engine, width) {
     for (const button of Object.values(buttons)) assert(await button.isHidden());
   };
   const manual = [];
-  let first = 'topic', block;
-  const cold = { topic: 0, list: 0 };
+  let openingTopicBusy = true, openingListBusy = true, block;
+  const cold = { topic: 0, list: 0 }, notices = [];
+  const retryWords = 'Still trying to open this topic…';
   const busy = { status: 503, json: { recorded: false, error: { code: 'SERVER_BUSY', message: 'Busy' } } };
   page.on('pageerror', error => errors.push(error.message));
-  await page.route(origin + '/api/view', route => {
+  await page.route(origin + '/api/view', async route => {
     const { name, args } = route.request().postDataJSON();
     if (name === 'topic_opening') manual.push(route.request().headers()['x-aim-read-class'] ?? 'foreground');
     const scopes = (args.windows ?? [args]).map(row => row.scope?.kind);
     const side = name === 'changes' && (args.project ? 'list' : scopes.includes('topic') ? 'topic' : null);
-    if (first === 'topic' && name === 'topic_opening' ||
-        first === 'list' && name === 'changes' && scopes.includes('workspace')) {
-      cold[first]++;
+    const opening = openingTopicBusy && name === 'topic_opening' ? 'topic' :
+      openingListBusy && name === 'changes' && scopes.includes('workspace') ? 'list' : null;
+    if (opening) {
+      cold[opening]++;
+      if (opening === 'list') return route.fulfill({ status: 503,
+        json: { error: { code: 'DATABASE_BUSY', retryable: true } } });
+      // Inspect the UI before returning the second and third failures.
+      if (cold.topic === 2 || cold.topic === 3) {
+        notices.push({ retry: await buttons.topic.isVisible(),
+          message: await page.locator('#reader-status').textContent() === retryWords });
+      }
       return route.fulfill(busy);
     }
     if (side && (side === block || block === 'both')) {
@@ -63,18 +73,38 @@ async function exercise(browser, origin, engine, width) {
     return route.continue();
   });
   try {
-    await page.goto(origin + '/clew/?topic=trail');
-    await buttons.topic.waitFor();
-    assert.equal(await page.locator('#reader-status').textContent(), words.topic);
-    // Keep the list's first read refused until the topic has opened.
-    first = 'list';
-    await buttons.topic.click();
-    await buttons.list.waitFor();
-    assert.equal(await note.textContent(), words.list + 'Retry');
-    assert.deepEqual(cold, { topic: 4, list: 4 }, 'first load still stops after the bounded retries');
-    first = null;
-    await buttons.list.click();
+    const refusedList = page.waitForResponse(response => {
+      const request = response.request();
+      return request.url() === origin + '/api/view' && response.status() === 503 &&
+        request.postDataJSON().args.windows?.some(row => row.scope.kind === 'workspace');
+    });
+    await Promise.all([refusedList, page.goto(origin + '/clew/?topic=trail')]);
+    // Only the topic returns SERVER_BUSY. Wait until the client processes
+    // failure five, when automatic recovery is still six seconds away.
+    const deadline = Date.now() + 12000;
+    let failedAt;
+    while (!failedAt) {
+      failedAt = await page.evaluate(key => JSON.parse(sessionStorage.getItem(key) ?? '[]')
+        .filter(row => row.code === 'SERVER_BUSY')[4]?.at_ms, openingFailuresKey);
+      assert(Date.now() < deadline, 'topic did not schedule its fifth retry');
+      if (!failedAt) await settle();
+    }
+    assert.deepEqual(notices, [{ retry: false, message: false }, { retry: true, message: true }],
+      'only the second failure should show the opening notice and Retry');
+    assert.equal(await page.locator('#reader-status').textContent(), retryWords);
+    assert(await buttons.topic.isEnabled());
+    openingTopicBusy = false;
+    await Promise.all([
+      page.waitForRequest(r => r.url() === origin + '/api/view' && r.postDataJSON().name === 'topic_opening',
+        { timeout: 4000 }),
+      buttons.topic.click(),
+    ]);
+    const elapsed = await page.evaluate(at => Date.now() - at, failedAt);
+    assert(elapsed >= 0 && elapsed < 6000, 'manual Retry missed the automatic retry deadline: ' + elapsed);
     await page.locator('#reply[data-journal=ready]').waitFor({ state: 'attached' });
+    assert(cold.list > 0, 'the list also had to recover');
+    assert(await buttons.list.isHidden(), 'the empty list retries quietly');
+    openingListBusy = false;
     await page.locator('#outline [aria-current]').waitFor({ state: 'attached' });
     await page.waitForLoadState('networkidle');
     await page.evaluate(installClock);

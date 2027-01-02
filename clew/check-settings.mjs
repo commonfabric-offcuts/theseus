@@ -217,7 +217,7 @@ async function exercise(engine, browser, width, origin, arrive) {
     }
     assert.equal(await find('#clew header.held-header').count(), 0);
     assert.equal(await find('.held-topic').isVisible(), !phone);
-    assert.equal(await find('#held-more').isVisible(), !phone);
+    assert(await find('#held-more').isVisible());
     const tint = async () => {
       const words = page.locator('.message-words > [data-start][data-end]').filter({ hasText: 'June 8' }).first();
       await words.hover();

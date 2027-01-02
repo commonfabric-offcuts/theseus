@@ -139,6 +139,9 @@ async function checkLight(page, origin, width, engine) {
         if (reader) await room.locator('.room-meta strong').tap();
         else await input.tap();
         await frames(page);
+        // Chromium can keep the touch press active for a few frames after release.
+        if (engine === 'chromium') await words.locator(':active').first()
+          .waitFor({ state: 'detached', timeout: 500 });
         const tint = await words.evaluate(el => [...el.querySelectorAll(':scope > [data-start], tbody tr, td')]
           .filter(node => getComputedStyle(node).backgroundColor !== 'rgba(0, 0, 0, 0)').map(node => node.className));
         assert.deepEqual(tint, [], view + ' sticky ' + part);

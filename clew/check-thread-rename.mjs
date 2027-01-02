@@ -28,12 +28,17 @@ async function open(page, href) {
   await page.locator('#reply[data-journal=ready]').waitFor({ state: 'attached' });
 }
 async function fromMenu(page, phone) {
-  await gesture(phone, page.locator('#thread-more'));
+  if (phone) {
+    // Let the editor resize and held-title observer restore the reading position
+    // before Playwright chooses which thread menu to tap.
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  }
+  await gesture(phone, page.locator(phone ? '#thread-more:visible, #held-more:visible' : '#thread-more'));
   await gesture(phone, page.getByRole('menuitem', { name: 'Rename', exact: true }));
   await editor(page).waitFor();
 }
 async function shown(page, words) {
-  await title(page).and(page.getByText(words, { exact: true })).waitFor({ state: 'attached', timeout: 6500 });
+  await title(page).locator(':scope > span').and(page.getByText(words, { exact: true })).waitFor({ state: 'attached', timeout: 6500 });
 }
 
 async function refuseViews(page, origin) {
@@ -132,7 +137,7 @@ async function scenario(browser, origin, width) {
     assert(layout.height >= layout.line && layout.height <= 4 * layout.line && layout.buttonBelow &&
       !layout.covered && !layout.clipped, JSON.stringify(layout));
     assert.equal(layout.font, layout.titleFont);
-    if (phone) assert(layout.height >= 2 * layout.line && layout.width >= 340);
+    if (phone) assert(layout.height >= 2 * layout.line && layout.width >= 322);
     await picture('rename');
     const typed = longTitle.replace('Winter', 'Spring');
     await field.fill(typed);

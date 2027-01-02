@@ -237,13 +237,18 @@ async function checkSingle(page, origin, engine, width) {
   await page.keyboard.press('Escape');
   await dialog.waitFor({ state: 'detached' });
   const text = words.locator('[data-start]').filter({ hasText: 'The middle pier has two boats' }).first();
-  if (width === 390) {
-    await text.tap();
-    // The first tap on unlit text highlights the message.
-    if (!await words.evaluate(el => el.closest('article').dataset.foldLines)) await text.tap();
-  } else await text.click();
-  assert(await words.evaluate(el => !!el.closest('article').dataset.foldLines),
-    'text click should still fold the message. ' + (await page.locator('.fold-note').allTextContents()).join(' '));
+  const card = page.locator('#messages > .message-card').first();
+  const phone = width === 390;
+  for (let press = 0; press < (phone ? 2 : 1); press++) {
+    if (phone) await text.tap();
+    else await text.click();
+    assert.equal(await card.getAttribute('data-fold-lines'), null, 'open text should stay open');
+  }
+  if (phone) {
+    await card.locator('.message-actions').tap();
+    await page.getByRole('menu').locator('[data-command=fold]').tap();
+  } else await page.keyboard.press('x');
+  assert(await card.getAttribute('data-fold-lines'), 'the explicit Fold action should fold the message');
   assert.deepEqual(visits.failures(), []);
 }
 

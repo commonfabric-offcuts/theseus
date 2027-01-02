@@ -22,7 +22,16 @@ async function check(browser, board, width, mode, arrive) {
   const phone = width === 390, engine = browser.browserType().name();
   const page = await browser.newPage({ viewport: { width, height: phone ? 844 : 960 },
     colorScheme: 'dark', hasTouch: phone, isMobile: phone });
-  page.setDefaultTimeout(6500);
+  const timeout = 6500;
+  page.setDefaultTimeout(timeout);
+  // Poll from the driver so the page's CSP need not allow dynamic code.
+  async function waitFor(predicate, arg) {
+    const end = Date.now() + timeout;
+    while (!await page.evaluate(predicate, arg)) {
+      assert(Date.now() < end, 'Timed out waiting for ' + predicate);
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(resolve)));
+    }
+  }
   const topic = page.locator(entry), menu = page.locator('.clew-menu'), note = page.locator('.action-notice');
   const thread = page.locator(phone ? '#day-list a:not([aria-current])' : '#threads a').first();
   const errors = [], writes = [];
@@ -161,11 +170,14 @@ async function check(browser, board, width, mode, arrive) {
       await menu.locator('[data-command=link]').waitFor();
       assert.equal(reads, all ? 3 : 2);
       await page.evaluate(() => document.dispatchEvent(new Event('clew-windows')));
+      const more = menu.getByRole('menuitem', { name: 'More', exact: true });
+      if (phone) await more.tap();
+      else await more.click();
       await menu.locator('[data-command=wiki]').click();
       const sheet = page.getByRole('dialog', { name: 'File to wiki' });
       await sheet.waitFor({ timeout: 2200 });
       const count = await arrive();
-      await page.waitForFunction(count => Number(document.querySelector('#outline a[data-topic-id=orchard]')?.dataset.unread) === count, count);
+      await waitFor(count => Number(document.querySelector('#outline a[data-topic-id=orchard]')?.dataset.unread) === count, count);
       await frame(page);
       assert(await sheet.isVisible());
       await page.keyboard.press('Escape');
@@ -187,7 +199,7 @@ async function check(browser, board, width, mode, arrive) {
       await page.setViewportSize({ width: 390, height: 844 });
       await topic.waitFor({ state: 'hidden' });
       release();
-      await page.waitForFunction(() => window.oldDownload);
+      await waitFor(() => window.oldDownload);
       await frame(page);
       assert.equal(await menu.count(), 0);
       assert.equal(await recovery.count(), 0);
@@ -199,7 +211,7 @@ async function check(browser, board, width, mode, arrive) {
         await recovery.getByText('Opening the menu…').waitFor();
         await page.keyboard.press('Escape');
         release();
-        await page.waitForFunction(() => window.oldDownload);
+        await waitFor(() => window.oldDownload);
         await frame(page);
         assert.equal(await recovery.count(), 0);
         assert.equal(await card.locator('.message-bar').count(), 0);
@@ -286,7 +298,7 @@ async function check(browser, board, width, mode, arrive) {
           assert.equal(new URL(imports[0]).pathname, new URL(imports[1]).pathname);
           assert.notEqual(imports[0], imports[1]);
           release();
-          await page.waitForFunction(() => window.oldDownload);
+          await waitFor(() => window.oldDownload);
           await frame(page);
           assert.equal(await menu.count(), 0, 'late import replayed an expired press');
         } else {
