@@ -95,8 +95,11 @@ async function exercise(engine, browser, width) {
         return link && (link.querySelector('.thread-pin')?.textContent ?? '') === label;
       }, [scope, data[key], value]);
     };
+    let askHands;
     const states = async (scope, grouped = true) => {
-      for (const [key, status] of [['one', ''], ['two', ''], ['unread', '1 new'], ['ask', 'Ask']]) {
+      const hands = grouped ? askHands : null;
+      const ask = hands === 'yours' ? 'Asks you' : 'Ask';
+      for (const [key, status] of [['one', ''], ['two', ''], ['unread', '1 new'], ['ask', ask]]) {
         await label(scope, key, key === 'two' ? '2 pinned' : 'Pinned');
         const link = row(scope, key);
         const info = await link.evaluate(node => {
@@ -121,10 +124,19 @@ async function exercise(engine, browser, width) {
       }
       await label(scope, 'plain', '');
       await label(scope, 'plainAsk', '');
+      for (const key of ['ask', 'plainAsk']) assert.equal(await row(scope, key).getAttribute('data-hands'), hands);
+      assert.equal(await row(scope, 'plainAsk').locator('strong').textContent(), ask);
       if (scope === list) {
-        const right = async key => row(scope, key).locator('strong').evaluate(node => node.getBoundingClientRect().right);
-        assert.equal(await row(scope, 'plainAsk').locator('strong').textContent(), 'Ask');
-        assert(Math.abs(await right('ask') - await right('plainAsk')) <= 1);
+        // An unpinned grouped status can stretch across the grid column.
+        // Compare the rendered words, independently of the enclosing box.
+        const right = async key => row(scope, key).locator('strong').evaluate(node => {
+          const range = document.createRange();
+          range.selectNodeContents(node);
+          return range.getBoundingClientRect().right;
+        });
+        const pinned = await right('ask'), plain = await right('plainAsk');
+        console.log(engine.name(), width, hands ?? 'calendar', ask, 'text edges', pinned, plain);
+        assert(Math.abs(pinned - plain) <= 1);
       }
     };
     const home = '#topic-active', rail = '#threads', list = '#day-list';
@@ -151,7 +163,19 @@ async function exercise(engine, browser, width) {
     await visits.goBack();
     await find('#all-threads').waitFor({ state: 'hidden' });
 
-    await visits.goto(data.origin + '/clew/?topic=orchard');
+    // Check both Asks against Core's grouping, independently of the DOM.
+    const [opening] = await Promise.all([
+      page.waitForResponse(r => r.url().endsWith('/api/view') && r.request().postDataJSON().name === 'topic_opening'),
+      visits.goto(data.origin + '/clew/?topic=orchard'),
+    ]);
+    const { feed } = await opening.json();
+    const question = key => feed.dossiers.find(d => d.root_id === data[key]);
+    askHands = question('ask').hands;
+    assert(['none', 'yours'].includes(askHands));
+    for (const key of ['ask', 'plainAsk']) {
+      assert.equal(question(key).hands, askHands);
+      assert.equal(question(key).reason, askHands === 'yours' ? 'ask' : null);
+    }
     await row(home, 'one').waitFor();
     await page.evaluate(() => document.fonts.ready);
     await states(home);
@@ -217,7 +241,10 @@ async function exercise(engine, browser, width) {
       }
       // After synthetic cancellation the physical mouseup can hit a common
       // ancestor. It may never click a different link.
-      if (gesture !== 'cancel' || click?.link) assert(click?.sameLink, gesture + ' received the wrong click');
+      if (gesture !== 'cancel' || click?.link) {
+        assert(click?.sameLink, gesture + ' received the wrong click');
+        assert.equal(click.id, data.plain, gesture + ' clicked the wrong thread ID');
+      }
     };
 
     // Hold a lower row while the intervening pin disappears.
