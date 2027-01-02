@@ -1,8 +1,10 @@
 """A disposable board. Use the same Keep act as the full page and real archive folds."""
+from datetime import datetime, timedelta
 import json
 import os
 from pathlib import Path
 import sys
+from unittest.mock import patch
 
 
 def prepare(board, suffix):
@@ -17,6 +19,23 @@ def prepare(board, suffix):
     def file(root, **options):
         board.command("stack.aside", {"through": board.ledger[-1]["seq"], **options},
                       {"message_id": root}, {"aside_revision": 0}, actor="reader")
+
+    if suffix.startswith("menus-"):
+        from aim_next import conversation
+
+        garden = empty("garden", "Community garden")
+        yesterday = datetime.now().replace(hour=12) - timedelta(days=1)
+        with patch.object(conversation, "_now_ms", return_value=int(yesterday.timestamp() * 1000)):
+            oldest = board.post(garden, "Where should we plant the new fruit trees and build the greenhouse before spring?")
+        # Keep makes the list use its inclusive projection with activity dates.
+        file(board.post(garden, "Water the seedlings"), keep=True)
+        newest = board.post(garden, "Schedule the next volunteer day")
+        filed = empty("filed", "Field notes")
+        for label in ["Arrange a seed exchange", "Replace the potting bench"]:
+            file(board.post(filed, label), done=True)
+        for label in ["Check the irrigation lines", "Order wildflower seeds"]:
+            file(board.post(filed, label))
+        return dict(garden=garden, oldest=oldest, newest=newest, filed=filed)
 
     active = empty("active", "Garden plans")
     prior = board.post(active, "Choose a spot for the greenhouse")
@@ -68,7 +87,7 @@ def main():
             action = line.strip()
             if action == "stop":
                 return
-            if action in ("390", "1280", "1440"):
+            if action in ("390", "1280", "1440", "menus-390", "menus-1280"):
                 data = prepare(board, action)
                 result = data
             elif action == "arrival":

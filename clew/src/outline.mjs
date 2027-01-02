@@ -54,7 +54,7 @@ function railTips(signal) {
     words.observe(row, { childList: true, characterData: true, subtree: true });
     update();
   }
-  for (const rail of [get('outline'), get('thread-panel'), get('all-threads')]) {
+  for (const rail of [get('outline'), get('thread-panel'), get('topic-list'), get('all-threads')]) {
     rail.addEventListener('pointerover', event => {
       if (event.pointerType !== 'touch') point(event.target.closest('a[data-topic-id], a[data-thread-id], #current-thread'));
     }, { signal });
