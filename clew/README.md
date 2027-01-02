@@ -273,6 +273,9 @@ to the topic. The browser remembers that no thread is selected across
 refreshes, arrivals and Back. A message link always opens its own thread.
 When the opening reports threads closed with Keep on the original page,
 Clew reads the inclusive active list with `topic_open_dossiers`.
+The list returns focus to the thread you closed, or to the first available
+row if it is gone. Pressing a key, tapping or typing while the list loads
+cancels this initial focus. An open menu, text field or dialog keeps focus.
 
 Shift-Command-Right marks a thread done. Control-Command-Right archives it.
 Only a matching committed receipt closes the selected thread. Undo lasts

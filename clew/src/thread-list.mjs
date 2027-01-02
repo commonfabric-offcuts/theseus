@@ -7,6 +7,7 @@ import { checkedView } from '../../web/freshness.mjs';
 import { calendarHeadings } from '../../web/dossier-calendar.mjs';
 import { watchDays } from '../../web/times.mjs';
 import { glyph } from '../../web/glyphs.mjs';
+import { typingField } from '../../web/writing-input.mjs';
 
 export function threadPinCounts(pieces) {
   const counts = new Map();
@@ -95,13 +96,21 @@ export function threadList(doc, signal, session, preview) {
   function release() {
     if (deferred) queueMicrotask(paint);
   }
+  // The opening may still be waiting for Keep or filed rows. A press
+  // or edit anywhere in this visit takes precedence, even if its menu
+  // has closed by the time the rows arrive.
+  for (const type of ['click', 'input']) {
+    doc.addEventListener(type, () => { focusPending = false; }, { signal, capture: true, once: true });
+  }
   // Tab moves focus after keydown. Pane shortcuts move it synchronously.
   // A restored selection and the focus left by tapping a link are not holds.
   doc.addEventListener('keydown', event => {
+    focusPending = false;
     navigating = /^(Tab|ArrowUp|ArrowDown|ArrowRight|ArrowLeft|Home|End)$/.test(event.key);
   }, { signal, capture: true });
   doc.addEventListener('keyup', () => { navigating = false; }, { signal, capture: true });
   doc.addEventListener('pointerdown', event => {
+    focusPending = false;
     navigating = false;
     keyboard = null;
     if (event.pointerType !== 'mouse') pointer = null;
@@ -316,7 +325,8 @@ export function threadList(doc, signal, session, preview) {
       if (!target && prior && [...pages.values()].some(page => page.loading)) return;
       focusPending = false;
       navigating = false;
-      if (!page.hasAttribute('data-new-thread') && full.hidden && !doc.querySelector('dialog[open]'))
+      if (!page.hasAttribute('data-new-thread') && full.hidden && !typingField(doc.activeElement) &&
+          !doc.querySelector('dialog[open], [role=menu]:not([hidden]), [aria-modal=true]:not([hidden])'))
         (target || openRows.querySelector('a, button') || newThread).focus({ preventScroll: true });
     }
   }
