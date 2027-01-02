@@ -207,6 +207,10 @@ async function showReader(dialog, room, host, first, signal, track) {
     leaving = true;
     try {
       if (writer && !await writer()) return;
+      if (keepEdit) {
+        const current = edit, version = writer?.editor.localVersion;
+        if (!await keepEdit() || current !== edit || version !== writer?.editor.localVersion) return;
+      }
       if (!same()) return;
       if (next && !card(next.id)) return notice('This message changed. Return to the thread.');
       retirePage();
@@ -236,7 +240,7 @@ async function showReader(dialog, room, host, first, signal, track) {
     const all = cards(), index = all.findIndex(m => m.id === item.id);
     if (index >= 0 && all[index + delta]) await go(all[index + delta]);
   }
-  let edit;
+  let edit, keepEdit;
   // The card was repainted. Refresh the message without replacing the
   // reply or Edit field. A concurrent revision waits for Edit to finish.
   room.refreshReader = live => {
@@ -263,7 +267,7 @@ async function showReader(dialog, room, host, first, signal, track) {
   function stopEdit() {
     if (!edit) return;
     edit.abort();
-    edit = undefined;
+    edit = keepEdit = undefined;
     editing.hidden = true;
     editing.replaceChildren();
     body.hidden = false;
@@ -316,8 +320,18 @@ async function showReader(dialog, room, host, first, signal, track) {
       const { editWords } = await import('./room-edit.mjs');
       if (current.signal.aborted) return;
       loaded = true;
-      await editWords(room, item, editing, body, current.signal, finishEdit);
-      if (!current.signal.aborted) notice('');
+      const warning = "Your last change isn't saved yet. Try again in a moment.";
+      const clear = event => {
+        // Keep the warning visible while Escape tries to leave again.
+        if (event.key !== 'Escape' && status.textContent === warning) notice('');
+      };
+      editing.addEventListener('keydown', clear, { signal: current.signal });
+      editing.addEventListener('input', clear, { signal: current.signal });
+      const keep = await editWords(room, item, editing, body, current.signal, finishEdit, () => notice(warning));
+      if (!current.signal.aborted) {
+        keepEdit = keep;
+        notice('');
+      }
     } catch (error) {
       if (!current.signal.aborted) {
         finishEdit();
@@ -326,11 +340,20 @@ async function showReader(dialog, room, host, first, signal, track) {
       }
     }
   }
-  dialog.oncancel = event => {
+  async function leave(event) {
     event.preventDefault();
-    if (edit) finishEdit();
-    else void go(null);
-  };
+    const current = edit;
+    if (!current) return go(null);
+    if (keepEdit && !await keepEdit()) return;
+    if (current === edit) finishEdit();
+  }
+  dialog.oncancel = leave;
+  dialog.addEventListener('keydown', event => {
+    // Let the field dismiss its mention picker first. Consume an unhandled
+    // Escape before repeated presses can trigger a non-cancelable dialog cancel.
+    if (edit && event.key === 'Escape' && !event.defaultPrevented && !event.isComposing &&
+        event.keyCode !== 229 && !event.target.closest('[role=menu]')) void leave(event);
+  }, { signal });
   dialog.addEventListener('keydown', event => {
     if (event.isComposing || event.keyCode === 229 || event.defaultPrevented || event.target.closest('[role=menu], .room-edit')) return;
     const key = event.key, writing = event.target.matches('textarea,input,[contenteditable]');

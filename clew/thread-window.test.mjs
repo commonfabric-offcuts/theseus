@@ -63,6 +63,19 @@ test('two message IDs focus one window, including during the first save', async 
   assert(!windows.reserved('different'));
 });
 
+test('an unsafe message edit prevents moving the current thread after the reply write', async t => {
+  const { open, room, children, calls, page } = harness(t);
+  const gate = Promise.withResolvers();
+  room.keep = () => gate.promise;
+  const moving = open('one');
+  room.canLeaveEdit = () => false;
+  gate.resolve(true);
+  await moving;
+  assert(children[0].closed);
+  assert.equal(calls.length, 0);
+  assert.equal(page.inert, false);
+});
+
 test('moving another thread leaves the current writer untouched', async t => {
   const { open, room, children, calls, windows } = harness(t);
   room.handoff = () => assert.fail('unrelated writer accessed');
