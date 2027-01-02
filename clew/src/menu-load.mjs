@@ -272,6 +272,12 @@ export function mountMenus(page, signal, session, actions) {
     }, { intended: { id } });
   }, { signal });
   const narrow = win.matchMedia('(max-width: 760px)');
+  page.addEventListener('dblclick', event => {
+    if (narrow.matches || event.button || event.metaKey || event.ctrlKey || event.altKey ||
+        event.shiftKey || !event.target.closest('#thread-title')) return;
+    open(event, 'rename');
+    if (event.defaultPrevented) doc.getSelection()?.removeAllRanges();
+  }, { signal });
   let hold, held;
   function cancelHold() {
     if (hold) win.clearTimeout(hold.timer);
@@ -349,6 +355,12 @@ export function mountMenus(page, signal, session, actions) {
   if (ready) start();
   return {
     start, dismiss,
+    rename(id) {
+      if (live) return live.rename(id);
+      request(doc.getElementById('thread-title'), () => {
+        if (selected() === id) live.rename(id);
+      }, { intended: { id } });
+    },
     resume(piece, row) {
       const target = piece.rail || piece.thread ? [...doc.querySelectorAll(rails)].find(node =>
         piece.rail ? node.id === piece.rail : node.dataset.threadId === piece.thread) : row;

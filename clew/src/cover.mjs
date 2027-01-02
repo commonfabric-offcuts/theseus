@@ -156,18 +156,39 @@ export function mountCover(doc, signal, { api, bootstrap, refresh, place }) {
     }
     words.parentElement.style.setProperty('--caret-offset', offset + 'px');
   }
-  let observer;
+  let observer, desktopTop;
+  const controls = [
+    [title, name],
+    [doc.getElementById('thread-more'), doc.getElementById('held-more')],
+    [doc.getElementById('close-thread'), doc.getElementById('held-close-thread')],
+  ];
+  function alignTitle() {
+    if (!active || !desktopTop) return;
+    const inline = titleRow.getBoundingClientRect().top > desktopTop;
+    if (inline === held.hidden) return;
+    const focus = doc.activeElement;
+    held.hidden = inline;
+    if (inline) position.atTitle();
+    for (const [original, copy] of controls) {
+      if (focus === (inline ? copy : original)) (inline ? original : copy).focus({ preventScroll: true });
+    }
+  }
+  // The document sees viewport scrolls before the window draws the rail
+  // paths. IntersectionObserver alone can deliver the swap after paint.
+  doc.addEventListener('scroll', alignTitle, { signal, passive: true });
   function observe() {
     observer?.disconnect();
     const height = header.getBoundingClientRect().height;
     const top = desktop.matches && !doc.documentElement.hasAttribute('data-shrink') && height < doc.defaultView.innerHeight / 2 ? Math.ceil(height) : 0;
+    desktopTop = top;
     const early = top > 0 || phone.matches;
     header.classList.toggle('held-header', !!top);
     header.parentElement.style.setProperty('--held-top', top + 'px');
     observer = new IntersectionObserver(([entry], source) => {
       if (source !== observer || !active) return;
-      // On desktop the topic header already covers a partially visible
-      // first line. Swap titles at its leading edge without changing flow.
+      // Layout changes can cross the same edge without scrolling. Read
+      // the current row in case a newer scroll overtook the observation.
+      if (top) return alignTitle();
       held.hidden = early ? entry.boundingClientRect.top >= top :
         entry.isIntersecting || entry.boundingClientRect.bottom > 0;
       if (held.hidden) position.atTitle();

@@ -89,7 +89,38 @@ function route(from, y, turn, top, to) {
     ' Q' + turn + ' ' + top + ' ' + (turn + radius) + ' ' + top + ' H' + to;
 }
 
-// A single animation frame measures both paths without touching message rows.
+// The browser can move a sticky row between scroll events. Keep its arm
+// in the row, and clip the two fixed vertical strokes at the moving bend.
+function titleArm(id, signal) {
+  const arm = document.createElement('div');
+  arm.className = 'title-arm';
+  arm.setAttribute('aria-hidden', 'true');
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  const path = document.createElementNS(svg.namespaceURI, 'path');
+  path.id = id + '-arm';
+  svg.append(path);
+  arm.append(svg, document.createElement('span'), document.createElement('span'));
+  signal.addEventListener('abort', () => arm.remove(), { once: true });
+  return geometry => {
+    if (!geometry) return arm.remove();
+    const { row, box, x, y, turn, railY, bend, radius } = geometry;
+    const dir = id === 'thread' ? 1 : -1;
+    const local = turn - box.left, middle = y - box.top;
+    const d = 'M' + (x - box.left) + ' ' + middle + ' H' + (local - dir * radius) +
+      ' Q' + local + ' ' + middle + ' ' + local + ' ' + (middle + bend);
+    if (path.getAttribute('d') !== d) path.setAttribute('d', d);
+    arm.style.setProperty('--turn', turn + 'px');
+    arm.style.setProperty('--joint', (middle + bend) + 'px');
+    arm.style.setProperty('--rail', (railY - bend) + 'px');
+    // The held copy paints over the left gutter. Give the topic arm the
+    // same sticky origin as the header, above both opaque backgrounds.
+    if (id === 'topic') {
+      if (arm.nextSibling !== row) row.before(arm);
+    } else if (arm.parentNode !== row) row.append(arm);
+  };
+}
+
+// Measure both paths together without touching message rows.
 function connector(rail, signal) {
   const line = get('topic-line'), title = get('topic-title'), outcome = get('outcomes');
   const thread = get('thread-line'), name = get('thread-title'), active = get('current-thread');
@@ -97,7 +128,20 @@ function connector(rail, signal) {
   const held = get('held'), heldTitle = held.querySelector('.held-title span');
   const normalLine = get('topic-connector'), heldLine = get('held-connector');
   const draft = get('new-thread-title'), writing = get('writing-thread');
+  const header = title.closest('header'), inline = get('thread-head');
+  const drawTopic = titleArm('topic', signal), drawThread = titleArm('thread', signal);
   let current, frame;
+  // The topic rail is on the left, the thread rail on the right. Each
+  // rail keeps its half of the bend in fixed viewport coordinates.
+  function toTitle(row, x, y, turn, railX, railY, prefix = '') {
+    const radius = Math.max(0, Math.min(9, Math.abs(y - railY) / 2, Math.abs(x - turn), Math.abs(railX - turn)));
+    const bend = Math.sign(railY - y) * radius;
+    const corner = ' Q' + turn + ' ' + railY + ' ';
+    const d = row === header
+      ? prefix + 'M' + railX + ' ' + railY + ' H' + (turn - radius) + corner + turn + ' ' + (railY - bend)
+      : 'M' + turn + ' ' + (railY - bend) + corner + (turn + radius) + ' ' + railY + ' H' + railX;
+    return { d, arm: { row, box: row.getBoundingClientRect(), x, y, turn, railY, bend, radius } };
+  }
   function topicPath() {
     const summary = current === get('outcome-name');
     const row = current?.getBoundingClientRect(), box = rail.getBoundingClientRect();
@@ -109,8 +153,11 @@ function connector(rail, signal) {
     const label = current.firstChild.getBoundingClientRect();
     const top = head.top + parseFloat(getComputedStyle(target).lineHeight) / 2;
     // Turn beyond the row edge so the vertical line clears other rows’ menus.
-    return route(start.right, start.top + start.height / 2, box.left + 62, y, label.left - 9) +
-      ' ' + route(label.right + 9, y, box.right + 4, top, head.left - 10);
+    const prefix = route(start.right, start.top + start.height / 2, box.left + 62, y, label.left - 9) + ' ';
+    if (target === title && header.classList.contains('held-header')) {
+      return toTitle(header, head.left - 10, top, box.right + 4, label.right + 9, y, prefix);
+    }
+    return { d: prefix + route(label.right + 9, y, box.right + 4, top, head.left - 10) };
   }
   function threadPath() {
     const box = panel.getBoundingClientRect();
@@ -124,7 +171,10 @@ function connector(rail, signal) {
     if (!from || !to || from.y < 0 || from.y > innerHeight ||
         to.y < Math.max(0, clip.top) || to.y > Math.min(innerHeight, clip.bottom)) return;
     const start = !composing && words.offsetHeight <= 25 ? words.parentElement.getBoundingClientRect().right + 8 : from.right + 10;
-    return route(start, from.y, box.left + 15, to.y, to.left - 8);
+    if (!composing && header.classList.contains('held-header')) {
+      return toTitle(held.hidden ? inline : held, start, from.y, box.left + 15, to.left - 8, to.y);
+    }
+    return { d: route(start, from.y, box.left + 15, to.y, to.left - 8) };
   }
   function draw() {
     frame = null;
@@ -138,9 +188,11 @@ function connector(rail, signal) {
     const topicLayer = layer === heldLine && getComputedStyle(heldLine).visibility === 'visible' ? heldLine : normalLine;
     if (line.parentNode !== topicLayer) topicLayer.append(line);
     if (thread.parentNode !== layer) layer.append(thread);
+    drawTopic(paths[0]?.arm);
+    drawThread(paths[1]?.arm);
     for (const [i, node] of [line, thread].entries()) {
       if (!paths[i]) node.removeAttribute('d');
-      else if (node.getAttribute('d') !== paths[i]) node.setAttribute('d', paths[i]);
+      else if (node.getAttribute('d') !== paths[i].d) node.setAttribute('d', paths[i].d);
     }
   }
   const schedule = () => { if (!frame) frame = requestAnimationFrame(draw); };
@@ -156,6 +208,7 @@ function connector(rail, signal) {
     surface.addEventListener('scroll', schedule, { signal, passive: true });
     words.observe(surface, { childList: true, characterData: true, subtree: true });
   }
+  words.observe(header, { attributes: true, attributeFilter: ['class'] });
   words.observe(held, { attributes: true, attributeFilter: ['hidden', 'inert'], childList: true, subtree: true });
   for (const node of [name, active, get('threads')]) words.observe(node, { childList: true, characterData: true, subtree: true });
   for (const node of [window, rail, panel, outcome, get('threads'), get('all-threads')]) node.addEventListener('scroll', schedule, { signal, passive: true });

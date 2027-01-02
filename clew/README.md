@@ -204,6 +204,15 @@ Done, Archived and Trash expand in the desktop column or below the days on
 the phone. Opening a group requests its rows, then resolves missing dates
 from the visible root messages. These dates describe the original post.
 
+Double-click a desktop thread title or choose Rename in its menu to edit the
+title in place. The field wraps up to four lines. Return saves a nonempty
+title and Escape cancels. On phones, use the menu and the Save or Cancel
+buttons. If the title changes elsewhere, the editor shows the current title
+alongside the typed words and offers Save mine. If the current title cannot
+be read, Check again retries the read and keeps the typed words. A confirmed
+save updates the heading immediately. Editing from the held title returns
+to the same reading position when the editor closes.
+
 ## Closing a thread
 
 The chevron, Close and Command-Right leave the thread in its list and return
@@ -400,6 +409,7 @@ node clew/check-short-reply.mjs "$SCRATCH"
 node clew/check-draft-retry.mjs "$SCRATCH"
 node clew/check-new-thread.mjs "$FIXTURE" "$SCRATCH"
 node clew/check-keys.mjs "$FIXTURE" "$SCRATCH"
+node clew/check-thread-rename.mjs "$FIXTURE" "$SCRATCH"
 node clew/check-settings.mjs "$FIXTURE" "$SCRATCH"
 node clew/check-topics.mjs "$FIXTURE" "$SCRATCH"
 node clew/check-hover.mjs "$FIXTURE" "$SCRATCH"
@@ -434,7 +444,12 @@ refused read. The unit tests replay the extra error WebKit sometimes emits.
 The cover check supplies short and long covers in the loopback opening
 response and stubs the refresh receipt. It checks the target and revision,
 the section tabs, cover replacement and the held name in both engines at
-three widths. Opening the drop-down keeps one cover in the document.
+three widths. At 1280 px it checks both connectors after the first frame of
+each scroll step, including both directions across the pinned title. It
+also checks that each moving end shares its title’s sticky position. One,
+two and four lines exercise focus, the actions menu and the cover or info
+drop-down. At 390 px it checks that native overscroll remains enabled.
+Opening the drop-down keeps one cover in the document.
 Moving it beside the chat anchors the first readable message as text
 wraps. The phone keeps the drop-down and omits the side view. Set
 `CLEW_CAPTURE_DIR` to keep the screenshots on the external disk.

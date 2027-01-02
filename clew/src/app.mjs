@@ -328,7 +328,7 @@ function expired() {
 }
 
 history.scrollRestoration = 'manual';
-async function open(timing, write, replyTo, searchTarget, transfer, closed, sent) {
+async function open(timing, write, replyTo, searchTarget, transfer, closed, sent, renameTo) {
   if (life.signal.aborted) return;
   leave();
   const { api, bootstrap } = session;
@@ -380,6 +380,7 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed, sent
     if (topicId && !page.dataset.topic && !session.windowView && !api.signedOut &&
         readFailure(error).code === 'VIEW_TOO_LARGE') outline.show();
   };
+  let place;
   const threadRows = new WeakMap();
   const menus = mountMenus(page, signal, session, { threadRows, topicPlace: outline.topicPlace,
     async keepDraft() {
@@ -391,6 +392,11 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed, sent
     reply: id => navigate(new URL('/clew/?' + new URLSearchParams({ topic: topicId, message: id }),
       location.href).href + (session.windowView ? location.hash : ''), { replyTo: id }),
     refresh, list: outline.refresh, life: life.signal, navigate, closed, room: () => room,
+    renamePlace() {
+      const inset = get('held').firstElementChild.getBoundingClientRect().bottom;
+      const anchor = place?.visible(inset);
+      if (anchor) return draw => place.paint(draw, false, null, anchor);
+    },
   });
   dismissMenus = menus.dismiss;
   outline.bindMenus(menus, signal);
@@ -415,7 +421,7 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed, sent
     reload = () => loading ??= start().catch(failed).finally(() => { loading = null; });
     return reload();
   }
-  const place = readingPlace(messages, bootstrap, topicId, signal, transfer?.place);
+  place = readingPlace(messages, bootstrap, topicId, signal, transfer?.place);
   rememberPlace = place.remember;
   const selection = replyTarget(bootstrap, topicId, returning && place.replyId || messageId || place.replyId);
   if (topicOnly) selection.id = null;
@@ -509,6 +515,7 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed, sent
       // each make the other inert, leaving the reading column blank.
       if (!history.state?.clewSettings) restoreTab();
       if (closed?.result || session.windowView) menus.start();
+      if (renameTo && thread?.id === renameTo) menus.rename(renameTo);
       const restore = returning && (!returning.thread || returning.thread === thread?.id);
       if (!session.windowView) outline.show(views.topic.workspace_id, restore ? sidebar : null);
       if (restore && !sidebar) {
@@ -608,7 +615,7 @@ function refresh(direct = false, sent) {
   void teamCards?.update();
   return reload?.(direct === true, sent);
 }
-async function navigate(href, { write = false, previous, replyTo, searchTarget, transfer, departed, closed, sent } = {}) {
+async function navigate(href, { write = false, previous, replyTo, searchTarget, transfer, departed, closed, sent, renameTo } = {}) {
   const hasTopic = new URL(href ?? location.href).searchParams.get('topic');
   const timing = cold ?? (hasTopic ? new ClewOpening('switch', visibility) : null);
   cold = null;
@@ -637,7 +644,7 @@ async function navigate(href, { write = false, previous, replyTo, searchTarget, 
   }
   if (href && new URL(href).pathname === '/') return location.assign(href);
   if (href) history.pushState(closed ? { clewTopic: hasTopic } : null, '', href);
-  void open(timing, write, replyTo, searchTarget, transfer, closed, sent).catch(error => {
+  void open(timing, write, replyTo, searchTarget, transfer, closed, sent, renameTo).catch(error => {
     timingCall(sent?.timing, 'finish', 'incomplete', 'retired');
     if (error?.name !== 'AbortError') expired();
   });

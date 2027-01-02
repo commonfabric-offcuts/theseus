@@ -4473,7 +4473,38 @@ function route(from, y, turn, top, to) {
     ' Q' + turn + ' ' + top + ' ' + (turn + radius) + ' ' + top + ' H' + to;
 }
 
-// A single animation frame measures both paths without touching message rows.
+// The browser can move a sticky row between scroll events. Keep its arm
+// in the row, and clip the two fixed vertical strokes at the moving bend.
+function titleArm(id, signal) {
+  const arm = document.createElement('div');
+  arm.className = 'title-arm';
+  arm.setAttribute('aria-hidden', 'true');
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  const path = document.createElementNS(svg.namespaceURI, 'path');
+  path.id = id + '-arm';
+  svg.append(path);
+  arm.append(svg, document.createElement('span'), document.createElement('span'));
+  signal.addEventListener('abort', () => arm.remove(), { once: true });
+  return geometry => {
+    if (!geometry) return arm.remove();
+    const { row, box, x, y, turn, railY, bend, radius } = geometry;
+    const dir = id === 'thread' ? 1 : -1;
+    const local = turn - box.left, middle = y - box.top;
+    const d = 'M' + (x - box.left) + ' ' + middle + ' H' + (local - dir * radius) +
+      ' Q' + local + ' ' + middle + ' ' + local + ' ' + (middle + bend);
+    if (path.getAttribute('d') !== d) path.setAttribute('d', d);
+    arm.style.setProperty('--turn', turn + 'px');
+    arm.style.setProperty('--joint', (middle + bend) + 'px');
+    arm.style.setProperty('--rail', (railY - bend) + 'px');
+    // The held copy paints over the left gutter. Give the topic arm the
+    // same sticky origin as the header, above both opaque backgrounds.
+    if (id === 'topic') {
+      if (arm.nextSibling !== row) row.before(arm);
+    } else if (arm.parentNode !== row) row.append(arm);
+  };
+}
+
+// Measure both paths together without touching message rows.
 function connector(rail, signal) {
   const line = get$1('topic-line'), title = get$1('topic-title'), outcome = get$1('outcomes');
   const thread = get$1('thread-line'), name = get$1('thread-title'), active = get$1('current-thread');
@@ -4481,7 +4512,20 @@ function connector(rail, signal) {
   const held = get$1('held'), heldTitle = held.querySelector('.held-title span');
   const normalLine = get$1('topic-connector'), heldLine = get$1('held-connector');
   const draft = get$1('new-thread-title'), writing = get$1('writing-thread');
+  const header = title.closest('header'), inline = get$1('thread-head');
+  const drawTopic = titleArm('topic', signal), drawThread = titleArm('thread', signal);
   let current, frame;
+  // The topic rail is on the left, the thread rail on the right. Each
+  // rail keeps its half of the bend in fixed viewport coordinates.
+  function toTitle(row, x, y, turn, railX, railY, prefix = '') {
+    const radius = Math.max(0, Math.min(9, Math.abs(y - railY) / 2, Math.abs(x - turn), Math.abs(railX - turn)));
+    const bend = Math.sign(railY - y) * radius;
+    const corner = ' Q' + turn + ' ' + railY + ' ';
+    const d = row === header
+      ? prefix + 'M' + railX + ' ' + railY + ' H' + (turn - radius) + corner + turn + ' ' + (railY - bend)
+      : 'M' + turn + ' ' + (railY - bend) + corner + (turn + radius) + ' ' + railY + ' H' + railX;
+    return { d, arm: { row, box: row.getBoundingClientRect(), x, y, turn, railY, bend, radius } };
+  }
   function topicPath() {
     const summary = current === get$1('outcome-name');
     const row = current?.getBoundingClientRect(), box = rail.getBoundingClientRect();
@@ -4493,8 +4537,11 @@ function connector(rail, signal) {
     const label = current.firstChild.getBoundingClientRect();
     const top = head.top + parseFloat(getComputedStyle(target).lineHeight) / 2;
     // Turn beyond the row edge so the vertical line clears other rows’ menus.
-    return route(start.right, start.top + start.height / 2, box.left + 62, y, label.left - 9) +
-      ' ' + route(label.right + 9, y, box.right + 4, top, head.left - 10);
+    const prefix = route(start.right, start.top + start.height / 2, box.left + 62, y, label.left - 9) + ' ';
+    if (target === title && header.classList.contains('held-header')) {
+      return toTitle(header, head.left - 10, top, box.right + 4, label.right + 9, y, prefix);
+    }
+    return { d: prefix + route(label.right + 9, y, box.right + 4, top, head.left - 10) };
   }
   function threadPath() {
     const box = panel.getBoundingClientRect();
@@ -4508,7 +4555,10 @@ function connector(rail, signal) {
     if (!from || !to || from.y < 0 || from.y > innerHeight ||
         to.y < Math.max(0, clip.top) || to.y > Math.min(innerHeight, clip.bottom)) return;
     const start = !composing && words.offsetHeight <= 25 ? words.parentElement.getBoundingClientRect().right + 8 : from.right + 10;
-    return route(start, from.y, box.left + 15, to.y, to.left - 8);
+    if (!composing && header.classList.contains('held-header')) {
+      return toTitle(held.hidden ? inline : held, start, from.y, box.left + 15, to.left - 8, to.y);
+    }
+    return { d: route(start, from.y, box.left + 15, to.y, to.left - 8) };
   }
   function draw() {
     frame = null;
@@ -4522,9 +4572,11 @@ function connector(rail, signal) {
     const topicLayer = layer === heldLine && getComputedStyle(heldLine).visibility === 'visible' ? heldLine : normalLine;
     if (line.parentNode !== topicLayer) topicLayer.append(line);
     if (thread.parentNode !== layer) layer.append(thread);
+    drawTopic(paths[0]?.arm);
+    drawThread(paths[1]?.arm);
     for (const [i, node] of [line, thread].entries()) {
       if (!paths[i]) node.removeAttribute('d');
-      else if (node.getAttribute('d') !== paths[i]) node.setAttribute('d', paths[i]);
+      else if (node.getAttribute('d') !== paths[i].d) node.setAttribute('d', paths[i].d);
     }
   }
   const schedule = () => { if (!frame) frame = requestAnimationFrame(draw); };
@@ -4540,6 +4592,7 @@ function connector(rail, signal) {
     surface.addEventListener('scroll', schedule, { signal, passive: true });
     words.observe(surface, { childList: true, characterData: true, subtree: true });
   }
+  words.observe(header, { attributes: true, attributeFilter: ['class'] });
   words.observe(held, { attributes: true, attributeFilter: ['hidden', 'inert'], childList: true, subtree: true });
   for (const node of [name, active, get$1('threads')]) words.observe(node, { childList: true, characterData: true, subtree: true });
   for (const node of [window, rail, panel, outcome, get$1('threads'), get$1('all-threads')]) node.addEventListener('scroll', schedule, { signal, passive: true });
@@ -16039,6 +16092,7 @@ function readingPlace(host, bootstrap, topic, signal, incoming) {
   const resume = saved?.scope === scope && typeof saved.id === 'string' && Number.isFinite(saved.top) ? saved : null;
   const bottom = doc.getElementById('reading-space'), adjust = doc.getElementById('reading-adjust');
   const cover = doc.getElementById('thread-cover'), held = doc.getElementById('held');
+  const page = doc.getElementById('clew');
   const questions = doc.getElementById('thread-asks'), home = doc.getElementById('cover-home');
   let anchor, timer, queued, restoredY, restoring = false;
   // When reading a cover, save the page offset instead of making the
@@ -16132,7 +16186,8 @@ function readingPlace(host, bootstrap, topic, signal, incoming) {
     });
   }
   const resize = new win.ResizeObserver(() => {
-    if (queued || !anchor || signal.aborted) return;
+    // Changing the title editor's height must not scroll the field under a held header.
+    if (queued || !anchor || signal.aborted || page?.hasAttribute('data-thread-renaming')) return;
     const words = row(anchor.id);
     if (words && Math.abs(words.getBoundingClientRect().top - anchor.top) > .01) restore(anchor);
   });
@@ -16164,7 +16219,7 @@ function readingPlace(host, bootstrap, topic, signal, incoming) {
     },
     paint(render, initial = false, target = null, pin = undefined) {
       const draft = initial ? null : writing();
-      const place = initial ? resume : pin === undefined ? visible() : pin;
+      const place = initial ? resume : pin === undefined && !page?.hasAttribute('data-thread-renaming') ? visible() : pin;
       restoring = true;
       try {
         const result = render();
@@ -17101,18 +17156,39 @@ function mountCover(doc, signal, { api, bootstrap, refresh, place }) {
     }
     words.parentElement.style.setProperty('--caret-offset', offset + 'px');
   }
-  let observer;
+  let observer, desktopTop;
+  const controls = [
+    [title, name],
+    [doc.getElementById('thread-more'), doc.getElementById('held-more')],
+    [doc.getElementById('close-thread'), doc.getElementById('held-close-thread')],
+  ];
+  function alignTitle() {
+    if (!active || !desktopTop) return;
+    const inline = titleRow.getBoundingClientRect().top > desktopTop;
+    if (inline === held.hidden) return;
+    const focus = doc.activeElement;
+    held.hidden = inline;
+    if (inline) position.atTitle();
+    for (const [original, copy] of controls) {
+      if (focus === (inline ? copy : original)) (inline ? original : copy).focus({ preventScroll: true });
+    }
+  }
+  // The document sees viewport scrolls before the window draws the rail
+  // paths. IntersectionObserver alone can deliver the swap after paint.
+  doc.addEventListener('scroll', alignTitle, { signal, passive: true });
   function observe() {
     observer?.disconnect();
     const height = header.getBoundingClientRect().height;
     const top = desktop.matches && !doc.documentElement.hasAttribute('data-shrink') && height < doc.defaultView.innerHeight / 2 ? Math.ceil(height) : 0;
+    desktopTop = top;
     const early = top > 0 || phone.matches;
     header.classList.toggle('held-header', !!top);
     header.parentElement.style.setProperty('--held-top', top + 'px');
     observer = new IntersectionObserver(([entry], source) => {
       if (source !== observer || !active) return;
-      // On desktop the topic header already covers a partially visible
-      // first line. Swap titles at its leading edge without changing flow.
+      // Layout changes can cross the same edge without scrolling. Read
+      // the current row in case a newer scroll overtook the observation.
+      if (top) return alignTitle();
       held.hidden = early ? entry.boundingClientRect.top >= top :
         entry.isIntersecting || entry.boundingClientRect.bottom > 0;
       if (held.hidden) position.atTitle();
@@ -19168,6 +19244,12 @@ function mountMenus(page, signal, session, actions) {
     }, { intended: { id } });
   }, { signal });
   const narrow = win.matchMedia('(max-width: 760px)');
+  page.addEventListener('dblclick', event => {
+    if (narrow.matches || event.button || event.metaKey || event.ctrlKey || event.altKey ||
+        event.shiftKey || !event.target.closest('#thread-title')) return;
+    open(event, 'rename');
+    if (event.defaultPrevented) doc.getSelection()?.removeAllRanges();
+  }, { signal });
   let hold, held;
   function cancelHold() {
     if (hold) win.clearTimeout(hold.timer);
@@ -19245,6 +19327,12 @@ function mountMenus(page, signal, session, actions) {
   if (ready) start();
   return {
     start, dismiss,
+    rename(id) {
+      if (live) return live.rename(id);
+      request(doc.getElementById('thread-title'), () => {
+        if (selected() === id) live.rename(id);
+      }, { intended: { id } });
+    },
     resume(piece, row) {
       const target = piece.rail || piece.thread ? [...doc.querySelectorAll(rails)].find(node =>
         piece.rail ? node.id === piece.rail : node.dataset.threadId === piece.thread) : row;
@@ -22587,7 +22675,7 @@ function expired() {
 }
 
 history.scrollRestoration = 'manual';
-async function open(timing, write, replyTo, searchTarget, transfer, closed, sent) {
+async function open(timing, write, replyTo, searchTarget, transfer, closed, sent, renameTo) {
   if (life.signal.aborted) return;
   leave();
   const { api, bootstrap } = session;
@@ -22639,6 +22727,7 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed, sent
     if (topicId && !page.dataset.topic && !session.windowView && !api.signedOut &&
         readFailure(error).code === 'VIEW_TOO_LARGE') outline.show();
   };
+  let place;
   const threadRows = new WeakMap();
   const menus = mountMenus(page, signal, session, { threadRows, topicPlace: outline.topicPlace,
     async keepDraft() {
@@ -22650,6 +22739,11 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed, sent
     reply: id => navigate(new URL('/clew/?' + new URLSearchParams({ topic: topicId, message: id }),
       location.href).href + (session.windowView ? location.hash : ''), { replyTo: id }),
     refresh, list: outline.refresh, life: life.signal, navigate, closed, room: () => room,
+    renamePlace() {
+      const inset = get('held').firstElementChild.getBoundingClientRect().bottom;
+      const anchor = place?.visible(inset);
+      if (anchor) return draw => place.paint(draw, false, null, anchor);
+    },
   });
   dismissMenus = menus.dismiss;
   outline.bindMenus(menus, signal);
@@ -22674,7 +22768,7 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed, sent
     reload = () => loading ??= start().catch(failed).finally(() => { loading = null; });
     return reload();
   }
-  const place = readingPlace(messages, bootstrap, topicId, signal, transfer?.place);
+  place = readingPlace(messages, bootstrap, topicId, signal, transfer?.place);
   rememberPlace = place.remember;
   const selection = replyTarget(bootstrap, topicId, returning && place.replyId || messageId || place.replyId);
   if (topicOnly) selection.id = null;
@@ -22768,6 +22862,7 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed, sent
       // each make the other inert, leaving the reading column blank.
       if (!history.state?.clewSettings) restoreTab();
       if (closed?.result || session.windowView) menus.start();
+      if (renameTo && thread?.id === renameTo) menus.rename(renameTo);
       const restore = returning && (!returning.thread || returning.thread === thread?.id);
       if (!session.windowView) outline.show(views.topic.workspace_id, restore ? sidebar : null);
       if (restore && !sidebar) {
@@ -22867,7 +22962,7 @@ function refresh(direct = false, sent) {
   void teamCards?.update();
   return reload?.(direct === true, sent);
 }
-async function navigate(href, { write = false, previous, replyTo, searchTarget, transfer, departed, closed, sent } = {}) {
+async function navigate(href, { write = false, previous, replyTo, searchTarget, transfer, departed, closed, sent, renameTo } = {}) {
   const hasTopic = new URL(href ?? location.href).searchParams.get('topic');
   const timing = cold ?? (hasTopic ? new ClewOpening('switch', visibility) : null);
   cold = null;
@@ -22896,7 +22991,7 @@ async function navigate(href, { write = false, previous, replyTo, searchTarget, 
   }
   if (href && new URL(href).pathname === '/') return location.assign(href);
   if (href) history.pushState(closed ? { clewTopic: hasTopic } : null, '', href);
-  void open(timing, write, replyTo, searchTarget, transfer, closed, sent).catch(error => {
+  void open(timing, write, replyTo, searchTarget, transfer, closed, sent, renameTo).catch(error => {
     timingCall(sent?.timing, 'finish', 'incomplete', 'retired');
     if (error?.name !== 'AbortError') expired();
   });
