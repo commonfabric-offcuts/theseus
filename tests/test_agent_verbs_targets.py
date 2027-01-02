@@ -2,9 +2,11 @@ from __future__ import annotations
 
 """Agent verbs for an outcome's kind, its target and its end (items 14, 104; docs/agent-cli.md, "Targets and checks")."""
 
+import json
 import unittest
 
 from test_agent_verbs import AgentVerbCase
+from test_posting_fixtures import choices
 
 
 class OutcomeKindVerbCase(AgentVerbCase):
@@ -82,7 +84,10 @@ class TargetVerbCase(AgentVerbCase):
         code, out, err = self.run_cli("target", "w1", "Every topic keeps its place.")
         self.assertEqual((code, out), (2, ""))
         self.assertIn("ASK_REQUIRED", err)
-        self.assertEqual(self.run_cli("target", "w1", "--ask-in", "t1", "Every topic keeps its place, and loads fast."),
+        self.assertEqual(self.run_cli("target", "w1", "--ask-in", "t1",
+                                      "--divergence-reason", "Decide on the new target.",
+                                      "--ask-wait", json.dumps(choices("Use the new target?")),
+                                      "Every topic keeps its place, and loads fast."),
                          (0, "target revision 2 waits on the owner\n", ""))
         message = self.latest()
         self.assertEqual((message[2], message[4]), ("agent-a", '["owner"]'))

@@ -11,8 +11,8 @@ class AgentReplyGuidanceCase(unittest.TestCase):
     def sections(self):
         guide = (DOCS / 'agent-guide.md').read_text(encoding='utf-8')
         deployment = (DOCS / 'seats/working-with-tony.md').read_text(encoding='utf-8')
-        return ((guide.split('## Reaching Tony\n', 1)[1].split('\n## ', 1)[0]),
-                (deployment.split('## Requests from other people\n', 1)[1].split('\n## ', 1)[0]))
+        return ((guide.split('## Answering the requester\n', 1)[1].split('\n## ', 1)[0]),
+                (deployment.split('## Reply in the request’s stack\n', 1)[1].split('\n## Requests and decisions for Tony', 1)[0]))
 
     def test_requester_reply_stays_in_its_stack_and_escalation_is_separate(self):
         for section in self.sections():

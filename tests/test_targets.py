@@ -276,15 +276,19 @@ class WritingTheTargetCase(TargetCase):
         self.assertEqual(self.checks_view()["target"]["text"], "His own words.")
 
     def test_the_ask_sent_with_the_words_is_one_message_in_a_topic_of_this_outcome(self):
+        def ask(body):
+            return {"topic_id": "t1", "body": body, "ask_wait": choices(body),
+                    "divergence_reason": "Decide on the revised target."}
+
         self.committed(self.propose("First words."))
         count = self.sql("SELECT count(*) FROM messages")[0][0]
-        proposed = self.committed(self.propose("Second words.", ask={"topic_id": "t1", "body": "Use these words?"}))
+        proposed = self.committed(self.propose("Second words.", ask=ask("Use these words?")))
         asks = self.sql("SELECT id,author_id,intent,addressees,body FROM messages WHERE topic_id='t1' ORDER BY seq DESC LIMIT 1")
         self.assertEqual(asks, [(proposed["ask_message_id"], "agent-a", "ask", '["owner"]', "Use these words?")])
         self.assertEqual(self.sql("SELECT count(*) FROM messages")[0][0], count + 1)
         self.assertEqual(self.waiting_on(), [("owner", proposed["ask_message_id"])])
         # A second wording by the same proposer declines the first and the owner now waits on its ask.
-        again = self.committed(self.propose("Third words.", ask={"topic_id": "t1", "body": "Or these?"}))
+        again = self.committed(self.propose("Third words.", ask=ask("Or these?")))
         self.assertEqual(self.sql("SELECT revision,outcome FROM outcome_target_revisions WHERE workspace_id='w1' ORDER BY revision"),
                          [(1, "accepted"), (2, "declined"), (3, None)])
         self.assertEqual(self.waiting_on(), [("owner", again["ask_message_id"])])

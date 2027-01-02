@@ -34,7 +34,7 @@ class CacheHTTPCase(unittest.TestCase):
     def test_http11_reuses_static_socket_then_closes_for_api(self):
         conn = http.client.HTTPConnection(*self.server.server_address, timeout=3)
         self.addCleanup(conn.close)
-        conn.request('GET', '/')
+        conn.request('GET', fixtures.served_path(self.server.build, 'app.mjs'))
         first = conn.getresponse(); first.read()
         self.assertEqual(first.version, 11)
         self.assertFalse(first.will_close)
@@ -49,6 +49,16 @@ class CacheHTTPCase(unittest.TestCase):
         self.assertTrue(api.will_close)
         self.assertEqual(api.getheader('Cache-Control'), 'no-store')
 
+    def test_personalized_page_closes_even_on_http11(self):
+        conn = http.client.HTTPConnection(*self.server.server_address, timeout=3)
+        self.addCleanup(conn.close)
+        conn.request('GET', '/')
+        response = conn.getresponse()
+        response.read()
+        self.assertEqual((response.status, response.version), (200, 11))
+        self.assertTrue(response.will_close)
+        self.assertEqual(response.getheader('Cache-Control'), 'no-store')
+
     def test_explicit_close_and_http10_do_not_hold_connections(self):
         conn = http.client.HTTPConnection(*self.server.server_address, timeout=3)
         self.addCleanup(conn.close)
@@ -58,7 +68,7 @@ class CacheHTTPCase(unittest.TestCase):
         conn = http.client.HTTPConnection(*self.server.server_address, timeout=3)
         self.addCleanup(conn.close)
         conn._http_vsn, conn._http_vsn_str = 10, 'HTTP/1.0'
-        conn.request('GET', '/', headers={'Host': self.server.authority})
+        conn.request('GET', fixtures.served_path(self.server.build, 'app.mjs'), headers={'Host': self.server.authority})
         response = conn.getresponse(); response.read()
         self.assertTrue(response.will_close)
 
@@ -67,6 +77,6 @@ class CacheHTTPCase(unittest.TestCase):
             with self.subTest(headers=headers):
                 conn = http.client.HTTPConnection(*self.server.server_address, timeout=3)
                 self.addCleanup(conn.close)
-                conn.request('GET', '/', body=body, headers=headers)
+                conn.request('GET', fixtures.served_path(self.server.build, 'app.mjs'), body=body, headers=headers)
                 response = conn.getresponse(); response.read()
                 self.assertTrue(response.will_close)

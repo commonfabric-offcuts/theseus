@@ -38,6 +38,9 @@ class InteractiveHTML920Case(unittest.TestCase):
             self.assertIn('sandbox allow-scripts', headers['Content-Security-Policy'])
             self.assertNotIn(b'never-in-frame', body)
             self.assertEqual(calls, [])
+            # Finish the ordinary page's cold module discovery before timing
+            # its HTTP request. The isolated bootstrap above still ran cold.
+            self.assertTrue(server.build.index)
             for path in ('/', '/interactive-html.js'):
                 _, ordinary, _ = get(path)
                 self.assertEqual(ordinary['Content-Security-Policy'], server.csp)

@@ -97,13 +97,13 @@ class RecordsCase(unittest.TestCase):
 
 
 class SeedsCase(unittest.TestCase):
-    """The repository's records are the product: the five seeds and the start line (item 603), all homed in Building
-    Theseus, five tools with a check, one written skill, and the first skill an outcome's agent made (1097)."""
+    """Pin each registered tool and skill to its kind, home outcome and check path."""
 
-    def test_the_five_seeds_and_the_start_line(self):
+    def test_registered_tools_and_skills_have_their_own_checks_and_homes(self):
         records = tool_records.Records(ROOT)
         self.assertIsNone(records.error)
         self.assertEqual({tool_id: (record["kind"], record["home"], tool_records.check_path(record)) for tool_id, record in records.tools.items()}, {
+            "morning-forecast": ("tool", "w-227eff46153445b888b2a68869c32b97", "tests/test_morning_forecast.py"),
             "mutant-runner": ("tool", "building-theseus", "tests/test_tools_mutant.py"),
             "act-ledger": ("tool", "building-theseus", "tests/test_tools_acts.py"),
             "native-step-runner": ("tool", "building-theseus", "tests/test_tools_native.py"),

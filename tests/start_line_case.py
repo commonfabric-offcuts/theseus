@@ -102,14 +102,20 @@ class StartLineCase(AgentVerbCase):
         self.writer_runs.mkdir()
         self.ok("pipeline-on", "w1")
 
-    def ok(self, *argv, actor="agent-a", stdin=b""):
+    def ok(self, *argv, actor="agent-a", stdin=b"", expected_warning=""):
         code, out, err = self.run_cli(*argv, actor=actor, stdin=stdin)
-        self.assertEqual((code, err), (0, ""), out)
+        self.assertEqual((code, err), (0, expected_warning), out)
         return out
 
-    def add(self, title, words, actor="agent-a"):
+    def numbered_kite(self, n):
+        # These intentionally similar titles trigger the duplicate advisory.
+        matches = {1: [(1, "Kite page 0", 58)], 2: [(2, "Kite page 1", 55), (1, "Kite page 0", 55)]}
+        return self.add("Kite page %d" % n, "Show kite page %d." % n, actor="owner", duplicates=matches.get(n, ()))
+
+    def add(self, title, words, actor="agent-a", *, duplicates=()):
+        warning = "".join("Possible duplicate • %d  %s [now · %d/100]\n" % match for match in duplicates)
         out = self.ok("add", "w1", "--title", title, "--section", "now", "--note", "from the kite club's list", "-",
-                      actor=actor, stdin=words.encode("utf-8"))
+                      actor=actor, stdin=words.encode("utf-8"), expected_warning=warning)
         return int(out.split()[1])
 
     def tool(self, *argv, actor="agent-a"):

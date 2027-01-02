@@ -1,11 +1,9 @@
 from __future__ import annotations
 
-"""A shipped piece's topic waits for the person's Done (Tony, 10 Nov; docs/pipeline.md, "A topic the pipeline holds
-shipped"): the release record that ships a piece's last work sets its topic Ready for review, said by nobody, "Live in
-release N since <its deployed time>". The person marks it Done; the pipeline never does. Its review is its own word only
-while nobody has said otherwise, so a person's Done or any later word stands, and only the pipeline's own state goes
-back to active when work for the topic appears again. A message in the topic (the shipping agent's "what to try")
-leaves the pipeline's review as it is; a message in a done topic still reopens it."""
+"""A release closes a Build topic when its last piece ships (docs/pipeline.md, item 1081).
+A later piece reopens the pipeline's own hold. Explicit decisions belong to the person
+who made them. Legacy person-linked topics are covered in test_build_topic_lifecycle_1081.
+"""
 
 import sqlite3
 import unittest
@@ -48,30 +46,30 @@ class ShippedTopicCase(PipelineCase):
         return self.sql("SELECT id,state,state_note,state_by,state_message_id IS NOT NULL FROM topics WHERE id IN (%s) ORDER BY id"
                         % ",".join("?" * len(ids)), ids)
 
-    def test_a_record_shipping_a_piece_sets_its_topic_ready_for_review_with_when_it_went_live(self):
+    def test_a_record_shipping_a_piece_closes_its_build_topic_with_when_it_went_live(self):
         self.ship(24, [self.one])
-        # t1's piece has shipped: Ready for review, by nobody, never Done. t-two still builds item 2.
-        self.assertEqual(self.stands("t-two", "t1"), [("t-two", "active", "", None, 0), ("t1", "review", LIVE_24, None, 0)])
+        # The pipeline closed t1. The second topic still builds item 2.
+        self.assertEqual(self.stands("t-two", "t1"), [("t-two", "active", "", None, 0), ("t1", "done", LIVE_24, None, 0)])
         # The time is the release's own, as the deploy wrote it, whatever its zone.
         self.ship(25, [self.two], at="2026-11-10T23:30:00+00:00")
-        self.assertEqual(self.stands("t-two"), [("t-two", "review", "Live in release 25 since 11:30 PM Tue Nov 10", None, 0)])
+        self.assertEqual(self.stands("t-two"), [("t-two", "done", "Live in release 25 since 11:30 PM Tue Nov 10", None, 0)])
 
     def test_a_topic_a_person_marked_done_or_changed_keeps_their_word(self):
         self.say("t1", state="done", note="Wrapped up early")
         self.say("t-two", state="waiting", waiting_on=["owner"])
         self.ship(24, [self.one, self.two])
         # A Done stands; any other word gives way to the pipeline's when it starts to hold the topic, as before.
-        self.assertEqual(self.stands("t-two", "t1"), [("t-two", "review", LIVE_24, None, 0), ("t1", "done", "Wrapped up early", "agent-a", 0)])
-        # Said since the pipeline's review, a word is the person's: work appearing again leaves it as they said it.
+        self.assertEqual(self.stands("t-two", "t1"), [("t-two", "done", LIVE_24, None, 0), ("t1", "done", "Wrapped up early", "agent-a", 0)])
+        # The explicit state set after shipping survives new work.
         self.say("t-two", state="active", note="Trying it")
         self.start([self.add("Item 3", section="now", size="small")], "t-two")
         self.start([self.add("Item 4", section="now", size="small")], "t1")
         self.assertEqual(self.stands("t-two", "t1"), [("t-two", "active", "Trying it", "agent-a", 0), ("t1", "done", "Wrapped up early", "agent-a", 0)])
 
-    def test_work_appearing_again_puts_only_the_pipelines_own_review_back_to_active(self):
+    def test_work_appearing_again_puts_only_the_pipelines_own_hold_back_to_active(self):
         self.ship(24, [self.one, self.two])
         self.say("t-two", state="review", note="Mine to look at")
-        self.assertEqual(self.stands("t-two", "t1"), [("t-two", "review", "Mine to look at", "agent-a", 0), ("t1", "review", LIVE_24, None, 0)])
+        self.assertEqual(self.stands("t-two", "t1"), [("t-two", "review", "Mine to look at", "agent-a", 0), ("t1", "done", LIVE_24, None, 0)])
         self.start([self.add("Item 3", section="now", size="small")], "t1")
         self.start([self.add("Item 4", section="now", size="small")], "t-two")
         self.assertEqual(self.stands("t-two", "t1"), [("t-two", "review", "Mine to look at", "agent-a", 0), ("t1", "active", "", None, 0)])
@@ -86,10 +84,10 @@ class ShippedTopicCase(PipelineCase):
         self.start([self.add("Item 3", section="now", size="small")], "t1")
         self.assertEqual(self.stands("t1"), [("t1", "active", "", None, 0)])
 
-    def test_a_message_leaves_the_pipelines_review_while_a_message_in_a_done_topic_reopens_it(self):
+    def test_a_message_leaves_the_pipeline_hold_but_reopens_a_topic_someone_marked_done(self):
         self.ship(24, [self.one, self.two])
         self.post("What to try: open the page and press the new button.", topic="t1")
-        self.assertEqual(self.stands("t1"), [("t1", "review", LIVE_24, None, 0)])
+        self.assertEqual(self.stands("t1"), [("t1", "done", LIVE_24, None, 0)])
         # Still the pipeline's own after the message: new work puts it back to active.
         self.start([self.add("Item 3", section="now", size="small")], "t1")
         self.assertEqual(self.stands("t1"), [("t1", "active", "", None, 0)])

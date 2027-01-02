@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 import unittest
 
@@ -12,7 +13,10 @@ class Item799Preflight(fixtures.ReaderCase):
     def test_real_distant_head_named_admission_revision_and_private_control(self):
         self.assertEqual(sys.version_info[:2], (3, 9))
         self.assertTrue(sys.pycache_prefix)
-        self.assertEqual(sys.pycache_prefix, sys._xoptions.get('pycache_prefix'))
+        # The hosted Python shard configures the same cache through the
+        # environment. An explicit -X setting takes precedence.
+        configured = sys._xoptions.get('pycache_prefix', os.environ.get('PYTHONPYCACHEPREFIX'))
+        self.assertEqual(sys.pycache_prefix, configured)
         print('effective_pycache_prefix=' + sys.pycache_prefix)
         receipts = []
 
@@ -27,7 +31,8 @@ class Item799Preflight(fixtures.ReaderCase):
         root = post('Real first message\nA second line stays in the source.')
         for n in range(40):
             post('Intervening message %d' % n)
-        reply = post('Loaded reply in the real dossier', reply_to=root)
+        reply = post('Loaded reply in the real dossier', reply_to=root,
+                     reply_without_quote='This reply concerns the whole synthetic dossier.')
         latest = self.store.view('owner', 'topic_messages', {'topic_id': 't1', 'direction': 'before', 'limit': 30})
         self.assertNotIn(root, [item['id'] for item in latest['items']])
         loaded = next(item for item in latest['items'] if item['id'] == reply)

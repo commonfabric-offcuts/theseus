@@ -901,7 +901,8 @@ class WatchReadingCase(AgentVerbCase):
         lines = self.stdout.getvalue().splitlines()
         self.assertEqual(lines[0], 'delivery "Topic" #%s agent-a: Between the two reads  [%s in t1]' % (message[1], delivery))
         self.assertTrue(lines[1].startswith("watching agent-b from change "))
-        self.assertEqual(len(lines), 2, lines)
+        # The new root also records its first cover. Only the delivery is deduplicated.
+        self.assertEqual(lines[2:], ["change acts t1 v1"])
         # One made later is still reported from its change.
         later = self.delivery_change(agent, "After the watch began")
         self.stdout.truncate(0), self.stdout.seek(0)
@@ -1155,9 +1156,9 @@ class WatchVerbCase(AgentVerbCase):
                     # pipe write (PIPE_BUF, 512 bytes) waits for it, and the
                     # pipe is filled to 100 bytes short of full.
                     process.send_signal(signal.SIGSTOP)
-                    self.committed(self.store.command("agent-a", self.envelope("message.post", {"topic_id": "t1"},
-                                                                                {"body": "w" * 600, "addressees": ["agent-b"], "intent": "tell",
-                                                                                "divergence_reason": "Test watch back pressure"})))
+                    # A person posting sends the delivery without a preceding agent cover event.
+                    self.committed(self.store.command("owner", self.envelope("message.post", {"topic_id": "t1"},
+                                                                             {"body": "w" * 600, "addressees": ["agent-b"], "intent": "tell"})))
                     os.set_blocking(write_fd, False)
                     filled = 0
                     for size in (4096, 512, 64, 1):

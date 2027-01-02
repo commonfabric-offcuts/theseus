@@ -171,6 +171,7 @@ class HostReview(unittest.TestCase):
                 loop = EffectsLoop.__new__(EffectsLoop)
                 loop.profile = SimpleNamespace(instance_id='fixture')
                 loop.cleanup_uncertain = False
+                loop.checks_poll = None
                 loop._wait = Mock(side_effect=codex_host.HostFault(reason))
                 def pause(code, *, fault):
                     self.assertEqual(code, 'storage_failure')

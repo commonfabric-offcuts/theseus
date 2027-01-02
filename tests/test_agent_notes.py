@@ -311,8 +311,10 @@ class CurrentPageViewCase(test_agent_verbs.AgentVerbCase):
         latest = self.store.view("agent-b", "memory_current", {"item_id": "results"})
         self.assertEqual((latest["body"], latest["version"], latest["source_ref"]),
                          ("Two", 2, {"kind": "memory", "id": "results", "revision": 2}))
-        # The same answer as the source view at that revision.
-        self.assertEqual(latest, self.store.view("agent-b", "source", {"source_ref": latest["source_ref"]}))
+        # The current read also supplies the commit and Notebook freshness stamps.
+        source = self.store.view("agent-b", "source", {"source_ref": latest["source_ref"]})
+        seq = int(self.sql("SELECT value FROM metadata WHERE key='commit_seq'")[0][0])
+        self.assertEqual(latest, dict(source, commit_seq=seq, relevant_versions={"notebook": 2}))
         for actor, item in (("outsider", "results"), ("agent-b", "missing")):
             self.assertEqual(self.store.view(actor, "memory_current", {"item_id": item})["error"]["code"], "FORBIDDEN")
         # A source_ref without a revision still reads nothing.

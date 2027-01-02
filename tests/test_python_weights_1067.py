@@ -346,7 +346,7 @@ class RetainedMeasurements(unittest.TestCase):
         self.assertEqual(source['run_id'], 51882811236)
         self.assertEqual(config['python_unmeasured'], {})
         minutes = config['python_minutes'].copy()
-        self.assertEqual(len(minutes), 624)
+        self.assertEqual(len(minutes), 623)
         self.assertEqual(source['no_tests'], ['tests/test_cover_783_builds.py', 'tests/test_posting_fixtures.py'])
         for name in source['no_tests']:
             self.assertEqual(minutes.pop(name), 0)
@@ -367,7 +367,27 @@ class RetainedMeasurements(unittest.TestCase):
             self.assertLess(seconds, 9 * 60, msg=name)
             self.assertAlmostEqual(minutes.pop(name), seconds / 60, msg=name)
 
-        # Reassemble the unsplit source before checking all 619 measured files.
+        # Reconstruct the archive's file names before checking the original
+        # 619 measurements. The assignment cleanup (8adf8b6dc) carried ten
+        # timings across renames and retired one file from the active plan.
+        renamed = {
+            "assignment_backfill_251": "tag_counts_251",
+            "dossier_activity_255": "dossier_bytag_255",
+            "dossier_assignment_history": "dossier_tags",
+            "dossier_placement_folds": "dossier_tag_folds",
+            "file_carriers_253": "file_tags_253",
+            "link_assignment_history_254": "link_tags_254",
+            "page_assignment_history_252": "page_tags_252",
+            "page_assignment_moves_263": "page_tag_moves_263",
+            "resource_paging_265": "resource_by_tag_265",
+            "resource_search_262": "tag_search_resources_262",
+        }
+        for current, original in renamed.items():
+            self.assertNotIn("tests/test_%s.py" % original, minutes)
+            minutes["tests/test_%s.py" % original] = minutes.pop("tests/test_%s.py" % current)
+        self.assertNotIn("tests/test_tag_rail_counts_256.py", minutes)
+        minutes["tests/test_tag_rail_counts_256.py"] = 0.04244265971666626
+
         seconds = {name: value * 60 for name, value in minutes.items()}
         seconds[split['file']] = split['seconds']
         self.assertEqual(fingerprint(seconds),

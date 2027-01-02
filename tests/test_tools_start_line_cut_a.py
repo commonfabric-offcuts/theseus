@@ -38,7 +38,7 @@ class CutCase(StartLineCase):
                                    "Fine by me", "No problem, go ahead", "Sure thing", "Just for me", "Off for now", "On for all",
                                    "\U0001f44d", "No, not yet.", "Hmm, two things.\nFirst the reel page, then the shelf.")):
             with self.subTest(words=words):
-                number = self.add("Kite page %d" % n, "Show kite page %d." % n, actor="owner")
+                number = self.numbered_kite(n)
                 opened = self.opened(number)
                 said = self.reply(opened["message_id"], words)
                 self.unworked(number, said, LATE)

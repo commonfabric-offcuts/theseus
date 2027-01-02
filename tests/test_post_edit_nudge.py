@@ -101,5 +101,7 @@ class PostEditNudgeCase(test_agent_verbs.AgentVerbCase):
 
     def test_shared_seat_guidance(self):
         instructions = hosted_notice.developer_instructions("agent-a", "/cli", "/profile")
-        self.assertIn("The board is a set of documents, not a chat. Maintain the cover; messages are for asks and "
-                      "changes; revise your own message rather than stacking.", instructions)
+        self.assertIn("The cover is the live interface. Keep its Now and Next rows and waits current. "
+                      "Use the Record for asks, material changes, and evidence. Put status tables on the cover.", instructions)
+        self.assertIn("Keep questions and material changes in their existing stack. "
+                      "Revise your own message to correct it.", instructions)
