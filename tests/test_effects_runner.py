@@ -1241,7 +1241,7 @@ finally:db.close()
         started=time.monotonic();original_connect=sqlite3.connect
         original_read=Store.runner_schedule;original_loop_read=api.EffectsLoop._read
         original_wait = api.EffectsLoop._wait
-        original_renew=Store.renew_runner
+        original_renew = api.EffectsLoop._renew
         def stop(reason):
             # Runs on the runner's own thread, so the stop is seen at its next step.
             stops.append(reason);os.kill(os.getpid(),signal.SIGTERM)
@@ -1315,13 +1315,14 @@ finally:db.close()
             return original_wait(loop, timeout)
         def loop_read(loop,hint):
             asked.append(hint);return original_loop_read(loop,hint)
-        def renew(store,*args,**kwargs):
+        def renew(loop):
+            # One lease renewal can retry a busy storage call.
             if not threads:
                 stop('the runner never went idle after the startup health write')
             if at_commit.is_set():
                 quiet[0]+=1
                 if quiet[0]==2:stop('the runner renewed twice with no read while the writer was at COMMIT or done')
-            return original_renew(store,*args,**kwargs)
+            return original_renew(loop)
         def wal_schedule(store, routed, row):
             # Observe the runner's own schedule transaction. A different
             # connection can see a different snapshot.
@@ -1377,7 +1378,7 @@ finally:db.close()
             if event['event']=='settled':os.kill(os.getpid(),signal.SIGTERM)
         try:
             with mock.patch.object(sqlite3,'connect',connect),mock.patch.object(Store,'runner_schedule',read), \
-                    mock.patch.object(api.EffectsLoop,'_read',loop_read),mock.patch.object(Store,'renew_runner',renew), \
+                    mock.patch.object(api.EffectsLoop,'_read',loop_read),mock.patch.object(api.EffectsLoop,'_renew',renew), \
                     mock.patch.object(api.EffectsLoop, '_wait', loop_wait), \
                     mock.patch.object(api,'NativeWatch',Watch):
                 result=api.run_foreground(self.profile_path,'spill-loop',self.map_path,

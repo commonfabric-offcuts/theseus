@@ -308,7 +308,9 @@ class RecoveryCase(unittest.TestCase):
             # The optional activity write and the command both hit the real
             # lock. Exercise both refusals inside the unchanged frame deadline.
             from unittest.mock import patch
-            with patch('aim_next.store.WRITE_BUSY_MS', 250):
+            from aim_next import hosted_cli, store
+            self.assertGreater(hosted_cli.DEADLINE, 2 * store.WRITE_BUSY_MS / 1000)
+            with patch.object(store, 'WRITE_BUSY_MS', 250):
                 receipt, body = exchange(bridge.path, dict(method='command', binding=bridge.binding,
                                                           envelope=envelope))
             self.assertEqual(receipt['operation_id'], envelope['operation_id'])
