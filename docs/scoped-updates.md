@@ -81,6 +81,11 @@ at the announced commit. A private change cannot name a topic to a bystander,
 even when a whisper also advances a shared topic version. Older pages ignore
 the extra field.
 
+Runner turns can change a topic's position without writing a topic change
+row. A turn saved alone omits the hint. If the same save posts a Health
+notice, the hint can name the notice alone. The next full read corrects
+the order of the topic list.
+
 A last message `{"end": reason}`, followed by a close, says the server stopped
 (`stopped`), the database or authority anchor moved (`database_moved`,
 `binding_changed`), or the commit number could not be read (`unconfirmed`). The

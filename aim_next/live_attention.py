@@ -26,7 +26,10 @@ class LiveAttention(delivery.Delivery, TopicState, Unfollow, Blocking):
         self.through = self.expires = self.value = None
 
     def read(self, db, changes=None):
-        changes = changes or LiveChanges(db, self.through)
+        # Tabs can take turns reading for one session. If another tab read
+        # last time, check our own bounded gap before doing a full recount.
+        if changes is None or (self.value is not None and self.through not in (changes.after, changes.through)):
+            changes = LiveChanges(db, self.through)
         if (self.value is None or self.expires is not None and self.expires <= delivery._now_ms()
                 or self._changed(db, changes)):
             keys = []
@@ -49,8 +52,7 @@ class LiveAttention(delivery.Delivery, TopicState, Unfollow, Blocking):
     def _changed(self, db, changes):
         if changes.through == self.through:
             return False
-        if (not changes.complete or self.through != changes.after or changes.recount
-                or self.actor in changes.attention):
+        if not changes.complete or changes.recount or self.actor in changes.attention:
             return True
         # Archiving a topic can hide pending rows without settling them.
         if not changes.touched:

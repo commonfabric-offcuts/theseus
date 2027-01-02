@@ -143,6 +143,26 @@ class LiveChangesCase(unittest.TestCase):
             db.execute(insert, ('actor', 'alice', 'unknown', self.topic))
             self.assertIsNone(LiveChanges(db, after + 128, 8, 9).for_reader(db, 'alice'))
 
+    def test_alternating_tabs_reuse_counts_but_check_their_own_missed_rows(self):
+        with closing(_connect(self.case.path)[0]) as db:
+            db.execute('BEGIN')
+            tabs = [LiveAttention('alice'), LiveAttention('alice')]
+            original = [tab.read(db) for tab in tabs]
+            after = tabs[0].through
+            # Only the first tab to wake reads for this sign-in on each save.
+            for turn, actor in enumerate(['bob', 'bob', 'bob', 'alice', 'bob']):
+                db.execute("INSERT INTO changes(scope_kind,scope_id,resource_kind,resource_id,version) "
+                           "VALUES ('actor',?,'topic_pins',?,1)", (actor, actor))
+                window = LiveChanges(db, after, turn, turn + 1)
+                after = window.through
+                index = turn % 2
+                value = tabs[index].read(db, window)
+                if turn < 3:
+                    self.assertIs(value, original[index])
+                else:
+                    # Both tabs must recount, including the one that missed Alice's save.
+                    self.assertIsNot(value, original[index])
+
     def test_a_newer_authorized_snapshot_never_uses_an_older_window(self):
         session = self.alice['cookie']
         person = PersonRequest('alice', session.partition('.')[0], session, 0)

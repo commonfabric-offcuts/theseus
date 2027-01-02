@@ -38,7 +38,7 @@ def person_snapshot(store, person, attention, changes=None):
         expires = min(session['expires_ms'], last_used + SESSION_MAX_IDLE)
         light, browser_versions = _light(values.get('health_light'), seq, values.get(read_key, '0'))
         # The authorized read may have overtaken the wake. Never use an old
-        # window with newer permissions (or read the range again per tab).
+        # window with newer permissions. Attention checks its own gap separately.
         window = changes if changes is not None and changes.seq == seq else LiveChanges(db, None)
         changed = window.for_reader(db, session['person_id'])
         signal = PageSignal(seq, light, values.get(outcome_key, '0'), browser_versions,
