@@ -165,6 +165,8 @@ async function exercise(browser, origin, width, post, mode) {
     if (mode === 'banner') {
       await open(data.done);
       await press(find('#close-thread'));
+      await find('#messages[data-thread-id=""]').waitFor({ state: 'attached' });
+      await find('#close-thread').waitFor({ state: 'hidden' });
       await overview();
       const more = find(board + ' [data-more=Open]');
       await press(more);
@@ -350,6 +352,8 @@ async function exercise(browser, origin, width, post, mode) {
       const plain = mode === 'edge-flat';
       await open(data.done);
       await press(find('#close-thread'));
+      await find('#messages[data-thread-id=""]').waitFor({ state: 'attached' });
+      await find('#close-thread').waitFor({ state: 'hidden' });
       await overview();
       const active = find(board);
       const ids = () => active.locator('a').evaluateAll(rows => rows.map(row => row.dataset.threadId));
@@ -391,6 +395,8 @@ async function exercise(browser, origin, width, post, mode) {
     if (mode === 'flat') {
       await open(data.done);
       await press(find('#close-thread'));
+      await find('#messages[data-thread-id=""]').waitFor({ state: 'attached' });
+      await find('#close-thread').waitFor({ state: 'hidden' });
       await overview();
       const active = find(board);
       const target = active.locator('[data-thread-id="' + data.done + '"]');

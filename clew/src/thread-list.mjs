@@ -227,8 +227,11 @@ export function threadList(doc, signal, session, preview) {
     }
     if (hands) {
       flatTopic = undefined;
+      // Keep the center in the same held order as the rail while rows refill.
+      // Filing uses the next surviving row in the order already on screen.
+      const groups = holdingRows && grouped ? layout : hands;
       const rows = [];
-      for (const { group, items } of hands) {
+      for (const { group, items } of groups) {
         const remaining = items.filter(row => !homeRows.has(row.id));
         if (!remaining.length) continue;
         const title = element('topic-heading:' + group, 'h2');

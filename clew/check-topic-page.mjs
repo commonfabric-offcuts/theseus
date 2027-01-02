@@ -151,7 +151,6 @@ async function exercise(browser, origin, width, post) {
     assert.equal(await past.count(), 0);
     await openFiled();
     assert.deepEqual(await order(past), [last, ...done.slice(0, 9), ...archive.slice(0, 10)]);
-    assert.deepEqual(await past.locator('small').allTextContents(), Array(20).fill(''));
     if (phone) {
       assert.equal(await find('#topic-past a small:visible').count(), 0);
       assert(await past.evaluateAll(links => links.every(link => {
@@ -159,6 +158,8 @@ async function exercise(browser, origin, width, post) {
         const box = link.getBoundingClientRect(), style = getComputedStyle(link);
         return Math.abs(title.width - box.width + parseFloat(style.paddingLeft) + parseFloat(style.paddingRight)) < 1;
       })), 'Filed titles should use the full row on the phone');
+    } else {
+      assert.equal(await past.locator('small:visible').count(), 20);
     }
     await picture('finished');
     await press(undo);
@@ -353,15 +354,12 @@ async function exercise(browser, origin, width, post) {
     }
     await row(oldest).waitFor();
     assert.equal(await row(oldest).getAttribute('data-hands'), 'yours');
-    // The rail separates the unowned answer from Other threads. On a
-    // phone its thread is still reachable at the end of the list.
+    // Both layouts group a thread the reader started without an answer
+    // under In your hands, ahead of Other threads.
     const grouped = await order(rows);
-    if (phone) assert.deepEqual(grouped.slice(-2), [second, oldest]);
-    else {
-      assert.equal(grouped[0], oldest);
-      assert.equal(grouped.at(-1), second);
-    }
-    const neighbour = phone ? second : grouped[1];
+    assert.equal(grouped[0], oldest);
+    assert.equal(grouped.at(-1), second);
+    const neighbour = grouped[1];
     const lookup = req => req.url() === origin + '/api/view' &&
       req.postDataJSON().args?.message_ids?.[0] === oldest;
     const reads = [];
@@ -387,10 +385,9 @@ async function exercise(browser, origin, width, post) {
     await row(neighbour).waitFor({ state: 'detached' });
     assert.equal(writes.at(-1).target.message_id, neighbour);
     assert.equal(writes.at(-1).args.done, undefined);
-    const storage = phone ? grouped.at(-3) : second;
-    await row(storage).press('Control+Meta+ArrowRight');
-    await row(storage).waitFor({ state: 'detached' });
-    assert.equal(writes.at(-1).target.message_id, storage);
+    await row(second).press('Control+Meta+ArrowRight');
+    await row(second).waitFor({ state: 'detached' });
+    assert.equal(writes.at(-1).target.message_id, second);
     assert.equal(writes.at(-1).args.done, undefined);
     await toast.getByText('Archived').waitFor();
     if (width === 1440) {
