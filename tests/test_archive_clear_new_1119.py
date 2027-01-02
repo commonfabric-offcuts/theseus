@@ -185,7 +185,9 @@ class ArchiveNewCase(StackCase):
         before = self.sql("SELECT * FROM drafts WHERE id='reply'")
         self.committed(self.archive(root))
         self.assertEqual(self.sql("SELECT * FROM drafts WHERE id='reply'"), before)
-        value = json.loads(self.rows('aside')[0][3]); self.assertEqual(value, {'through': self.latest()})
+        value = json.loads(self.rows('aside')[0][3])
+        rank, = self.sql("SELECT key,entry_key,tie FROM dossier_order WHERE root_id=? AND actor_id='owner'", (root,))
+        self.assertEqual(value, {'through': self.latest(), 'order_after': dict(zip(('key', 'entry_key', 'tie'), rank))})
 
     def test_failure_after_real_acknowledgments_rolls_back_counts_marks_and_placement(self):
         root = self.post(); self.mark(root); before = self.reading(); observed = []

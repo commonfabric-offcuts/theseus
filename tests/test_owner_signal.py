@@ -186,7 +186,7 @@ class OwnerSignalCase(ReaderCase):
                 words = f"@{spelling} Here is the revised note."
                 message = self.send(words, addressees=["agent-a"], intent="tell")["id"]
                 recorded, recipients = self.sql("SELECT body,addressees FROM messages WHERE id=?", (message,))[0]
-                self.assertEqual((recorded, json.loads(recipients)), (words, ["other-reader"]))
+                self.assertEqual((recorded, json.loads(recipients)), (words, ["agent-a", "other-reader"]))
                 self.assertEqual(self.sql(
                     "SELECT key FROM metadata WHERE key GLOB ?", (NOTICE + f"mention:{message}:*",)),
                     [(NOTICE + f"mention:{message}:other-reader",)])

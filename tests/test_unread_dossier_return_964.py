@@ -32,7 +32,7 @@ class UnreadDossierReturn964Case(edit_fixture.AgentEditCase):
                 ('message_revisions', 'message_acts', 'dossier_order', 'deliveries', 'delivery_groups',
                  'message_exposures', 'recipient_schedule', 'changes', 'operations')]
 
-    def test_an_edit_reopens_the_badge_and_returns_its_dossier_last_above_more_durably(self):
+    def test_an_edit_reopens_the_badge_and_returns_its_dossier_to_the_top_durably(self):
         message, newer = self.sleeping()
         before = self.sql('SELECT count(*) FROM messages')
         self.assertEqual(self.unread('owner'), 0)
@@ -41,7 +41,7 @@ class UnreadDossierReturn964Case(edit_fixture.AgentEditCase):
         self.assertEqual(self.unread('owner'), 1)
         position = self.position(message)
         self.assertFalse(position['below'], 'the positive badge must have a dossier above More')
-        self.assertLess(position['order_key'], self.position(newer)['order_key'])
+        self.assertGreater(position['order_key'], self.position(newer)['order_key'])
         self.assertEqual((position['through'], position['aside_revision']), (None, 2))
         self.assertEqual(self.sql('SELECT count(*) FROM messages'), before)
         self.read_through('owner', message)
@@ -119,7 +119,7 @@ class UnreadDossierReturn964Case(edit_fixture.AgentEditCase):
         self.committed(self.edit(message, 'Unread after a later set-aside', revision=2, actor='agent-a'))
         self.assertFalse(self.position(message)['below'])
         self.assertEqual((self.position(message)['placed'], self.position(message)['place_revision']), (9000, 1))
-        self.assertLess(self.position(message)['order_key'], self.position(other)['order_key'], 'return enters last despite the old high manual rank')
+        self.assertGreater(self.position(message)['order_key'], max(9000, self.position(other)['order_key']))
 
     def test_a_private_edit_changes_no_outside_readers_position(self):
         message, newer = self.sleeping()
@@ -153,7 +153,7 @@ class UnreadDossierReturn964Case(edit_fixture.AgentEditCase):
     def test_return_failure_rolls_back_the_edit_counts_acts_and_order_then_exact_retry_succeeds(self):
         message, _ = self.sleeping()
         before = self.records()
-        with mock.patch.object(dossier_order, 'returning', side_effect=StoreError('Synthetic admission failure')):
+        with mock.patch.object(dossier_order, 'raise_to_top', side_effect=StoreError('Synthetic admission failure')):
             with self.assertRaisesRegex(StoreError, 'Synthetic admission failure'):
                 self.edit(message, 'Atomic corrected arrival', actor='agent-a', op='964-atomic-once')
         self.assertEqual(self.records(), before)

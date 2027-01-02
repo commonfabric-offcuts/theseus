@@ -205,7 +205,9 @@ class OpeningsCase(fixtures.StoreCase):
         changes = self.sql("SELECT scope_kind,scope_id,resource_kind,resource_id,version FROM changes WHERE seq>"
                            "(SELECT max(seq) FROM changes WHERE resource_kind='opening' AND version=1) ORDER BY seq")
         delivery = self.sql("SELECT id FROM deliveries")[0][0]
-        self.assertEqual(changes, [("actor", "agent-a", "delivery", delivery, 1), ("topic", "t-new", "topic", "t-new", 1),
+        self.assertEqual(changes, [("actor", "owner", "participation_added", "t-new", 1),
+                                   ("actor", "agent-a", "participation_added", "t-new", 1),
+                                   ("actor", "agent-a", "delivery", delivery, 1), ("topic", "t-new", "topic", "t-new", 1),
                                    ("workspace", "w1", "topic", "t-new", 1), ("actor", "owner", "opening", "o1", 2)])
         view = self.opening()
         self.assertEqual(view["publish_receipt"], receipt)
@@ -355,7 +357,9 @@ class OpeningsCase(fixtures.StoreCase):
                                                {"kind": "message", "id": message_id, "version": 1}])
         delivery = self.sql("SELECT id FROM deliveries")[0][0]
         self.assertEqual(self.sql("SELECT scope_kind,scope_id,resource_kind,resource_id,version FROM changes WHERE seq>? ORDER BY seq", (seq,)),
-                         [("actor", "agent-a", "delivery", delivery, 1), ("topic", "t-legacy", "topic", "t-legacy", 1),
+                         [("actor", "owner", "participation_added", "t-legacy", 1),
+                          ("actor", "agent-a", "participation_added", "t-legacy", 1),
+                          ("actor", "agent-a", "delivery", delivery, 1), ("topic", "t-legacy", "topic", "t-legacy", 1),
                           ("workspace", "w1", "topic", "t-legacy", 1), ("actor", "owner", "submission", "legacy", 2)])
         self.assertEqual(self.sql("SELECT topic_id,body,attachments,quotes,addressees,operation_id FROM messages"),
                          [("t-legacy", "Legacy words", "[]", "[]", "[]", "legacy-send")])

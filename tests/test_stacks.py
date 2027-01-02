@@ -407,6 +407,7 @@ class AnsweredFoldCase(StackCase):
 class PersonalCase(StackCase):
     def test_a_stack_dealt_with_and_its_place_are_the_readers_own(self):
         message = self.post()
+        after_post = self.sql("SELECT max(seq) FROM changes")[0][0]
         self.committed(self.act("message.deal", message, {"dealt": True}))
         placed = self.committed(self.act("stack.place", message, {"key": 12.5}))
         self.assertEqual((placed["key"], placed["place_revision"]), (12.5, 1))
@@ -418,7 +419,7 @@ class PersonalCase(StackCase):
         back = self.committed(self.act("stack.place", message, {"key": None}, revision=1))
         self.assertEqual((back["key"], back["place_revision"]), (None, 2))
         self.assertEqual(self.acts(message)["placed"], None)
-        self.assertEqual(self.told(), [("actor", "owner")])
+        self.assertEqual(self.told(after=after_post), [("actor", "owner")])
 
     def test_a_place_is_a_finite_number_within_bounds_or_none(self):
         message = self.post()
@@ -559,7 +560,8 @@ class SharedCase(StackCase):
 
 class ReadCase(StackCase):
     def test_the_acts_view_pages_the_readers_and_the_topics_acts_newest_first_with_a_version_that_grows(self):
-        messages = [self.post("Message %d" % n) for n in range(4)]
+        # Use person openings so an automatic shared cover cannot mask a private star.
+        messages = [self.post("Message %d" % n, actor="owner") for n in range(4)]
         self.committed(self.star(messages[0]))
         self.committed(self.name(messages[2], "Two", actor="agent-a"))
         self.committed(self.star(messages[3], actor="agent-a"))
@@ -593,7 +595,8 @@ class ReadCase(StackCase):
         shown = self.acts(message)
         self.assertEqual((shown["starred"], shown["placed"], shown["folded"], shown["name"]["text"], shown["joined"]), (True, 4, True, "Later", None))
         self.assertEqual(set(shown), {"aside", "aside_revision", "starred", "star_revision", "dealt", "deal_revision", "folded", "fold_revision", "placed", "place_revision",
-                                      "name", "name_revision", "joined", "join_revision", "cover", "cover_revision", "cover_refresh", "cover_refresh_revision", "cover_read_seq"})
+                                      "name", "name_revision", "joined", "join_revision", "cover", "cover_revision", "cover_refresh", "cover_refresh_revision", "cover_read_seq",
+                                      "message_refresh", "view", "level_revision"})
         # And the next act is fenced on it as on any other.
         self.committed(self.name(message, "Typed", revision=1))
 

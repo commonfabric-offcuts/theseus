@@ -242,9 +242,14 @@ class AnswerDelivery625(ReaderCase):
         cover = self.store.view("owner", "dossier_cover", {"message_id": ask})
         self.committed(self.command("stack.cover_refresh", target={"message_id": ask}, expected={"cover_revision": cover["cover_revision"]}))
         self.source(self.opening, actor="agent-a")
-        self.committed(self.command("message.edit", {"body": "An actually edited opening"},
-            target={"message_id": self.opening["id"]}, expected={"message_revision": 1}))
-        self.assertTrue(self.sql("SELECT 1 FROM deliveries WHERE revision=2"))
+        # The delivery migration predates per-edit echoes (schema 72).
+        # Produce the real revision and delivery without that later record.
+        with mock.patch("aim_next.message_edit.write_edit_echo", return_value=None):
+            self.committed(self.command("message.edit", {"body": "An actually edited opening"},
+                target={"message_id": self.opening["id"]}, expected={"message_revision": 1}))
+        self.assertEqual(self.sql("SELECT edit_echo FROM message_revisions WHERE message_id=? AND revision=2",
+                                  (self.opening["id"],)), [(None,)])
+        self.assertTrue(self.sql("SELECT 1 FROM deliveries WHERE message_id=? AND revision=2", (self.opening["id"],)))
         before = self.sql("SELECT seq,id,message_id,recipient_id,group_id,state,topic_id,revision,request_id FROM deliveries ORDER BY seq")
         reasons = self.sql("SELECT * FROM delivery_reasons ORDER BY delivery_id,reason")
         counts = self.sql("SELECT * FROM recipient_schedule")

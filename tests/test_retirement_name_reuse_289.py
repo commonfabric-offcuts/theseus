@@ -140,9 +140,12 @@ class RetiredName(unittest.TestCase):
         self.committed(self.command('participation.set', {'actor_id': original, 'present': True}, {'topic_id': 't1'}))
         delivered = self.send_as('The subscription reached @soren')
         self.finish(self.retire(original))
-        new = self.committed(self.store.command('owner', self.invitation('SØREN', 'rehire')))['agent']
+        # The reach advisory omits agents already on the outcome team. Rehire
+        # in a separate outcome so only the new, unaddressed mention needs advice.
+        self.committed(self.command('workspace.create', {'id': 'w2', 'title': 'Second outcome'}))
+        new = self.committed(self.store.command('owner', self.invitation('SØREN', 'rehire', workspace='w2')))['agent']
         self.assertEqual(new, {'id': 'soren-2', 'name': 'SØREN', 'kind': 'agent'})
-        same = self.committed(self.store.command('owner', self.invitation('Søren', 'retype')))['agent']
+        same = self.committed(self.store.command('owner', self.invitation('Søren', 'retype', workspace='w2')))['agent']
         self.assertEqual(same, new)
         self.assertEqual(self.mention('soren'), 'soren-2')
         later = self.send_as('Please review @soren')

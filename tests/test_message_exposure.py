@@ -123,8 +123,16 @@ class HeldTopicCase(test_message_hold.HoldCase):
         self.committed(self.command("message.star", {"starred": True}, target={"message_id": self.m}, expected={"star_revision": 0}, actor="other-reader"))
         [star] = [item for item in self.store.view("other-reader", "stars", {})["items"] if item["message_id"] == self.m]
         self.assertEqual((star["excerpt"], star["withheld"]), ("Deploy at 5", False))
-        self.assertIn("png-m", [item["attachment"]["id"] for item in self.store.view("other-reader", "topic_images", {"topic_id": "t1"})["items"]])
+        # The Files index omits every held carrier. A person still sees
+        # the attached image on the message itself throughout the edit.
+        def images():
+            return [item["attachment"]["id"] for item in
+                    self.store.view("other-reader", "topic_images", {"topic_id": "t1"})["items"]]
+
+        self.assertNotIn("png-m", images())
         self.assertNotIn("error", self.store.view("other-reader", "media", {"media_id": "png-m", "source_ref": {"kind": "message", "id": self.m}}))
+        self.close()
+        self.assertIn("png-m", images())
         self.assertEqual(self.exposures(), [], "a person's read records nothing")
 
     def test_before_the_open_an_agents_read_records_what_it_was_handed(self):

@@ -850,7 +850,9 @@ class DayCoverCase(PipelineCase):
         self.assertNotIn(2, [revision for revision, _ in self.cover_history()])
         move("third-topic", "t1", 2)
 
-        self.committed(self.prepare("saved-before-move", "t1", submission="saved-move", send_op="send-saved-move"))
+        # Each of the three moves advances the saved draft's revision.
+        self.assertEqual(self.sql("SELECT revision FROM drafts WHERE id='saved-before-move'"), [(4,)])
+        self.committed(self.prepare("saved-before-move", "t1", revision=4, submission="saved-move", send_op="send-saved-move"))
         for key, quote in (("prepared-move", prepared_quote), ("saved-move", saved_quote)):
             with self.subTest(submission=key):
                 sent = self.committed(self.command("message.send", {"submission_id": key},

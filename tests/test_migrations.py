@@ -1449,10 +1449,19 @@ class LiveShapedChainCase(LiveShapedFixture, MigrationCase):
         self.assertEqual(self.fixture.read_bytes(), self.fixture_bytes, "the fixture itself was never touched")
 
     def test_day_one_on_the_live_shaped_copy_closes_the_replaced_topics_and_no_step_back_runs_after(self):
+        # The fixture explicitly names the owner. Post 24 asks agent-a, and
+        # the later Tells between agents do not reply to that Ask.
+        waits = ("SELECT actor_id,said,ask_message_id FROM topic_waiting "
+                 "WHERE topic_id='t3' ORDER BY actor_id")
+        original = self.sql(waits)
+        self.assertEqual([(actor, said) for actor, said, _ in original], [("agent-a", 0), ("owner", 1)])
+        self.assertEqual(self.sql("SELECT id,author_id,intent,addressees FROM messages "
+                                  "WHERE topic_id='t3' AND operation_id='post-t3-24'"),
+                         [(original[0][2], "owner", "ask", '["agent-a"]')])
         self.assertTrue(self.upgrade()["migrated"])
         self.store = Store(self.path, "test-instance", expected_binding=self.binding)
-        # Topics that end Done and archived; t3 waits on the person, and that wait goes with it.
-        self.assertEqual(self.sql("SELECT actor_id FROM topic_waiting WHERE topic_id='t3'"), [("owner",)])
+        # Both waits survive migration and disappear when the topic is replaced.
+        self.assertEqual(self.sql(waits), original)
         listed = self.store.view("owner", "workspace_topics", {"workspace_id": "w1"})["items"]
         others = self.store.view("owner", "workspace_topics", {"workspace_id": "w2"})["items"]
         before = self.sql("SELECT max(seq) FROM changes")[0][0]

@@ -11,6 +11,7 @@ from unittest import mock
 from aim_next import work
 from aim_next.work import WORK_WINDOW_MS
 import test_hosted_schedule as hosted
+from tests.historical_fixture import post_fields
 
 
 class WorkRuleCase(unittest.TestCase):
@@ -277,13 +278,16 @@ class WorkObservedCase(hosted.HostedCase):
         self.assertEqual(self.seen(), (True, self.now, "agent-a", "turn", False))
 
     def test_a_topic_that_waits_on_someone_is_observed_however_old_its_activity(self):
-        self.command("message.post", {"body": "Which day?", "addressees": ["owner"], "intent": "ask"},
-                     target={"topic_id": "t1"}, actor="agent-a")
+        fields = post_fields(self, "agent-a", {"body": "Which day?", "addressees": ["owner"], "intent": "ask"})
+        receipt = self.command("message.post", fields, target={"topic_id": "t1"}, actor="agent-a")
+        self.assertEqual(receipt["status"], "committed", receipt)
         asked = self.now
         self.now += 3 * WORK_WINDOW_MS
         self.assertEqual(self.seen(), (True, asked, "agent-a", "posted", True))
         # The answer ends the wait; the answer itself is then the activity.
-        self.command("message.post", {"body": "Thursday"}, target={"topic_id": "t1"})
+        answer = self.command("message.post", {"body": "Thursday", "reply_to": receipt["result"]["message_id"]},
+                              target={"topic_id": "t1"})
+        self.assertEqual(answer["status"], "committed", answer)
         answered = self.now
         self.now += WORK_WINDOW_MS + 1
         self.assertEqual(self.seen(), (False, answered, "owner", "posted", False))

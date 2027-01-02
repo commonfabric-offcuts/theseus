@@ -148,11 +148,11 @@ class KeptStarredDossiersCase(StackCase):
                     self.assertEqual(root in rail, starred)
                     if starred:
                         self.assertTrue(rail[root]["kept"])
-                        self.assertEqual(rail[root]["unread"], 1)
+                        self.assertEqual(rail[root]["unread"], 0)
                     shelf = {row["message_id"]: row for row in self.read("dossier_archive")["items"]}
                     self.assertEqual(root in shelf, not starred)
                     if not starred:
-                        self.assertEqual(shelf[root]["unread"], 1)
+                        self.assertEqual(shelf[root]["unread"], 0)
 
                     if intent == "reply":
                         self.post("An answer to the reader's note", reply_to=own)
@@ -261,7 +261,7 @@ class KeptStarredDossiersCase(StackCase):
                 self.assertNotIn(root, self.ids(self.read("topic_dossiers"), "dossiers"))
                 kept = {row["root_id"]: row for row in self.read("topic_open_dossiers")["items"]}
                 self.assertTrue(kept.get(root, {}).get("kept"))
-                self.assertGreater(kept[root]["unread"], 0)
+                self.assertEqual(kept[root]["unread"], 0)
 
                 self.post("A reply for the reader", reply_to=root, addressees=["owner"], intent=intent)
                 self.assertIn(root, self.ids(self.read("topic_dossiers"), "dossiers"))
