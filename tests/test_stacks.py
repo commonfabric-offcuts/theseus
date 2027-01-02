@@ -596,7 +596,9 @@ class ReadCase(StackCase):
         self.assertEqual((shown["starred"], shown["placed"], shown["folded"], shown["name"]["text"], shown["joined"]), (True, 4, True, "Later", None))
         self.assertEqual(set(shown), {"aside", "aside_revision", "starred", "star_revision", "dealt", "deal_revision", "folded", "fold_revision", "placed", "place_revision",
                                       "name", "name_revision", "joined", "join_revision", "cover", "cover_revision", "cover_refresh", "cover_refresh_revision", "cover_read_seq",
-                                      "message_refresh", "view", "level_revision"})
+                                      "message_refresh", "message_refresh_revision", "level", "view", "level_revision"})
+        self.assertEqual((shown["message_refresh"], shown["message_refresh_revision"]), (None, 0))
+        self.assertEqual((shown["level"], shown["view"], shown["level_revision"]), (None, None, 0))
         # And the next act is fenced on it as on any other.
         self.committed(self.name(message, "Typed", revision=1))
 
