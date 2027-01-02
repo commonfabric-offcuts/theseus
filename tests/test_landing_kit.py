@@ -2040,6 +2040,75 @@ class BackupAndRehearsal(Seat):
         self.assertFalse((refused_folder / 'BACKUP-VERIFIED.json').exists())
         self.assertFalse((instance / 'backups').exists())
 
+    @unittest.skipUnless(sys.platform == 'darwin', 'Darwin uncached reads and APFS clones')
+    def test_rehearsal_checks_both_database_files_with_and_without_cloning(self):
+        live, _, folder, backup, _, _ = self.backed_up_board()
+        source = Path(backup) / 'data.sqlite3'
+        digest = hashlib.sha256(source.read_bytes()).hexdigest()
+        # Observe the real file descriptors in the disposable kit. Exercise a
+        # failed clone and a damaged copy without changing the source backup.
+        (self.kit / 'probe.py').write_text("""
+import fcntl, os, runpy, sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from aim_next import recovery_io
+
+mode = sys.argv.pop(1)
+control, clone = fcntl.fcntl, recovery_io._clone_file
+def observe(fd, command, *args):
+    result = control(fd, command, *args)
+    if command == fcntl.F_NOCACHE and args == (1,) and result == 0:
+        print('uncached', os.fstat(fd).st_ino)
+    return result
+
+def attempt(fd, dest):
+    print('attempt-clone')
+    if mode == 'fallback':
+        return False
+    if not clone(fd, dest):
+        raise AssertionError('APFS clone unavailable')
+    if mode == 'corrupt':
+        with dest.open('r+b') as stream:
+            stream.write(b'!')
+    print('cloned', dest.stat().st_ino)
+    return True
+
+fcntl.fcntl = observe
+recovery_io._clone_file = attempt
+runpy.run_path(str(Path(__file__).with_name('realdata_proof.py')), run_name='__main__')
+""")
+        for mode in ('clone', 'fallback', 'corrupt'):
+            with self.subTest(mode=mode):
+                out = folder / mode
+                proof = self.run_kit('probe.py', mode, backup, out, '--rehearse', live)
+                result = json.loads((out / 'RESULT.json').read_text())
+                self.assertEqual(proof.returncode, int(mode == 'corrupt'), proof.stdout + proof.stderr)
+                uncached = [int(line.split()[1]) for line in proof.stdout.splitlines() if line.startswith('uncached ')]
+                self.assertEqual(len(uncached), 2, proof.stdout)
+                self.assertEqual(proof.stdout.splitlines().count('attempt-clone'), 1)
+                self.assertEqual(uncached[0], source.stat().st_ino)
+                self.assertNotEqual(*uncached)
+                self.assertEqual('cloned ' + str(uncached[1]) in proof.stdout, mode != 'fallback')
+                self.assertFalse(result['cleanup']['scratch_exists_after'])
+                self.assertEqual(hashlib.sha256(source.read_bytes()).hexdigest(), digest)
+                self.assertEqual(result['backup_identity']['database_sha256'], digest)
+                steps = result['database_io']
+                self.assertEqual([s['method'] for s in steps],
+                                 ['F_NOCACHE', 'copy' if mode == 'fallback' else 'clone', 'F_NOCACHE'])
+                boundary = result['started_at_ms']
+                for step in steps:
+                    self.assertLessEqual(boundary, step['started_at_ms'])
+                    self.assertLessEqual(step['started_at_ms'], step['ended_at_ms'])
+                    boundary = step['ended_at_ms']
+                self.assertLessEqual(boundary, result['ended_at_ms'])
+                if mode == 'corrupt':
+                    self.assertEqual(result['error'], 'AssertionError')
+                    self.assertFalse((out / 'runs' / 'rehearse-rebind.stdout').exists())
+                else:
+                    entry = result['versions']['rehearse']
+                    self.assertEqual(entry['copy_sha256_before_rebind'], digest)
+                    self.assertTrue(entry['passed'])
+
     def test_fresh_instance_backup_and_rehearsal_use_the_configured_seat(self):
         live, _, folder, backup, older, newer = self.backed_up_board()
         for name, selected, expected in [('default', None, newer[-1]), ('selected', older[1], older[-1])]:
@@ -2128,6 +2197,11 @@ class BackupAndRehearsal(Seat):
         observed['upgrade'] = measured.get('up', {}).get('answer')
         self.assertEqual(proof.returncode, 0, proof.stdout + proof.stderr + diagnostic + repr(result.get('error')) + repr(observed))
         self.assertEqual(measured['readiness_copy']['head'], base)
+        self.assertEqual([(s['stage'], s['operation']) for s in result['database_io']], [
+            ('backup', 'hash'), ('rehearse', 'copy'), ('rehearse', 'hash'),
+            ('readiness', 'copy'), ('readiness', 'hash')])
+        self.assertEqual(measured['readiness_copy']['copy_sha256_before_rebind'],
+                         result['backup_identity']['database_sha256'])
         self.assertEqual(measured['readiness_fast_forward']['head'], proposed)
         self.assertEqual(measured['readiness_media']['answer']['files'], 1)
         stop, backup_phase = measured['readiness_stop'], measured['readiness_backup']
