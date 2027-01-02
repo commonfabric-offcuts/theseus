@@ -65,7 +65,7 @@ test('scrolling from a draft to the cover keeps the first line still through liv
   assert.equal(offset(), 0);
 });
 
-function sparseVisit() {
+function sparseVisit(top = 220) {
   let resize, scroll, extra = 0;
   const win = {
     innerHeight: 800, scrollY: 0, location: { href: '/clew/' }, CSS: { escape: String },
@@ -98,11 +98,11 @@ function sparseVisit() {
   const place = readingPlace({ ownerDocument: doc, isConnected: true, childElementCount: 2,
     children: [card('earlier', earlier), card('saved', saved)],
     querySelector: selector => selector.includes('"saved"') ? saved : earlier },
-  { instance_id: 'test', actor: 'reader' }, 'harbor', visit.signal, { id: 'saved', top: 220 });
+  { instance_id: 'test', actor: 'reader' }, 'harbor', visit.signal, { id: 'saved', top });
   const y = () => saved.getBoundingClientRect().top;
   place.paint(() => {}, true);
-  assert.equal(y(), 220);
-  return { win, doc, place, y, resize, scroll, visit, grow: height => { extra += height; } };
+  assert.equal(y(), top);
+  return { win, doc, place, y, resize, scroll, visit, saved, grow: height => { extra += height; } };
 }
 
 test('a sparse refill keeps the saved line until the reader moves, even before the scroll event', () => {
@@ -134,8 +134,19 @@ test('a shorter page can clamp the offset before the resize observer runs', () =
   visit.abort();
 });
 
+test('a one-pixel scroll up from the end releases the saved line', () => {
+  const { win, doc, scroll, resize, y, visit } = sparseVisit();
+  doc.scrollingElement.scrollHeight = win.innerHeight + win.scrollY;
+  win.scrollBy({ top: -1 });
+  scroll();
+  resize();
+  assert.equal(y(), 221);
+  visit.abort();
+});
+
 test('a picture above the saved line keeps that line through the next refill', () => {
-  const { doc, place, y, visit, grow } = sparseVisit();
+  const { doc, place, y, visit, grow, saved } = sparseVisit();
+  saved.contains = () => false;
   let height = 40;
   const frame = {
     ownerDocument: doc, style: {}, closest: () => null,
@@ -146,5 +157,24 @@ test('a picture above the saved line keeps that line through the next refill', (
   assert.equal(y(), 220);
   place.paint(() => grow(222));
   assert.equal(y(), 220);
+  visit.abort();
+});
+
+test('a picture inside the saved message holds the sentence below it', () => {
+  const { doc, place, y, resize, visit, grow, saved } = sparseVisit(-40);
+  let height = 40;
+  const sentence = () => y() + 112 + height;
+  const frame = {
+    ownerDocument: doc, style: {}, closest: () => null,
+    getBoundingClientRect: () => ({ top: y() + 112, height, bottom: sentence() }),
+    replaceChildren() { height += 90; },
+  };
+  saved.contains = node => node === frame;
+  showPicture(frame, { name: 'Pier' }, { url: 'blob:picture', width: 100, height: 130 }, place);
+  resize();
+  assert.equal(sentence(), 112);
+  place.paint(() => grow(222));
+  assert.equal(sentence(), 112);
+  assert.equal(place.handoff().top, -130);
   visit.abort();
 });

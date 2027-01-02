@@ -146,6 +146,6 @@ export function showPicture(frame, file, picture, place) {
   else {
     reserveScroll(doc.getElementById('reading-space'), delta);
     win.scrollBy({ top: delta, behavior: 'instant' });
-    place?.settled(held);
+    place?.settled(held, frame);
   }
 }
