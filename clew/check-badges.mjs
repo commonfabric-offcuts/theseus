@@ -69,8 +69,8 @@ async function check(browser, origin, width) {
     // Let the real commit reach For you, but delay the projected rail poll
     // until navigating away has retired its workspace.
     await page.addInitScript(() => {
-      // Delay delivery only in this tab. The server, the other tab and the
-      // HTTP responses still see the real commit in their original order.
+      // Delay delivery only in this tab. The server and the other tab
+      // still see the real commits in their original order.
       let paused = [];
       window.resumeLive = () => {
         const events = paused;
@@ -91,6 +91,11 @@ async function check(browser, origin, width) {
       window.fetch = async function(url, init) {
         const request = String(url).endsWith('/api/view') && JSON.parse(init.body);
         const response = await send.call(this, url, init);
+        // A read receipt can also refresh counts independently of Live.
+        // Release it with the held events after sampling cold reads.
+        if (paused && String(url).endsWith('/api/command') && JSON.parse(init.body).kind === 'topic.read_through') {
+          await new Promise(resolve => paused.push(resolve));
+        }
         if ((window.delayRail && request.name === 'changes' && request.args.project) ||
             (window.delayList && request.name === 'workspaces')) {
           const body = await response.arrayBuffer();
