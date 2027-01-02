@@ -44,15 +44,16 @@ async function checkLinkedPlace(page, engine, width, origin, command) {
   const words = page.locator('#messages [data-id="' + gone + '"] .message-words');
   await words.evaluate(node => window.scrollBy({ top: node.getBoundingClientRect().top + 1, behavior: 'instant' }));
   await page.waitForFunction(id => history.state?.clew?.id === id, gone);
-  await open(other);
+  // Leave without opening a phone drawer over the saved reading line.
+  await page.locator('#outline a[data-topic-id=garden]').evaluate(link => link.click());
+  await page.locator('#clew[data-topic=garden] #reply[data-journal=ready]').waitFor({ state: 'attached' });
   assert.equal(await command('unsend-place'), 'unsent');
   const openings = [], lookups = [];
   function record(request) {
     if (request.url() !== origin + '/api/view') return;
     const { name, args } = request.postDataJSON();
     if (args.topic_id !== 'orchard') return;
-    // The unsend can refresh the other thread while Back is starting.
-    if (name === 'topic_opening' && args.message_id !== other) openings.push(args.message_id);
+    if (name === 'topic_opening') openings.push(args.message_id);
     if (name === 'topic_messages' && args.message_ids?.includes(gone)) lookups.push(gone);
   }
   page.on('request', record);
@@ -70,6 +71,7 @@ async function checkLinkedPlace(page, engine, width, origin, command) {
     assert.deepEqual(lookups, [gone]);
     if (CLEW_PICTURES) await page.screenshot({ path: join(CLEW_PICTURES, engine + '-' + width + '-' + step + '.png') });
   }
+  await page.waitForLoadState('networkidle');
   page.off('request', record);
   assert.deepEqual(visits.failures(), []);
   console.log(JSON.stringify({ engine, width, linkedPlace: 'unsent', openings: openings.length, draft: true }));
@@ -163,6 +165,14 @@ async function check(page, engine, width, origin, a, b) {
   await press(answer(b));
   await ready(b);
   await save('Check the seedlings');
+  // networkidle already fired on this document. Let the save's live
+  // change reads finish before replacing it or WebKit can cancel them.
+  const deadline = performance.now() + 8000;
+  do {
+    await page.waitForTimeout(100);
+    assert(performance.now() < deadline, 'Draft refresh did not settle');
+  } while (visits.trace().requests.some(r => r.endpoint === '/api/view' &&
+    (r.end === null || r.end > performance.now() - 100)));
   const gone = 'm-' + '0'.repeat(32);
   const scope = await page.evaluate(() => history.state.clewReply.scope);
   const [instance, actor, topic] = JSON.parse(scope);
@@ -217,6 +227,7 @@ async function check(page, engine, width, origin, a, b) {
     assert.deepEqual([opens, refused], [2, 1]);
     if (CLEW_PICTURES) await page.screenshot({ path: join(CLEW_PICTURES, engine + '-' + width + '-' + mode + '.png') });
   }
+  await page.waitForLoadState('networkidle');
   revoked = false;
   opens = refused = 0;
   await visits.goto(url + '&message=' + gone);
@@ -254,21 +265,26 @@ for (const engine of [webkit, chromium]) {
       const exit = once(child, 'exit');
       const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
       const read = async () => JSON.parse((await lines.next()).value);
-      const page = await browser.newPage({ viewport: { width, height: width === 390 ? 844 : 900 },
-        hasTouch: width === 390, isMobile: width === 390 });
+      const options = { viewport: { width, height: width === 390 ? 844 : 900 },
+        hasTouch: width === 390, isMobile: width === 390 };
       try {
         const { origin } = await read();
         assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/);
-        await checkLinkedPlace(page, engine.name(), width, origin, action => {
-          child.stdin.write(action + '\n');
-          return read();
-        });
+        // Each page watcher must see all the requests from its own visit.
+        const linked = await browser.newPage(options);
+        try {
+          await checkLinkedPlace(linked, engine.name(), width, origin, action => {
+            child.stdin.write(action + '\n');
+            return read();
+          });
+        } finally { await linked.close(); }
         child.stdin.write('drafts\n');
         const first = await read();
         child.stdin.write('parallel-ask\n');
-        await check(page, engine.name(), width, origin, await read(), first);
+        const page = await browser.newPage(options);
+        try { await check(page, engine.name(), width, origin, await read(), first); }
+        finally { await page.close(); }
       } finally {
-        await page.close();
         child.stdin.end();
         assert.equal((await exit)[0], 0);
       }
