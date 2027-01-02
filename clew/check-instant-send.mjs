@@ -56,6 +56,8 @@ async function exercise(browser, width, scenario) {
   const receipt = Promise.withResolvers(), refresh = Promise.withResolvers(), refusal = Promise.withResolvers();
   let block = false, saved, start, elapsed;
   const result = { engine, width, scenario };
+  const textOnly = scenario === 'held-text' || scenario === 'live-text';
+  const receiptFirst = scenario === 'held' || scenario === 'held-text';
   try {
     await page.route(origin + '/api/view', async route => {
       const { name, args } = route.request().postDataJSON();
@@ -110,7 +112,7 @@ async function exercise(browser, width, scenario) {
       if (kind !== 'message.send') return route.continue();
       sent.push(operation_id);
       if (sent.length !== 1) return route.continue();
-      block = scenario === 'held' || scenario === 'reader-receipt';
+      block = receiptFirst || scenario === 'reader-receipt';
       const response = await route.fetch(), data = await response.json();
       assert.equal(data.status, 'committed', JSON.stringify(data.error));
       saved = data.result.message_id;
@@ -228,6 +230,7 @@ async function exercise(browser, width, scenario) {
       if (panel) await until(checkedSource, 'For you did not check its source');
       await page.waitForFunction(() => window.first);
       assert.deepEqual(await page.evaluate(() => window.first), { pending: 'Sending…', body: words, value: '' });
+      if (scenario === 'reader-receipt' || scenario === 'for-you') await shot(scenario + '-sending');
       await field.fill(next);
       if (panel) {
         assert.equal(prepared.length, 0);
@@ -279,16 +282,28 @@ async function exercise(browser, width, scenario) {
       return;
     }
     await box.fill(words);
-    await paste(box);
-    await root.locator('.reply-picture').filter({ hasText: 'orchard.png · Ready' }).waitFor();
-    await root.locator('.reply-picture img[src]').evaluate(img => img.decode());
+    if (!textOnly) {
+      await paste(box);
+      await root.locator('.reply-picture').filter({ hasText: 'orchard.png · Ready' }).waitFor();
+      await root.locator('.reply-picture img[src]').evaluate(img => img.decode());
+    }
     // Inspect the very first frame from the real click, before Playwright
     // can retry a locator assertion or observe a later render.
     await send.evaluate(button => button.addEventListener('click', () => {
       const start = performance.now();
+      const box = document.querySelector('#reply .reply-box');
+      const top = () => box.getBoundingClientRect().top;
+      window.positions = [top()];
+      requestAnimationFrame(function follow() {
+        if (!window.positions) return;
+        window.positions.push(top());
+        requestAnimationFrame(follow);
+      });
       requestAnimationFrame(() => {
         const root = document.querySelector('#reply'), field = root.querySelector('textarea');
         const row = root.querySelector('.send-preview'), rect = row?.getBoundingClientRect();
+        const image = row?.querySelector('img')?.getBoundingClientRect();
+        window.previewFrame = { picture: image && { width: image.width, height: image.height }, filename: row?.innerText };
         window.first = { ms: performance.now() - start, body: row?.querySelector('.send-words')?.innerText,
           status: row?.querySelector('[aria-live]')?.innerText, value: field.value,
           editable: !field.disabled && !field.readOnly, pictures: row?.querySelectorAll('img[src]').length,
@@ -299,8 +314,10 @@ async function exercise(browser, width, scenario) {
     await page.waitForFunction(() => window.first);
     const { ms, ...first } = await page.evaluate(() => window.first);
     result.firstFrameMs = ms;
-    assert.deepEqual(first, { body: words, status: 'Sending…', value: '', editable: true, pictures: 1, visible: true });
-    await shot('sending');
+    assert.deepEqual(first, { body: words, status: 'Sending…', value: '', editable: true, pictures: textOnly ? 0 : 1, visible: true });
+    const { picture, filename } = await page.evaluate(() => window.previewFrame);
+    if (!textOnly) assert(picture?.width && picture.height);
+    await shot(scenario + '-sending');
     await box.fill(next);
     await box.press('Meta+Enter');
     assert(await send.isDisabled());
@@ -325,6 +342,20 @@ async function exercise(browser, width, scenario) {
       assert.equal(prepared.length, 2);
       assert.equal(prepared[0].attachments.length, 1);
       assert.deepEqual(prepared[1].attachments, prepared[0].attachments);
+      // The send response has already been lost. Let the independent
+      // refresh finish before navigating. A prior networkidle event may
+      // predate this send. Keep every page error under the same check.
+      if (engine === 'webkit') {
+        const end = performance.now() + 8000;
+        const views = () => visit.trace().requests.filter(r => r.endpoint === '/api/view');
+        let count, latest;
+        do {
+          assert(performance.now() < end, 'reads did not settle before reload');
+          count = views().length;
+          await delay(200);
+          latest = views();
+        } while (latest.length !== count || latest.some(r => r.end === null));
+      }
       await visit.reload();
       await ready();
       await retry.waitFor();
@@ -353,7 +384,7 @@ async function exercise(browser, width, scenario) {
       while (performance.now() - start < 7000) await delay(Math.ceil(7000 - (performance.now() - start)));
       assert(await waiting.isVisible());
       assert.equal(await box.inputValue(), next);
-      if (scenario === 'live-first') {
+      if (!receiptFirst) {
         await cards.waitFor();
         assert(await preview.locator('.send-words').isHidden());
       }
@@ -361,13 +392,13 @@ async function exercise(browser, width, scenario) {
       await waiting.waitFor({ state: 'hidden' });
       result.heldMs = elapsed;
       assert(elapsed >= 7000);
-      if (scenario === 'held') {
+      if (receiptFirst) {
         assert.equal(await preview.getAttribute('data-sent-id'), saved);
         assert.equal(await preview.locator('[aria-live]').count(), 0);
         await root.getByText('Sent.', { exact: true }).waitFor();
         assert.equal(await cards.count(), 0);
         assert.equal(await box.inputValue(), next);
-        await shot('confirmed-before-reread');
+        await shot(scenario + '-confirmed');
         await until(rereading, 'Missing topic reread');
         assert(held.includes('topic_opening'));
         block = false;
@@ -379,8 +410,27 @@ async function exercise(browser, width, scenario) {
     assert.equal(await cards.count(), 1);
     assert.equal(sent.length, 1);
     assert.equal(prepared.at(-1).body, words);
-    await shot('published');
+    await shot(scenario + '-published');
     if (scenario !== 'retry') {
+      const image = cards.locator('.message-picture img');
+      if (picture) await image.evaluate(img => img.decode());
+      const positions = await page.evaluate(async () => {
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        const values = window.positions;
+        window.positions = null;
+        return values;
+      });
+      assert(positions.length > 2);
+      result.top = positions[0];
+      result.shift = Math.max(...positions) - Math.min(...positions);
+      result.frames = positions.length - 1;
+      assert(result.shift <= 1, JSON.stringify([...new Set(positions)]));
+      if (picture) {
+        const published = await image.boundingBox();
+        result.picture = [picture.width, picture.height, published.width, published.height];
+        assert(Math.abs(published.width - picture.width) <= 1 && Math.abs(published.height - picture.height) <= 1);
+        assert(!filename.includes('orchard.png'));
+      }
       assert.equal(await box.inputValue(), next);
       await press(send);
       await page.locator('#messages .message-card').filter({ hasText: next }).waitFor();
@@ -400,7 +450,7 @@ async function exercise(browser, width, scenario) {
   }
 }
 
-const scenarios = ['held', 'live-first', 'retry', 'new', 'blocked', 'for-you', 'for-you-next', 'local-copy', 'reader-live', 'reader-receipt'];
+const scenarios = ['held', 'live-first', 'held-text', 'live-text', 'retry', 'new', 'blocked', 'for-you', 'for-you-next', 'local-copy', 'reader-live', 'reader-receipt'];
 const cases = CLEW_CASES?.split(',') ?? scenarios;
 try {
   assert(cases.every(name => scenarios.includes(name)));

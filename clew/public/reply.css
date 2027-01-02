@@ -225,5 +225,16 @@
   font-size: 14px;
 }
 .send-words { white-space: pre-wrap; }
-.send-preview .reply-files, .sent-pictures { display: grid; }
-.send-preview .reply-files button, .send-preview .reply-file-status { display: none; }
+/* Keep the status line until the real card replaces the preview. */
+.send-preview > span:empty { min-height: 1lh; }
+.send-preview .reply-files, .sent-pictures, .send-preview .reply-picture { display: block; }
+.send-preview .reply-picture { max-width: 100%; }
+.send-preview .reply-picture img {
+  height: auto;
+  max-width: min(360px, 100%);
+  max-height: 420px;
+  margin: 8px 0 0;
+  outline: none;
+}
+.send-preview .reply-files button, .send-preview .reply-file-status,
+.send-preview .reply-picture > span { display: none; }

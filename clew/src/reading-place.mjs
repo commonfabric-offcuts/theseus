@@ -75,9 +75,9 @@ export function readingPlace(host, bootstrap, topic, signal, incoming) {
   }
   // A background page, an idle fold and a live arrival can all insert
   // height above a draft. Scrolling away hands the anchor back to the text.
-  function writing() {
+  function writing(sending = false) {
     const reply = doc.getElementById('reply');
-    if (reply.closest('dialog') || !reply.contains(doc.activeElement)) return;
+    if (reply.closest('dialog') || (!sending && !reply.contains(doc.activeElement))) return;
     const field = reply.querySelector('textarea');
     if (!field) return;
     const { top, bottom } = field.getBoundingClientRect();
@@ -150,6 +150,13 @@ export function readingPlace(host, bootstrap, topic, signal, incoming) {
   }, { once: true });
   return {
     resume, visible, remember, replyId, rememberReply, settled,
+    // A pointer press can leave focus on the body while Send is disabled.
+    // Anchor only a visible writer, once per change above the input.
+    holdWriter(render) {
+      const draft = writing(true);
+      render();
+      if (draft && restore(draft, draft.field)) settled();
+    },
     handoff(id) {
       const place = visible() ?? coverPlace(id);
       if (place) return { id: place.id, top: place.top, coverY: place.coverY, hadCover: place.hadCover };

@@ -16324,9 +16324,9 @@ function readingPlace(host, bootstrap, topic, signal, incoming) {
   }
   // A background page, an idle fold and a live arrival can all insert
   // height above a draft. Scrolling away hands the anchor back to the text.
-  function writing() {
+  function writing(sending = false) {
     const reply = doc.getElementById('reply');
-    if (reply.closest('dialog') || !reply.contains(doc.activeElement)) return;
+    if (reply.closest('dialog') || (!sending && !reply.contains(doc.activeElement))) return;
     const field = reply.querySelector('textarea');
     if (!field) return;
     const { top, bottom } = field.getBoundingClientRect();
@@ -16399,6 +16399,13 @@ function readingPlace(host, bootstrap, topic, signal, incoming) {
   }, { once: true });
   return {
     resume, visible, remember, replyId, rememberReply, settled,
+    // A pointer press can leave focus on the body while Send is disabled.
+    // Anchor only a visible writer, once per change above the input.
+    holdWriter(render) {
+      const draft = writing(true);
+      render();
+      if (draft && restore(draft, draft.field)) settled();
+    },
     handoff(id) {
       const place = visible() ?? coverPlace(id);
       if (place) return { id: place.id, top: place.top, coverY: place.coverY, hadCover: place.hadCover };
@@ -21002,15 +21009,19 @@ async function recoverPicture(uploads, entry, retry) {
 
 // The writer still owns the only submission. These rows are display copies,
 // never inputs to a read cursor, quote, menu or publication.
-function sendPreview(host, { signal, messages, bootstrap }, files) {
+function sendPreview(host, { signal, messages, bootstrap, place, newThread }, files) {
   const doc = host.ownerDocument, thread = doc.getElementById('messages');
   let active, observer;
   const saved = new Map();
 
+  function keep(render) {
+    if (!place || newThread || host.id !== 'reply' || host.closest('dialog')) render();
+    else place.holdWriter(render);
+  }
   function reconcile() {
     for (const [id, row] of saved) {
       if (thread.querySelector('.message-card[data-id="' + CSS.escape(id) + '"]')) {
-        row.remove();
+        keep(() => row.remove());
         saved.delete(id);
       }
     }
@@ -21024,7 +21035,7 @@ function sendPreview(host, { signal, messages, bootstrap }, files) {
         item.attachments?.length === attachments.length &&
         attachments.every((ref, i) => ref.id === item.attachments[i].id) &&
         thread.querySelector('.message-card[data-id="' + CSS.escape(item.id) + '"]'));
-      active.content.hidden = arrived;
+      if (active.content.hidden !== arrived) keep(() => { active.content.hidden = arrived; });
     }
     if (!saved.size && !active) {
       observer?.disconnect();
@@ -21078,15 +21089,20 @@ function sendPreview(host, { signal, messages, bootstrap }, files) {
     }
     if (!id) row.remove();
     else {
-      content.hidden = false;
+      // A matching live card may already be on screen. Do not reinsert
+      // the full preview for the instant before removing its status line.
+      if (content.hidden && !thread.querySelector('.message-card[data-id="' + CSS.escape(id) + '"]')) {
+        keep(() => { content.hidden = false; });
+      }
       // The writer's status announces the receipt exactly once.
-      label.remove();
+      label.removeAttribute('aria-live');
+      label.textContent = '';
       row.dataset.sentId = id;
       saved.set(id, row);
     }
     reconcile();
   }
-  return { begin, finish, get sending() { return Boolean(active); } };
+  return { begin, finish, keep, get sending() { return Boolean(active); } };
 }
 
 // The original draft must stay untouched while the cross-tab lock and the
@@ -22105,8 +22121,10 @@ async function mountReply(host, options) {
     retryVersion = undefined;
     cancelSave();
     try {
-      preview.begin(prior?.snapshot ?? editor.draft, target?.id);
-      showWriting();
+      preview.keep(() => {
+        preview.begin(prior?.snapshot ?? editor.draft, target?.id);
+        showWriting();
+      });
       if (document.activeElement === field) revealBox(host, field);
       // For you rechecks the source before publication. The local
       // preview and next edit need not wait for that read.
@@ -23493,7 +23511,7 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed, sent
     }
     if (!messageId && thread) place.rememberReply(selection.id);
     const priorThread = thread?.id;
-    topicWriter = writer = mountWriting(reply, { ...session, topicId, threadId: priorThread, transfer, signal, refresh: refreshSaved,
+    topicWriter = writer = mountWriting(reply, { ...session, place, topicId, threadId: priorThread, transfer, signal, refresh: refreshSaved,
       editor: opening.editor, replyEditor: opening.replyEditor,
       // A reopened reply uses the current window. Never retain the first
       // history page in the writer after it has been replaced.

@@ -465,8 +465,10 @@ export async function mountReply(host, options) {
     retryVersion = undefined;
     cancelSave();
     try {
-      preview.begin(prior?.snapshot ?? editor.draft, target?.id);
-      showWriting();
+      preview.keep(() => {
+        preview.begin(prior?.snapshot ?? editor.draft, target?.id);
+        showWriting();
+      });
       if (document.activeElement === field) revealBox(host, field);
       // For you rechecks the source before publication. The local
       // preview and next edit need not wait for that read.

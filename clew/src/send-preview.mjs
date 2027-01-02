@@ -1,14 +1,18 @@
 // The writer still owns the only submission. These rows are display copies,
 // never inputs to a read cursor, quote, menu or publication.
-export function sendPreview(host, { signal, messages, bootstrap }, files) {
+export function sendPreview(host, { signal, messages, bootstrap, place, newThread }, files) {
   const doc = host.ownerDocument, thread = doc.getElementById('messages');
   let active, observer;
   const saved = new Map();
 
+  function keep(render) {
+    if (!place || newThread || host.id !== 'reply' || host.closest('dialog')) render();
+    else place.holdWriter(render);
+  }
   function reconcile() {
     for (const [id, row] of saved) {
       if (thread.querySelector('.message-card[data-id="' + CSS.escape(id) + '"]')) {
-        row.remove();
+        keep(() => row.remove());
         saved.delete(id);
       }
     }
@@ -22,7 +26,7 @@ export function sendPreview(host, { signal, messages, bootstrap }, files) {
         item.attachments?.length === attachments.length &&
         attachments.every((ref, i) => ref.id === item.attachments[i].id) &&
         thread.querySelector('.message-card[data-id="' + CSS.escape(item.id) + '"]'));
-      active.content.hidden = arrived;
+      if (active.content.hidden !== arrived) keep(() => { active.content.hidden = arrived; });
     }
     if (!saved.size && !active) {
       observer?.disconnect();
@@ -76,15 +80,20 @@ export function sendPreview(host, { signal, messages, bootstrap }, files) {
     }
     if (!id) row.remove();
     else {
-      content.hidden = false;
+      // A matching live card may already be on screen. Do not reinsert
+      // the full preview for the instant before removing its status line.
+      if (content.hidden && !thread.querySelector('.message-card[data-id="' + CSS.escape(id) + '"]')) {
+        keep(() => { content.hidden = false; });
+      }
       // The writer's status announces the receipt exactly once.
-      label.remove();
+      label.removeAttribute('aria-live');
+      label.textContent = '';
       row.dataset.sentId = id;
       saved.set(id, row);
     }
     reconcile();
   }
-  return { begin, finish, get sending() { return Boolean(active); } };
+  return { begin, finish, keep, get sending() { return Boolean(active); } };
 }
 
 // The original draft must stay untouched while the cross-tab lock and the
