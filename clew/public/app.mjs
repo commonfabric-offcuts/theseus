@@ -1198,7 +1198,7 @@ const POSITION_FORMAT = 'root-table-v1';
 const own = (value, key) => Object.prototype.hasOwnProperty.call(value, key);
 const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const copy$4 = value => JSON.parse(JSON.stringify(value));
-const refused = () => {
+const refused$1 = () => {
   throw Object.assign(Error('The dossier positions could not be confirmed.'), { code: 'INVALID_DOSSIER_POSITIONS' });
 };
 const offeredPositionFormat = answer =>
@@ -1210,28 +1210,28 @@ function expandPositions(answer) {
   if (!own(answer, 'position_format')) {
     // A complete legacy answer is a valid fallback, never a partial reference.
     if (own(answer, 'positions') || answer.items != null && (!Array.isArray(answer.items) ||
-        answer.items.some(row => !object(row) || own(row, 'stack_position_ref') || own(row.acts ?? {}, 'cover_ref')))) refused();
+        answer.items.some(row => !object(row) || own(row, 'stack_position_ref') || own(row.acts ?? {}, 'cover_ref')))) refused$1();
     return answer;
   }
-  if (answer.position_format !== POSITION_FORMAT || !object(answer.positions) || !Array.isArray(answer.items)) refused();
+  if (answer.position_format !== POSITION_FORMAT || !object(answer.positions) || !Array.isArray(answer.items)) refused$1();
   const used = new Set(), rows = answer.items.map(row => {
-    if (!object(row) || typeof (row.id ?? row.message_id) !== 'string' || !(row.id ?? row.message_id) || own(row, 'stack_position') || typeof row.stack_position_ref !== 'string' || !row.stack_position_ref) refused();
+    if (!object(row) || typeof (row.id ?? row.message_id) !== 'string' || !(row.id ?? row.message_id) || own(row, 'stack_position') || typeof row.stack_position_ref !== 'string' || !row.stack_position_ref) refused$1();
     const root = row.stack_position_ref;
-    if (!own(answer.positions, root)) refused();
+    if (!own(answer.positions, root)) refused$1();
     const position = answer.positions[root];
     if (!object(position) || position.root_id !== root || !own(position, 'cover') ||
-        position.cover !== null && (!object(position.cover) || position.cover.root_id !== root)) refused();
+        position.cover !== null && (!object(position.cover) || position.cover.root_id !== root)) refused$1();
     used.add(root);
     const expanded = { ...row, stack_position: copy$4(position) };
     delete expanded.stack_position_ref;
     if (object(row.acts) && own(row.acts, 'cover_ref')) {
-      if (row.acts.cover_ref !== root || row.id !== root || own(row.acts, 'cover') || position.cover === null) refused();
+      if (row.acts.cover_ref !== root || row.id !== root || own(row.acts, 'cover') || position.cover === null) refused$1();
       expanded.acts = { ...row.acts, cover: copy$4(position.cover) };
       delete expanded.acts.cover_ref;
     }
     return expanded;
   });
-  if (Object.keys(answer.positions).some(root => !used.has(root))) refused();
+  if (Object.keys(answer.positions).some(root => !used.has(root))) refused$1();
   const expanded = { ...answer, items: rows };
   delete expanded.positions;
   delete expanded.position_format;
@@ -1632,11 +1632,11 @@ function readLane(limit, defer) {
 // occupy one active place and two waiters.
 const foregroundRead = readLane(4, true);
 const backgroundRead = readLane(3, false);
-const BACKGROUND_TRANSPORT_MS = 20_000;
+const BOUNDED_READ_TRANSPORT_MS = 20_000;
 
-function boundBackgroundTransport(send, callerSignal) {
+function boundReadTransport(send, callerSignal) {
   if (callerSignal?.aborted) return Promise.reject(readReason(callerSignal));
-  const deadline = new Deadline(BACKGROUND_TRANSPORT_MS, 'Updates are taking longer than usual.');
+  const deadline = new Deadline(BOUNDED_READ_TRANSPORT_MS, 'Updates are taking longer than usual.');
   const signal = callerSignal ? AbortSignal.any([callerSignal, deadline.signal]) : deadline.signal;
   return deadline.bound(send(signal));
 }
@@ -1755,7 +1755,8 @@ class Api {
     const read = path === '/api/view' || path === '/api/bootstrap';
     const foreground = read && options?.readClass !== 'background';
     // Existing background reads can confirm HTTP recovery if the socket alone fails.
-    const connectionManaged = path === '/api/command' || path === '/api/view' && foreground;
+    const singleRead = path === '/api/view' && options?.singleRead;
+    const connectionManaged = path === '/api/command' || path === '/api/view' && foreground && !singleRead;
     // A held receipt has a bounded read per connection. Its owner waits
     // between connections, outside that read's deadline.
     const heldReceipt = foreground && data?.name === 'operation' && options?.heldReceipt;
@@ -1784,8 +1785,9 @@ class Api {
           if (read && !foreground && options?.whileBusy && !options.whileBusy())
             throw new DOMException('The read was cancelled.', 'AbortError');
           this.rememberPeopleRead(reading);
-          return read && !foreground
-            ? boundBackgroundTransport(signal => this.attempt(path, data, { ...options, signal }, observation), signal)
+          return read && (!foreground || singleRead)
+            ? boundReadTransport(scope => this.attempt(path, data, { ...options, signal: scope }, observation),
+                signal)
             : this.attempt(path, data, options, observation);
         };
         return foreground ? foregroundRead(job, options?.signal) : job();
@@ -1835,7 +1837,7 @@ class Api {
       return answer === PEOPLE_CHECKING ? send(reading, replay) : answer;
     };
     // A background projection with its own retry timer owns busy replies too.
-    const retryBusyRead = !foreground && options?.retryBusy === false ? send
+    const retryBusyRead = singleRead || !foreground && options?.retryBusy === false ? send
       : reading => this.retryBusy(() => send(reading), options?.signal, options?.timing, {
         read: true, current: options?.whileBusy, bounded: options?.retryBusy === 'opening', observation,
       });
@@ -2042,7 +2044,7 @@ class Api {
     const opening = options?.retryBusy === 'opening';
     if (opening && whileBusy && !whileBusy()) return Promise.reject(readReason(signal));
     // Only opening reads can share a bounded retry across distinct owners.
-    const read = (timing && !observingTeam) || (whileBusy && !opening) || options?.retryBusy === false || options?.readTurn || batch || deadlineSignals.has(signal) || signal?.aborted || this.signedOut
+    const read = (timing && !observingTeam) || (whileBusy && !opening) || options?.singleRead || options?.retryBusy === false || options?.readTurn || batch || deadlineSignals.has(signal) || signal?.aborted || this.signedOut
       ? this.request('/api/view', data, options)
       : this.shareView(data, readClass, signal, openingTrigger, timing, opening ? { current: whileBusy } : null, options?.readCause, openingRetry);
     if (name === 'operation' && this.commandChecks) return read.then(answer => {
@@ -2383,6 +2385,7 @@ const cancelled = () => new DOMException('The read was cancelled.', 'AbortError'
 // Opt in only at display reads, outside transport and shell admission. Each
 // renderer retains its own cancellation even when the API shared the request.
 function displayView(api, name, args, options) {
+  if (options?.singleRead) return api.view(name, args, options);
   // During cold opening there may be no other background reads yet to
   // confirm HTTP recovery. Let the retry itself supply that confirmation.
   return displayRead(api, name, args, (retry, openingRetry) => {
@@ -3610,20 +3613,28 @@ const waiting$1 = row => row.uncovered_waiting ?? (row.wait_counts ?
 
 // The directory belongs to the signed-in session. Only the topic column
 // changes when browsing other outcomes. Never send a draft along with it.
-function mountOutcomes({ api, bootstrap, live }, signal, choose, moved, expired) {
+function mountOutcomes({ api, bootstrap, live, openingReadOptions, openingRetries }, signal, choose, moved, expired) {
   const nav = get$2('outcomes'), people = get$2('people'), toggle = get$2('show-people');
   const retry = get$2('retry-outcomes'), name = get$2('outcome-name');
   const buttons = new Map();
   const limit = Math.min(50, bootstrap.limits.page_max);
-  let rows, selected, stamp, controller, version = 0;
+  let rows, selected, stamp, controller, opening, firstPass, firstFailure, version = 0;
   let needList = false, needCounts = false, needPeople = false, members;
   const begin = () => {
-    if (!controller) controller = new AbortController();
+    if (!controller) {
+      controller = new AbortController();
+      opening = openingRetries?.(controller.signal, status => {
+        retry.hidden = !status;
+        text$4(retry, status === 'offline' ? 'You’re offline. Retry directory' :
+          'Still trying to open the directory… Retry');
+      });
+    }
     return controller.signal;
   };
-  async function read(view, args) {
-    const pending = begin();
-    const result = await api.view(view, args, { signal: pending, readClass: 'background' });
+  async function read(view, args, pending) {
+    pending.throwIfAborted();
+    const result = await api.view(view, args, { signal: pending, readClass: 'background',
+      ...(view === 'workspaces' && !rows && openingReadOptions) });
     pending.throwIfAborted();
     return checkedView(result, bootstrap.instance_id);
   }
@@ -3686,30 +3697,47 @@ function mountOutcomes({ api, bootstrap, live }, signal, choose, moved, expired)
     if (!entries.length) people.textContent = 'No people to show.';
     if (focused?.dataset.person) entries.find(link => link.dataset.person === focused.dataset.person)?.focus({ preventScroll: true });
   }
+  async function directoryPage(pending) {
+    const items = [], seen = new Set();
+    const observed = live?.outcomes;
+    let cursor, order;
+    do {
+      const page = await read('workspaces', { limit, ...(cursor && { cursor }) }, pending);
+      order = orderOf(page)?.ids;
+      for (const item of page.items) {
+        if (!item?.id || typeof item.title !== 'string' || seen.has(item.id)) throw Error('Invalid outcome.');
+        seen.add(item.id);
+        items.push(item);
+      }
+      const next = page.next_cursor;
+      if (next != null && (!page.items.length || typeof next !== 'string' || !next || next === cursor))
+        throw Error('Invalid outcome continuation.');
+      cursor = next;
+    } while (cursor);
+    return { items, order, observed };
+  }
   const load = reloader(async () => {
+    if (signal.aborted || !rows && firstFailure && opening) return;
     const current = version;
     const full = !rows || needList;
     const badges = needCounts;
     needList = needCounts = false;
+    let pass;
+    const pending = begin();
     try {
       if (full) {
-        const items = [], seen = new Set();
-        const observed = live?.outcomes;
-        let cursor, order;
-        do {
-          const page = await read('workspaces', { limit, ...(cursor && { cursor }) });
-          order = orderOf(page)?.ids;
-          for (const item of page.items) {
-            if (!item?.id || typeof item.title !== 'string' || seen.has(item.id)) throw Error('Invalid outcome.');
-            seen.add(item.id);
-            items.push(item);
+        if (!rows && opening) pass = firstPass = Promise.withResolvers();
+        const { items, order, observed } = pass ? await opening.read(async () => {
+          try {
+            return await directoryPage(pending);
+          } catch (error) {
+            // A named outcome can open from its own view during directory backoff.
+            pass.resolve();
+            throw error;
           }
-          const next = page.next_cursor;
-          if (next != null && (!page.items.length || typeof next !== 'string' || !next || next === cursor))
-            throw Error('Invalid outcome continuation.');
-          cursor = next;
-        } while (cursor);
+        }) : await directoryPage(pending);
         if (current !== version) return;
+        firstFailure = null;
         rows = arrangeItems(items, order);
         stamp = observed;
         paint();
@@ -3717,7 +3745,7 @@ function mountOutcomes({ api, bootstrap, live }, signal, choose, moved, expired)
         const updates = new Map();
         for (let i = 0; i < rows.length; i += limit) {
           const ids = rows.slice(i, i + limit).map(row => row.id);
-          const page = await read('workspace_counts', { workspace_ids: ids });
+          const page = await read('workspace_counts', { workspace_ids: ids }, pending);
           if (page.items.length !== ids.length || page.items.some(row => !ids.includes(row.id)))
             throw Error('Invalid outcome counts.');
           for (const row of page.items) updates.set(row.id, row);
@@ -3729,18 +3757,23 @@ function mountOutcomes({ api, bootstrap, live }, signal, choose, moved, expired)
       }
       if (!people.hidden && (!members || needPeople)) {
         needPeople = false;
-        const page = await read('people', {});
+        const page = await read('people', {}, pending);
         if (current !== version) return;
         members = page.items;
         showPeople();
       }
       retry.hidden = true;
     } catch (error) {
-      if (current !== version || signal.aborted || expired(error)) return;
+      if (current !== version || signal.aborted) return;
+      if (!rows) firstFailure = error;
+      if (expired(error)) return;
       needList ||= full;
       needCounts ||= badges;
       needPeople ||= !people.hidden;
+      text$4(retry, 'Directory unavailable. Retry');
       retry.hidden = false;
+    } finally {
+      pass?.resolve();
     }
   });
   function select(id) {
@@ -3761,11 +3794,15 @@ function mountOutcomes({ api, bootstrap, live }, signal, choose, moved, expired)
     toggle.setAttribute('aria-expanded', String(!people.hidden));
     if (!people.hidden) void load();
   }, { signal });
-  retry.addEventListener('click', load, { signal });
+  retry.addEventListener('click', () => {
+    if (opening?.retry()) return;
+    firstFailure = null;
+    void load();
+  }, { signal });
   function clear() {
     version++;
     controller?.abort();
-    controller = rows = members = selected = stamp = null;
+    controller = rows = members = selected = stamp = opening = firstPass = firstFailure = null;
     needList = needCounts = needPeople = false;
     retry.hidden = people.hidden = true;
     toggle.setAttribute('aria-expanded', 'false');
@@ -3775,10 +3812,16 @@ function mountOutcomes({ api, bootstrap, live }, signal, choose, moved, expired)
   signal.addEventListener('abort', clear, { once: true });
   return {
     clear, select,
-    async first() { await load(); return rows?.[0]; },
+    async first() {
+      await load();
+      if (!rows && firstFailure) throw firstFailure;
+      return rows?.[0];
+    },
     async lookup(id, fromFirst) {
-      if (!rows || needList) await load();
-      else if (!fromFirst) {
+      if (!rows || needList) {
+        const pending = load();
+        await (!rows && firstPass ? firstPass.promise : pending);
+      } else if (!fromFirst) {
         // A switch may have cancelled the only poll that saw a follow
         // change. On first discovery the list itself is already fresh.
         needCounts = true;
@@ -3957,6 +4000,145 @@ function outlineRows(tree, levels, state) {
   return items;
 }
 
+const openingTopicWords = 'Still trying to open this topic…';
+const openingOfflineWords = 'You’re offline. This topic will open when you’re back.';
+const openingTeamWords = 'Still trying to open Team…';
+const openingReadOptions = { singleRead: true, propagateOpeningErrors: true };
+const openingFailuresKey = 'clew.opening-failures';
+const delays = [250, 750, 1500, 3000, 6000, 10000];
+const reported = new Set([
+  'AUTHORITY_BUSY', 'AUTHORITY_CHANGED', 'CAPABILITIES_UNAVAILABLE', 'DATABASE_BUSY',
+  'FORBIDDEN', 'INVALID_BINDING', 'NOT_FOUND', 'ORIGIN_REFUSED', 'PAGE_DELETED',
+  'PERSON_SESSION_REQUIRED', 'REQUEST_UNCONFIRMED', 'RESOURCE_NOT_CURRENT',
+  'SERVER_BUSY', 'SESSION_REQUIRED', 'SIGN_IN_REQUIRED', 'VIEW_TOO_LARGE',
+]);
+
+function classify(error) {
+  const attempt = attemptOf(error);
+  const { code, kind } = readFailure(error);
+  const received = attempt?.status ?? error?.status;
+  const status = Number.isInteger(received) && received >= 100 && received < 600 ? received : 0;
+  if (isReadCancellation(error) || isReadCancellation(attempt?.cause)) return null;
+  const denied = ['authority', 'forbidden', 'reconnect', 'superseded'].includes(kind) ||
+    [401, 403, 404, 410].includes(status) ||
+    ['NOT_FOUND', 'PERSON_SESSION_REQUIRED', 'SIGN_IN_REQUIRED', 'VIEW_TOO_LARGE'].includes(code);
+  return {
+    code: reported.has(code) ? code : status ? 'HTTP_' + String(status) :
+      attempt?.timedOut ? 'TRANSPORT_TIMEOUT' :
+      attempt?.details === null ? 'CONNECTION_INTERRUPTED' : 'READ_FAILED',
+    temporary: !denied && Boolean(attempt || code !== 'READ_FAILED') &&
+      (kind === 'retry' || status >= 500 && status < 600),
+  };
+}
+
+function record(document, code) {
+  try {
+    const storage = document.defaultView.sessionStorage;
+    const saved = JSON.parse(storage.getItem(openingFailuresKey) ?? '[]');
+    const rows = Array.isArray(saved) ? saved.slice(-99) : [];
+    rows.push({ at_ms: Date.now(), code });
+    storage.setItem(openingFailuresKey, JSON.stringify(rows));
+  } catch { /* Opening must still work when storage is blocked or full. */ }
+}
+
+// First reads go straight through. After a failure, the tab spaces
+// retries across empty surfaces and starts none while hidden. Each
+// surface retains a single in-flight request until it answers or times out.
+function openingRetries(document, signal) {
+  const pending = new Set();
+  const win = document.defaultView;
+  const offline = () => win?.navigator?.onLine === false;
+  let timer, nextStart = 0;
+
+  function schedule() {
+    clearTimeout(timer);
+    if (signal.aborted || document.hidden || !pending.size) return;
+    const next = [...pending].reduce((first, entry) => {
+      if (!first || entry.manual && !first.manual || entry.manual === first.manual && entry.due < first.due) return entry;
+      return first;
+    }, null);
+    timer = setTimeout(() => {
+      if (signal.aborted || document.hidden || !pending.has(next)) return schedule();
+      pending.delete(next);
+      next.manual = false;
+      nextStart = Date.now() + delays[0];
+      void next.run();
+      schedule();
+    }, Math.max(0, next.due - Date.now(), nextStart - Date.now()));
+  }
+  document.addEventListener('visibilitychange', schedule, { signal });
+  win?.addEventListener?.('online', () => {
+    nextStart = 0;
+    for (const entry of pending) entry.online();
+    schedule();
+  }, { signal });
+  signal.addEventListener('abort', () => clearTimeout(timer), { once: true });
+
+  return function owner(lifetime, waiting = () => {}) {
+    let active, entry;
+    return {
+      read(work) {
+        if (active) return active;
+        let resolve, reject, failures = 0, shown = false;
+        active = new Promise((yes, no) => { resolve = yes; reject = no; });
+        const result = active;
+        function show(value) {
+          if (shown === value) return;
+          shown = value;
+          waiting(value);
+        }
+        function online() {
+          entry.due = Date.now();
+          if (shown === 'offline') show(failures > 1 ? 'retrying' : false);
+        }
+        function settle(error, value) {
+          pending.delete(entry);
+          entry = active = null;
+          lifetime.removeEventListener('abort', cancel);
+          show(false);
+          if (error) reject(error);
+          else resolve(value);
+          schedule();
+        }
+        function cancel() { settle(lifetime.reason); }
+        async function run() {
+          try {
+            lifetime.throwIfAborted();
+            const value = await work();
+            if (!lifetime.aborted) settle(null, value);
+          } catch (error) {
+            if (lifetime.aborted) return;
+            const failure = classify(error);
+            if (failure) record(document, failure.code);
+            if (!failure?.temporary) return settle(error);
+            entry.due = Date.now() + delays[Math.min(failures++, delays.length - 1)];
+            pending.add(entry);
+            if (offline()) show('offline');
+            else if (failures > 1) show('retrying');
+            schedule();
+          }
+        }
+        entry = { due: 0, manual: false, run, online };
+        if (lifetime.aborted) cancel();
+        else {
+          lifetime.addEventListener('abort', cancel, { once: true });
+          void run();
+        }
+        return result;
+      },
+      retry() {
+        if (!active) return false;
+        if (pending.has(entry)) {
+          entry.due = Date.now();
+          entry.manual = true;
+          schedule();
+        }
+        return active;
+      },
+    };
+  };
+}
+
 // One projection for the authenticated reader's current outcome. Visits can
 // come and go while a check is in flight. Manual page reads can interrupt
 // a passive check without advancing either of its cursors.
@@ -4014,7 +4196,7 @@ function patch(snapshot, answer, keys) {
   return changed.size ? { ...snapshot, levels } : snapshot;
 }
 
-function topicList({ api, refreshes = refreshQueue(api), bootstrap, paint, failed, busy, changes, selected, first, lookup,
+function topicList({ api, refreshes = refreshQueue(api), bootstrap, paint, failed, busy, changes, selected, first, lookup, openingRetries,
   folders = folderState(bootstrap, () => window.sessionStorage) }) {
   const limit = Math.min(30, bootstrap.limits.page_max);
   // Keep only recently visited outcomes in this session. Revalidate both
@@ -4022,7 +4204,7 @@ function topicList({ api, refreshes = refreshQueue(api), bootstrap, paint, faile
   const recent = new Map();
   let current;
   function start(workspace, returning) {
-    let pass, reload, behind = false, warning = null;
+    let pass, reload, blank, stopped = false, behind = false, warning = null;
     const lifetime = new AbortController(), loading = new Map(), missed = new Map();
     const owner = refreshes.owner(lifetime.signal, error => {
       warning = error;
@@ -4081,8 +4263,8 @@ function topicList({ api, refreshes = refreshQueue(api), bootstrap, paint, faile
     }
     async function initial(read, signal) {
       // Once painted, keep one outstanding turn for this list even
-      // when a projection needs rebuilding. Keep first load parallel.
-      const [{ title, conversation }, loaded] = painted ? [await info(read, signal), await roots(read)] :
+      // when a projection needs rebuilding. Serialize opening retries so a failed pass leaves no pending read.
+      const [{ title, conversation }, loaded] = painted || openingRetries ? [await info(read, signal), await roots(read)] :
         await Promise.all([info(read, signal), roots(read)]);
       if (conversation) loaded.levels.get(null).rows.set(conversation.id, conversation);
       // The tab may have failed to persist an expanded folder. Recover
@@ -4205,37 +4387,51 @@ function topicList({ api, refreshes = refreshQueue(api), bootstrap, paint, faile
       }
       paint(items, snapshot.title, !!snapshot.levels.get(null).next);
     }
-    const reader = options => async (name, args) => {
+    const reader = (options, cursorError) => async (name, args) => {
       options.signal.throwIfAborted();
-      const answer = await api.view(name, args, options);
-      options.signal.throwIfAborted();
-      return checkedView(answer, bootstrap.instance_id);
+      try {
+        const answer = await api.view(name, args, options);
+        options.signal.throwIfAborted();
+        return checkedView(answer, bootstrap.instance_id);
+      } catch (error) {
+        if (args.cursor || args.windows?.some(window => window.cursor)) cursorError?.(error);
+        throw error;
+      }
     };
     function replace() {
       pass?.abort();
       pass = new AbortController();
       const { signal } = pass;
       const background = owner.forPass(signal);
+      const opening = blank = painted ? null : openingRetries?.(signal);
       reload = reloader(async () => {
-        if (signal.aborted) return;
+        if (signal.aborted || stopped) return;
         behind = true;
-        const read = reader(painted ? background : { signal, readClass: 'background' });
-        let exhausted = false;
-        busy(true, !!warning || !!missed.size);
-        try {
+        const load = async () => {
+          let cursorFailure;
+          const read = reader(painted ? background : { signal, readClass: 'background',
+            ...(opening && openingReadOptions) }, error => { cursorFailure = error; });
           try { await update(read, signal); }
           catch (error) {
-            if (signal.aborted || !['RESYNC_REQUIRED', 'VIEW_TOO_LARGE'].includes(readFailure(error).code)) throw error;
+            if (signal.aborted || error !== cursorFailure ||
+                !['RESYNC_REQUIRED', 'VIEW_TOO_LARGE'].includes(readFailure(error).code)) throw error;
             checkpoints = null;
             await update(read, signal);
           }
+        };
+        let exhausted = false;
+        busy(true, !!warning || !!missed.size);
+        try {
+          if (!painted && opening) await opening.read(load);
+          else await load();
           if (!signal.aborted) {
             behind = false;
             warning = null;
             failed(null);
           }
         } catch (error) {
-          exhausted = !painted && isBusy(error);
+          if (!painted && opening) stopped = true;
+          else exhausted = !painted && isBusy(error);
           if (!signal.aborted) failed(error);
         } finally {
           if (!signal.aborted) {
@@ -4320,7 +4516,13 @@ function topicList({ api, refreshes = refreshQueue(api), bootstrap, paint, faile
         lifetime.abort();
         for (const { controller } of loading.values()) controller.abort();
       }, refresh, get id() { return workspace; },
-      retry: () => missed.size ? Promise.all([...missed.values()].map(press)) : refreshes.retry(pass.signal) || refresh(),
+      retryOpening: () => blank?.retry(),
+      retry() {
+        if (blank?.retry()) return;
+        if (stopped) failed(null);
+        stopped = false;
+        return missed.size ? Promise.all([...missed.values()].map(press)) : refreshes.retry(pass.signal) || refresh();
+      },
       loaded: id => snapshot?.levels.get(id ?? null)?.loaded,
       get names() { return painted ? snapshot.names : null; },
       ancestors,
@@ -4380,6 +4582,7 @@ function topicList({ api, refreshes = refreshQueue(api), bootstrap, paint, faile
     loaded: id => current?.loaded(id),
     refresh: () => current?.refresh(),
     retry: () => current?.retry(),
+    retryOpening: () => current?.retryOpening(),
     more: (id = null) => current?.more(id),
     toggle: id => current?.toggle(id),
     get id() { return current?.id; },
@@ -4677,6 +4880,11 @@ function mountOutline(session, signal, openTopic, expired, listFailed) {
       if (link && !pointing && !rail.contains(document.activeElement) && document.activeElement !== more)
         link.scrollIntoView({ block: 'nearest' });
     }
+    if (id && link && !get$1('clew').dataset.topic) {
+      const name = link.firstChild.textContent;
+      text$3(get$1('topic-title'), name);
+      document.title = name + ' · Clew';
+    }
     join(link);
   }
   function order(items) {
@@ -4845,11 +5053,6 @@ function mountOutline(session, signal, openTopic, expired, listFailed) {
         reading = summary;
         return showRail(summary, returning);
       }
-      if (selected) {
-        const name = selected.firstChild.textContent;
-        text$3(get$1('topic-title'), name);
-        document.title = name + ' · Clew';
-      }
       if (!id) {
         get$1('messages').removeAttribute('aria-busy');
         text$3(get$1('reader-status'), links.size ? 'Choose a topic.' : '');
@@ -4882,11 +5085,12 @@ function mountOutline(session, signal, openTopic, expired, listFailed) {
       }
     },
     show(id, returning) {
+      if (!id) return list.show();
       reading = id;
       if (list.id === id) breadcrumb();
       return showRail(id, returning);
     },
-    refresh: list.refresh,
+    refresh: list.refresh, retryOpening: list.retryOpening,
   };
 }
 
@@ -10075,8 +10279,22 @@ class Uploads {
 
 // Publishing the selected files changes attachments and the draft version.
 // Only allow that change, and only for the exact selections present at Send.
-[...WRITING_FIELDS, 'wiki_subject', 'pencil_destination']
+const imageSendFields = [...WRITING_FIELDS, 'wiki_subject', 'pencil_destination']
   .filter(field => field !== 'attachments' && field !== 'caret');
+async function imagesReadyForSend(editor, work) {
+  const cycle = editor.clientCycleId;
+  const writing = draft => JSON.stringify(imageSendFields.map(field => draft[field]));
+  // On an empty reply, Editor.edit takes the displayed offer when the first
+  // attachment arrives. Compare against that recipient and intent at Send.
+  const { draft, offeredAddressees, addressingOffer } = editor;
+  const before = writing(offeredAddressees.length
+    ? { ...draft, ...offeredAddressing(draft, offeredAddressees, addressingOffer) } : draft);
+  const results = await Promise.allSettled(work.tasks);
+  const selections = currentImages(editor);
+  return results.every(result => result.status === 'fulfilled') && work.unchanged?.() !== false && !imageBarrier(editor) &&
+    editor.clientCycleId === cycle && writing(editor.draft) === before &&
+    selections.length === work.selections.length && selections.every((entry, index) => entry === work.selections[index]);
+}
 
 function pasteImages(event, attach) {
   // WebKit can include a string representation alongside the actual image file.
@@ -11823,11 +12041,24 @@ function unusable(error) {
 // asking for content. The next Live or polling pass replays from here,
 // including private deliveries between the feed read and its arrival.
 async function ordinaryOpening(api, bootstrap, topicId, options) {
-  const read = async (name, args) => checkedView(await api.view(name, args, options), bootstrap.instance_id);
-  const baseline = async scope => scopedChangesPage(await read('changes', { scope, limit: 50 }), bootstrap, scope);
-  const [topic, actor] = await Promise.all([
+  const read = async (name, args, readOptions = options) =>
+    checkedView(await api.view(name, args, readOptions), bootstrap.instance_id);
+  const baselines = new AbortController();
+  const baselineOptions = { ...options, signal: AbortSignal.any([options.signal, baselines.signal]) };
+  const baseline = async scope =>
+    scopedChangesPage(await read('changes', { scope, limit: 50 }, baselineOptions), bootstrap, scope);
+  const windows = [
     baseline({ kind: 'topic', id: topicId }), baseline({ kind: 'actor', id: bootstrap.actor }),
-  ]);
+  ];
+  let topic, actor;
+  try {
+    [topic, actor] = await Promise.all(windows);
+  } catch (error) {
+    // Retire the sibling before a retry starts another pair of windows.
+    baselines.abort();
+    await Promise.allSettled(windows);
+    throw error;
+  }
   options.signal.throwIfAborted();
   const header = await read('topic', { topic_id: topicId });
   if (header.topic?.id !== topicId || !['topic', 'conversation'].includes(header.topic.kind) ||
@@ -11933,7 +12164,7 @@ function followOpening(api, bootstrap, live, topicId, options, pinsChanged, pinn
 // Each save or Retry starts a new set of reads for this visit. Keep the
 // last confirmed snapshot, but retire the old reads and their queued pass.
 function reader({ api, bootstrap, live, topicId, messageId, selection, signal: visit,
-  changed, prepare, preview, pinsChanged, pinnedSource, refreshes = refreshQueue(api), warn, confirmed, read = readTopicOpening }) {
+  changed, prepare, preview, pinsChanged, pinnedSource, refreshes = refreshQueue(api), warn, confirmed, openingRetries, waiting, read = readTopicOpening }) {
   let state;
   async function update(owner, direct, timing) {
     const { signal, passiveOwner } = owner;
@@ -11942,7 +12173,8 @@ function reader({ api, bootstrap, live, topicId, messageId, selection, signal: v
     owner.recovering = false;
     const initial = !state;
     const account = api?.peopleCheckVersion;
-    const options = initial || direct ? { signal, readClass: 'foreground' } : passiveOwner.options;
+    const options = initial || direct ? { signal, readClass: 'foreground',
+      ...(initial && openingRetries && openingReadOptions) } : passiveOwner.options;
     if (timing) options.timing = timing;
     if (state && !direct) {
       const follow = followOpening(api, bootstrap, live, topicId, options, pinsChanged, pinnedSource);
@@ -11956,7 +12188,7 @@ function reader({ api, bootstrap, live, topicId, messageId, selection, signal: v
     let opening, views;
     try {
       opening = await read(api, bootstrap, topicId, { ...options, propagateOpeningErrors: true,
-        ...(initial || direct ? { retryBusy: 'opening', whileBusy: () => !signal.aborted } : {}),
+        ...(!options.singleRead && (initial || direct) ? { retryBusy: 'opening', whileBusy: () => !signal.aborted } : {}),
       }, undefined, messageId);
     } catch (error) {
       if (!unusable(error)) throw error;
@@ -12037,22 +12269,29 @@ function reader({ api, bootstrap, live, topicId, messageId, selection, signal: v
   function start() {
     const controller = new AbortController();
     const signal = AbortSignal.any([visit, controller.signal]);
-    const owner = { controller, signal, passiveOwner: refreshes.owner(signal, warn) };
+    const owner = { controller, signal, passiveOwner: refreshes.owner(signal, warn), opening: openingRetries?.(signal, waiting) };
+    owner.load = (direct, timing) => {
+      if (owner.refusal) throw owner.refusal;
+      if (state || !owner.opening) return load(owner, direct, timing);
+      return owner.opening.read(() => load(owner, direct, timing));
+    };
     owner.passive = reloader(async () => {
       // A later arrival follows the new opening's checkpoints. The person
       // waiting for their receipt never waits for that background pass.
       if (owner.direct) await owner.direct.catch(() => {});
-      if (!signal.aborted) await load(owner, false);
+      if (!signal.aborted) await owner.load(false);
     });
     return owner;
   }
   let current = start();
   const refresh = () => current.passive();
   refresh.foreground = timing => {
+    const pending = !state && current.opening?.retry();
+    if (pending) return pending;
     current.controller.abort();
     current = start();
     timingCall(timing, 'watch', current.signal);
-    current.direct = load(current, true, timing);
+    current.direct = current.load(true, timing);
     return current.direct;
   };
   return refresh;
@@ -16039,6 +16278,7 @@ function readingPlace(host, bootstrap, topic, signal, incoming) {
   const resume = saved?.scope === scope && typeof saved.id === 'string' && Number.isFinite(saved.top) ? saved : null;
   const bottom = doc.getElementById('reading-space'), adjust = doc.getElementById('reading-adjust');
   const cover = doc.getElementById('thread-cover'), held = doc.getElementById('held');
+  const page = doc.getElementById('clew');
   const questions = doc.getElementById('thread-asks'), home = doc.getElementById('cover-home');
   let anchor, timer, queued, restoredY, restoring = false;
   // When reading a cover, save the page offset instead of making the
@@ -16132,7 +16372,8 @@ function readingPlace(host, bootstrap, topic, signal, incoming) {
     });
   }
   const resize = new win.ResizeObserver(() => {
-    if (queued || !anchor || signal.aborted) return;
+    // Changing the title editor's height must not scroll the field under a held header.
+    if (queued || !anchor || signal.aborted || page?.hasAttribute('data-thread-renaming')) return;
     const words = row(anchor.id);
     if (words && Math.abs(words.getBoundingClientRect().top - anchor.top) > .01) restore(anchor);
   });
@@ -16164,7 +16405,7 @@ function readingPlace(host, bootstrap, topic, signal, incoming) {
     },
     paint(render, initial = false, target = null, pin = undefined) {
       const draft = initial ? null : writing();
-      const place = initial ? resume : pin === undefined ? visible() : pin;
+      const place = initial ? resume : pin === undefined && !page?.hasAttribute('data-thread-renaming') ? visible() : pin;
       restoring = true;
       try {
         const result = render();
@@ -19168,6 +19409,12 @@ function mountMenus(page, signal, session, actions) {
     }, { intended: { id } });
   }, { signal });
   const narrow = win.matchMedia('(max-width: 760px)');
+  page.addEventListener('dblclick', event => {
+    if (narrow.matches || event.button || event.metaKey || event.ctrlKey || event.altKey ||
+        event.shiftKey || !event.target.closest('#thread-title')) return;
+    open(event, 'rename');
+    if (event.defaultPrevented) doc.getSelection()?.removeAllRanges();
+  }, { signal });
   let hold, held;
   function cancelHold() {
     if (hold) win.clearTimeout(hold.timer);
@@ -19245,6 +19492,12 @@ function mountMenus(page, signal, session, actions) {
   if (ready) start();
   return {
     start, dismiss,
+    rename(id) {
+      if (live) return live.rename(id);
+      request(doc.getElementById('thread-title'), () => {
+        if (selected() === id) live.rename(id);
+      }, { intended: { id } });
+    },
     resume(piece, row) {
       const target = piece.rail || piece.thread ? [...doc.querySelectorAll(rails)].find(node =>
         piece.rail ? node.id === piece.rail : node.dataset.threadId === piece.thread) : row;
@@ -20648,6 +20901,105 @@ function mountMentions(field, options, target) {
   return picker;
 }
 
+const stopped = 'Not sent. Press Send when you’re ready.';
+
+// Only an active upload can relax the ordinary Send guard. A refused paste,
+// a lost receipt or an unsupported picture still requires a decision.
+function pictureWork(uploads) {
+  if (!uploads.adding.size && !uploads.running.size) return null;
+  const work = uploads.selectionWork();
+  return work && work.selections.every(e => e.association || imageTypes.has(e.file?.type)) ? work : null;
+}
+
+// One queue per mounted writer. Never save a request to send in the journal.
+// The first association can apply an offered address on a picture-only draft.
+// As in Reader, subtract just those edits so even an edit followed by Undo counts.
+function queuedSend({ editor, uploads, signal, view, changed, mentions }) {
+  const version = () => editor.localVersion - editor.draft.attachments.length;
+  let request, message = '';
+  function finish(reason) {
+    clearTimeout(request.timer);
+    request = null;
+    message = reason;
+  }
+  function cancel() {
+    mentions?.cancelSubmit();
+    if (request) finish(stopped);
+  }
+  signal.addEventListener('abort', cancel, { once: true });
+
+  function observe() {
+    if (!request) return;
+    const { work } = request;
+    if (!request.view || view() !== request.view || version() !== request.version || !work.unchanged()) return cancel();
+    // A failed transfer can resolve normally. Stop as soon as one is
+    // stranded, even while a different picture or name is still pending.
+    if (work.selections.some(e => !e.association &&
+        !uploads.adding.has(e.selection_id) && !uploads.running.has(e.selection_id))) {
+      mentions?.cancelSubmit();
+      finish(''); // The affected picture carries its own recovery controls.
+    }
+  }
+  async function submit(send, cancelled) {
+    if (request || signal.aborted) return;
+    message = '';
+    const work = pictureWork(uploads);
+    if (!work) return mentions ? mentions.whenChecked(send, () => editor.localVersion, cancelled) : send();
+    const entry = request = { work, version: version(), view: view() };
+    entry.timer = setTimeout(() => {
+      if (request !== entry || !uploads.pending()) return;
+      message = work.selections.length === 1 ? 'Sends when your picture is ready' : 'Sends when your pictures are ready';
+      changed();
+    }, 1000);
+    changed();
+    const images = imagesReadyForSend(editor, work).then(ready => {
+      if (request === entry) {
+        message = '';
+        if (!ready) cancel();
+        changed();
+      }
+      return ready;
+    });
+    const [ready, addressed] = await Promise.all([images, mentions ? mentions.whenChecked(() => true, version, cancelled) : true]);
+    if (request !== entry) return;
+    observe();
+    if (request !== entry) return;
+    if (!ready || !addressed || uploads.pending()) {
+      cancel();
+      changed();
+      return;
+    }
+    finish('');
+    return send();
+  }
+  return { cancel, observe, submit, get waiting() { return Boolean(request); }, get message() { return message; } };
+}
+
+function uncertain(entry) {
+  return ['begin-unknown', 'publish-unknown'].includes(entry.attempts[entry.choice]?.phase);
+}
+
+// The shared checker can set retry_allowed after finding the begin
+// receipt. A recorded refusal is final even if that flag is set.
+function refused(attempt) {
+  return [attempt?.begin_response, attempt?.publish_response].some(
+    receipt => receipt?.recorded === true && receipt.status !== 'committed');
+}
+
+// A lost response may already be a successful publication. Look it up first.
+// A reload only checks. Only an explicit retry may continue the same operation.
+async function recoverPicture(uploads, entry, retry) {
+  const id = entry.selection_id;
+  const attempt = entry.attempts[entry.choice];
+  if (uncertain(entry) && (!retry || !attempt.retry_allowed)) await uploads.check(id);
+  if (!retry || !uploads.selected(entry) || entry.ready_descriptor || refused(attempt)) return;
+  if (entry.bytes_state === 'memory-only' || attempt?.retry_allowed ||
+      ['captured', 'prepared', 'begun'].includes(attempt?.phase) ||
+      attempt?.phase === 'refused' && (attempt.publish_response ?? attempt.begin_response)?.recorded === false) {
+    await uploads.retry(id);
+  }
+}
+
 function replyContext(bootstrap, topicId, target) {
   if (target && (target.topic_id !== topicId || !target.id || !target.author_id || target.whisper || target.withheld || target.removal)) {
     throw Error('Choose an available public message to reply.');
@@ -21306,7 +21658,7 @@ async function mountReply(host, options) {
     const [row] = await journal.current(editor.key, [id]);
     if (signal.aborted) return;
     const picture = row?.id === id && (row.uploadPresent || row.snapshot?.uploadState?.entries?.some(e => e.selected));
-    heldWarning = (picture ? "The picture wasn't restored." : 'This draft is still open.') +
+    heldWarning = (picture ? "The picture wasn’t restored." : 'This draft is still open.') +
       ' Close the other copy and reload.';
   }
   const missingPictures = new Set();
@@ -21336,6 +21688,12 @@ async function mountReply(host, options) {
   if (host.classList.contains('for-you-write')) field.id = 'for-you-writing-body';
   const mentions = mountMentions(field, options, target);
   const recipients = find('.reply-to strong');
+  const shortcut = send.querySelector('span');
+  const queue = queuedSend({ editor, uploads, signal, changed, mentions,
+    // Reader can borrow the same reply box and return it to the thread.
+    view: () => field.isConnected && host.hasAttribute('data-writing') && !field.readOnly && !composing &&
+      !host.closest('[hidden], dialog:not([open])') && host.parentElement,
+  });
   const drafts = draftNotice(session, options, find, changed, failed, schedule);
   if (newThread) {
     field.rows = 3;
@@ -21359,6 +21717,19 @@ async function mountReply(host, options) {
     fileState = undefined;
     changed();
   });
+  const checking = new Set();
+  async function recover(entry, retry) {
+    if (checking.has(entry.selection_id)) return;
+    checking.add(entry.selection_id);
+    changed();
+    try { await recoverPicture(uploads, entry, retry); }
+    catch (error) { failed(error); }
+    finally {
+      checking.delete(entry.selection_id);
+      changed();
+      if (!signal.aborted && editor.dirty) schedule();
+    }
+  }
   let fileState;
   function showFiles() {
     // Preparing a send moves the selections out of the draft. Only show
@@ -21370,6 +21741,21 @@ async function mountReply(host, options) {
       return { id: entry?.selection_id ?? ref.id, file: !entry, text: name + ' · Attached',
         submission, ref, view: submission.id, actions: [] };
     }) : imageChoices(uploads, !field.readOnly);
+    for (const row of rows) {
+      if (row.rejected || row.submission || row.file) continue;
+      const entry = uploads.find(row.id), attempt = entry.attempts[entry.choice];
+      if (checking.has(row.id) && !uploads.running.has(row.id)) {
+        row.text = entry.file.name + ' · Checking the picture…';
+        row.actions = row.actions.filter(action => action.method === 'remove');
+      } else if (row.needsAttention && !entry.ready_descriptor && attempt?.role === 'image' &&
+          !entry.local_error && attempt.phase !== 'authority-blocked' &&
+          !refused(attempt)) {
+        row.text = entry.file.name + ' · Couldn’t upload your picture.';
+        row.actions = [{ method: 'recover', label: 'Try again' }, { method: 'remove', label: 'Remove' }];
+      } else if (refused(attempt)) {
+        row.actions = row.actions.filter(action => action.method !== 'retry');
+      }
+    }
     const next = JSON.stringify(rows.map(row => [row.id, row.view, row.text, row.actions]));
     if (next === fileState) return;
     fileState = next;
@@ -21400,9 +21786,10 @@ async function mountReply(host, options) {
         button.setAttribute('aria-label', label + ' ' + name);
         button.onclick = async () => {
           if (signal.aborted || field.readOnly || !button.isConnected) return;
-          mentions.cancelSubmit();
+          queue.cancel();
           button.disabled = true;
           notice = '';
+          if (method === 'recover') return recover(uploads.find(id), true);
           try { await uploads[method](id); }
           catch (error) { failed(error); }
           finally { button.disabled = field.readOnly; changed(); }
@@ -21419,7 +21806,18 @@ async function mountReply(host, options) {
   function changed() {
     if (signal.aborted) return;
     const pending = pendingReply(editor), locked = Boolean(heldWarning || busy || pending || editor.sendConflict || session.recovery);
-    const disabled = locked || composing || !written(editor.draft) || Boolean(uploads.pending());
+    if (locked || composing) queue.cancel();
+    else queue.observe();
+    const disabled = locked || composing || (!written(editor.draft) || uploads.pending()) && !pictureWork(uploads);
+    if (queue.waiting !== send.hasAttribute('aria-busy')) {
+      if (queue.waiting) {
+        send.setAttribute('aria-busy', 'true');
+        send.replaceChildren('Sending…');
+      } else {
+        send.removeAttribute('aria-busy');
+        send.replaceChildren('Send', shortcut);
+      }
+    }
     const waiting = busy && options.api.peopleChecking;
     const hideCheck = !waiting && (busy || !pending || Boolean(session.recovery));
     check.disabled = busy;
@@ -21436,9 +21834,10 @@ async function mountReply(host, options) {
       editor.journalError ? 'Couldn’t keep this draft on this device. Keep this page open.' :
       busy && waitingForTab ? 'Waiting for another tab to finish sending.' :
       busy ? 'Sending…' : pending ? 'Send unconfirmed. Check before trying again.' :
-      session.unsettledSave()?.error ? 'Draft saved on this device only.' : notice;
-    const restoreWarning = missingPictures.size && uploads.current().some(e => missingPictures.has(e.selection_id) && !e.ready_descriptor)
-        ? "The picture wasn't restored. Remove it and paste it again." : '';
+      queue.message || (session.unsettledSave()?.error ? 'Draft saved on this device only.' : notice);
+    const restoreWarning = missingPictures.size && uploads.current().some(e =>
+      missingPictures.has(e.selection_id) && !checking.has(e.selection_id) && !e.ready_descriptor)
+        ? "The picture wasn’t restored. Remove it and paste it again." : '';
     text(status, [pasteWarning, heldWarning, restoreWarning, message].filter(Boolean).join(' '));
     if (editor.uploadState || editor.rejectedPaste || files.childElementCount) showFiles();
   }
@@ -21461,17 +21860,18 @@ async function mountReply(host, options) {
     await submit();
   }
   function submit() {
-    if (busy || composing || signal.aborted || mentions.waiting) return;
+    if (busy || composing || signal.aborted || queue.waiting || mentions.waiting) return;
     const prior = pendingReply(editor);
-    if (!prior && send.disabled) return;
-    // Include only the remaining roster wait. Checking an existing
-    // submission must not create a second timing for the same Send.
-    const checked = timing => mentions.whenChecked(() => sendDraft(prior, timing),
-      () => editor.localVersion, () => timingCall(timing, 'finish', 'incomplete', 'cancelled'));
-    return prior ? checked() : timeSend(options.sendClock, signal, checked);
+    if (prior) return mentions.whenChecked(() => sendDraft(prior), () => editor.localVersion);
+    if (send.disabled) return;
+    notice = '';
+    // Keep one timing for the original press across both pending checks.
+    return timeSend(options.sendClock, signal, timing => queue.submit(
+      () => sendDraft(prior, timing), () => timingCall(timing, 'finish', 'incomplete', 'cancelled')));
   }
   async function sendDraft(prior, timing) {
-    if (busy || composing || signal.aborted || pendingReply(editor) !== prior || (!prior && send.disabled)) return;
+    if (busy || composing || signal.aborted || pendingReply(editor) !== prior ||
+        !prior && (send.disabled || uploads.pending() || !written(editor.draft))) return;
     busy = true;
     cancelSave();
     changed();
@@ -21504,8 +21904,13 @@ async function mountReply(host, options) {
     else delete host.dataset.replyTarget;
     selection.id = open ? target?.id : null;
   }
+  function cancelSend() {
+    const waiting = queue.waiting;
+    queue.cancel();
+    if (waiting) changed();
+  }
   function close() {
-    mentions.cancelSubmit();
+    cancelSend();
     if (options.close) return void options.close();
     if (newThread) return newThread.close();
     setWriting(false);
@@ -21574,14 +21979,15 @@ async function mountReply(host, options) {
       if (!send.disabled) void submit();
     }
   });
-  add.onclick = () => { mentions.cancelSubmit(); picker.click(); };
+  add.onclick = () => { cancelSend(); picker.click(); };
   field.addEventListener('paste', event => {
     if (signal.aborted) return;
     const images = pasteImages(event, files => files);
     // Keep native text paste, including whitespace. WebKit can offer both
     // a picture and its string representation in a single event.
     if (!images && event.clipboardData?.getData?.('text/plain')) return;
-    const warning = "The picture wasn't added.";
+    cancelSend();
+    const warning = 'The picture wasn’t added.';
     if (field.readOnly) {
       pasteWarning = warning;
       changed();
@@ -21596,7 +22002,6 @@ async function mountReply(host, options) {
     }
     if (!images) return;
     selection.remember(target?.id);
-    if (images.length) mentions.cancelSubmit();
     for (const image of images) {
       if (image) void uploads.add(namedPastedImage(image), { pasted: true }).catch(failed);
     }
@@ -21605,12 +22010,16 @@ async function mountReply(host, options) {
     const file = picker.files[0];
     picker.value = '';
     if (!signal.aborted && file && !add.disabled) {
-      mentions.cancelSubmit();
+      cancelSend();
       selection.remember(target?.id);
       void uploads.add(file, { fromFilePicker: true }).catch(failed);
     }
   };
   find('[data-close]').onclick = close;
+  // A pointer press must not dismiss a phone keyboard during the wait.
+  send.onmousedown = event => {
+    if (document.activeElement === field && (queue.waiting || pictureWork(uploads))) event.preventDefault();
+  };
   send.onclick = event => {
     // Return the caret as the user clicks. A late receipt must never
     // steal it back from a different field or a newly opened dialog.
@@ -21637,12 +22046,18 @@ async function mountReply(host, options) {
   if (newThread || options.retrying) field.focus({ preventScroll: !newThread });
   if (readingY !== null && scrollY !== readingY) window.scrollTo(0, readingY);
   if (editor.dirty || session.unsettledSave()) schedule();
+  if (!field.readOnly) {
+    for (const entry of uploads.current()) {
+      if (uncertain(entry) && uploads.selected(entry) && uploads.pinned(entry)) void recover(entry, false);
+    }
+  }
   if (editor.draft.attachments.length) void uploads.validateRetained({ signal }).then(changed, failed);
 
   // The journal can replace queued typing while this visit owns the
   // editor. Before retiring it, put a strict write after the last edit.
   // Navigation never waits for the network or the autosave delay.
   async function keepReply() {
+    cancelSend();
     if (heldWarning) return !signal.aborted;
     try {
       if (keepingFile()) {
@@ -22587,7 +23002,7 @@ function expired() {
 }
 
 history.scrollRestoration = 'manual';
-async function open(timing, write, replyTo, searchTarget, transfer, closed, sent) {
+async function open(timing, write, replyTo, searchTarget, transfer, closed, sent, renameTo) {
   if (life.signal.aborted) return;
   leave();
   const { api, bootstrap } = session;
@@ -22639,6 +23054,7 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed, sent
     if (topicId && !page.dataset.topic && !session.windowView && !api.signedOut &&
         readFailure(error).code === 'VIEW_TOO_LARGE') outline.show();
   };
+  let place;
   const threadRows = new WeakMap();
   const menus = mountMenus(page, signal, session, { threadRows, topicPlace: outline.topicPlace,
     async keepDraft() {
@@ -22650,6 +23066,11 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed, sent
     reply: id => navigate(new URL('/clew/?' + new URLSearchParams({ topic: topicId, message: id }),
       location.href).href + (session.windowView ? location.hash : ''), { replyTo: id }),
     refresh, list: outline.refresh, life: life.signal, navigate, closed, room: () => room,
+    renamePlace() {
+      const inset = get('held').firstElementChild.getBoundingClientRect().bottom;
+      const anchor = place?.visible(inset);
+      if (anchor) return draw => place.paint(draw, false, null, anchor);
+    },
   });
   dismissMenus = menus.dismiss;
   outline.bindMenus(menus, signal);
@@ -22674,7 +23095,7 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed, sent
     reload = () => loading ??= start().catch(failed).finally(() => { loading = null; });
     return reload();
   }
-  const place = readingPlace(messages, bootstrap, topicId, signal, transfer?.place);
+  place = readingPlace(messages, bootstrap, topicId, signal, transfer?.place);
   rememberPlace = place.remember;
   const selection = replyTarget(bootstrap, topicId, returning && place.replyId || messageId || place.replyId);
   if (topicOnly) selection.id = null;
@@ -22704,7 +23125,13 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed, sent
   const read = reader({ prepare: paging.prepare, api, bootstrap, live: session.live, topicId, messageId,
     pinnedSource: item => pins?.watches(item),
     pinsChanged: session.windowView ? null : hits => pins?.refresh(hits),
-    selection, signal, changed, refreshes: session.refreshes, warn: notice.failed, confirmed, preview(views, opening) {
+    selection, signal, changed, refreshes: session.refreshes, warn: notice.failed, confirmed, openingRetries: session.openingRetries,
+    waiting(value) {
+      if (signal.aborted) return;
+      notice.opening(value);
+      if (value) void outline.show();
+    },
+    preview(views, opening) {
       if (!page.hidden && !page.hasAttribute('data-new-thread')) paging.preview(views, opening);
     } });
   function changed(update) {
@@ -22768,6 +23195,7 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed, sent
       // each make the other inert, leaving the reading column blank.
       if (!history.state?.clewSettings) restoreTab();
       if (closed?.result || session.windowView) menus.start();
+      if (renameTo && thread?.id === renameTo) menus.rename(renameTo);
       const restore = returning && (!returning.thread || returning.thread === thread?.id);
       if (!session.windowView) outline.show(views.topic.workspace_id, restore ? sidebar : null);
       if (restore && !sidebar) {
@@ -22867,7 +23295,7 @@ function refresh(direct = false, sent) {
   void teamCards?.update();
   return reload?.(direct === true, sent);
 }
-async function navigate(href, { write = false, previous, replyTo, searchTarget, transfer, departed, closed, sent } = {}) {
+async function navigate(href, { write = false, previous, replyTo, searchTarget, transfer, departed, closed, sent, renameTo } = {}) {
   const hasTopic = new URL(href ?? location.href).searchParams.get('topic');
   const timing = cold ?? (hasTopic ? new ClewOpening('switch', visibility) : null);
   cold = null;
@@ -22896,7 +23324,7 @@ async function navigate(href, { write = false, previous, replyTo, searchTarget, 
   }
   if (href && new URL(href).pathname === '/') return location.assign(href);
   if (href) history.pushState(closed ? { clewTopic: hasTopic } : null, '', href);
-  void open(timing, write, replyTo, searchTarget, transfer, closed, sent).catch(error => {
+  void open(timing, write, replyTo, searchTarget, transfer, closed, sent, renameTo).catch(error => {
     timingCall(sent?.timing, 'finish', 'incomplete', 'retired');
     if (error?.name !== 'AbortError') expired();
   });
@@ -22911,10 +23339,10 @@ window.addEventListener('pageshow', event => { if (event.persisted) location.rel
 // the layout viewport. Only watch the geometry while there is a note.
 function connectionNote(note) {
   let tooLarge = false;
-  const failure = () => page.dataset.summary ? 'Couldn’t refresh this summary.' :
+  const failure = () => opening === 'offline' ? openingOfflineWords : opening ? openingTopicWords : page.dataset.summary ? 'Couldn’t refresh this summary.' :
     tooLarge ? 'This topic is too large to open. Choose another topic, or retry.' : 'Couldn’t refresh this topic.';
   const topics = get('topics-failure');
-  let watch, showing, waiting = false, topicFailed = false, listFailed = false;
+  let watch, showing, waiting = false, opening = false, topicFailed = false, listFailed = false;
   function place() {
     const viewport = window.visualViewport;
     const top = viewport?.offsetTop ?? 0;
@@ -22943,11 +23371,13 @@ function connectionNote(note) {
   function render(floating = Boolean(messages.querySelector('.message-card'))) {
     // The reader's Retry refreshes both reads. The list's own button only
     // retries the list. Leave the active control in place on repeated errors.
-    const button = topicFailed ? retry : listFailed ? topics : null;
-    const next = waiting ? 'reconnecting' : floating ? button : null;
-    retry.hidden = !topicFailed || (floating && waiting);
-    topics.hidden = !listFailed || (floating && (waiting || topicFailed));
-    if (!floating && topicFailed) status.textContent = failure();
+    const showRetry = opening || topicFailed;
+    const button = showRetry ? retry : listFailed ? topics : null;
+    const reconnect = waiting && opening !== 'offline';
+    const next = reconnect ? 'reconnecting' : floating ? button : null;
+    retry.hidden = !showRetry || (floating && reconnect);
+    topics.hidden = !listFailed || (floating && (reconnect || showRetry));
+    if (!floating && showRetry) status.textContent = failure();
     if (showing === next) {
       if (next === retry) note.firstChild.data = failure();
       return;
@@ -22955,7 +23385,7 @@ function connectionNote(note) {
     if (showing === retry) status.after(retry);
     if (showing === topics) title.before(topics);
     showing = next;
-    if (waiting) note.textContent = 'Reconnecting. What you write is kept.';
+    if (reconnect) note.textContent = 'Reconnecting. What you write is kept.';
     else if (next === retry) note.replaceChildren(failure(), retry);
     else if (next === topics) note.replaceChildren(topics);
     else {
@@ -22980,6 +23410,14 @@ function connectionNote(note) {
   }
   return {
     get topicFailed() { return topicFailed; },
+    get openingActive() { return opening; },
+    opening(value) {
+      if (opening === value) return;
+      opening = value;
+      page.toggleAttribute('data-opening-retry', Boolean(value));
+      if (!value && [openingTopicWords, openingOfflineWords].includes(status.textContent)) status.textContent = '';
+      render();
+    },
     failed(error) {
       tooLarge = readFailure(error).code === 'VIEW_TOO_LARGE';
       topicFailed = true;
@@ -22987,8 +23425,9 @@ function connectionNote(note) {
     },
     clear(hasMessages) {
       // A list failure can outlast a visit or precede its first paint.
-      if (!topicFailed && !listFailed) return;
-      topicFailed = false;
+      if (!topicFailed && !listFailed && !opening) return;
+      topicFailed = opening = false;
+      page.removeAttribute('data-opening-retry');
       render(hasMessages);
     },
     listFailed(value) {
@@ -23027,6 +23466,9 @@ else connect({ timing: cold, token: document.querySelector('meta[name="aim-next-
 }).then(async result => {
   if (life.signal.aborted) return;
   session = result;
+  session.openingRetries = openingRetries(document, life.signal);
+  session.openingReadOptions = openingReadOptions;
+  session.openingTeamWords = openingTeamWords;
   session.refreshes = refreshQueue(session.api);
   session.sendClock = sendClock(session, life.signal, build);
   session.readingOptions = readingOptions(window, session.bootstrap);
@@ -23075,7 +23517,11 @@ else connect({ timing: cold, token: document.querySelector('meta[name="aim-next-
       list.dispatchEvent(new Event('restore'));
     } else void navigate();
   }, { signal });
-  retry.addEventListener('click', refreshSaved, { signal });
+  retry.addEventListener('click', () => {
+    const opening = notice.openingActive;
+    void refreshSaved();
+    if (opening) void outline.retryOpening();
+  }, { signal });
   // One opener in reading order, beside the brand or between the phone controls.
   const narrow = matchMedia('(max-width: 1199px)');
   const positionSearch = () => {

@@ -293,6 +293,11 @@ export function mountOutline(session, signal, openTopic, expired, listFailed) {
       if (link && !pointing && !rail.contains(document.activeElement) && document.activeElement !== more)
         link.scrollIntoView({ block: 'nearest' });
     }
+    if (id && link && !get('clew').dataset.topic) {
+      const name = link.firstChild.textContent;
+      text(get('topic-title'), name);
+      document.title = name + ' · Clew';
+    }
     join(link);
   }
   function order(items) {
@@ -461,11 +466,6 @@ export function mountOutline(session, signal, openTopic, expired, listFailed) {
         reading = summary;
         return showRail(summary, returning);
       }
-      if (selected) {
-        const name = selected.firstChild.textContent;
-        text(get('topic-title'), name);
-        document.title = name + ' · Clew';
-      }
       if (!id) {
         get('messages').removeAttribute('aria-busy');
         text(get('reader-status'), links.size ? 'Choose a topic.' : '');
@@ -498,10 +498,11 @@ export function mountOutline(session, signal, openTopic, expired, listFailed) {
       }
     },
     show(id, returning) {
+      if (!id) return list.show();
       reading = id;
       if (list.id === id) breadcrumb();
       return showRail(id, returning);
     },
-    refresh: list.refresh,
+    refresh: list.refresh, retryOpening: list.retryOpening,
   };
 }

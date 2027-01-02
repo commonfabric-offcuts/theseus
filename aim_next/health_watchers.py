@@ -111,6 +111,10 @@ POST_ANSWER_DOWN = ("DROP TRIGGER health_watch_source_removed", "DROP TABLE heal
 POST_ANSWER_OCCUPIED = "SELECT EXISTS (SELECT 1 FROM health_post_answers)"
 
 
+def close_refresh_watch(db, request_id):
+    db.execute("UPDATE health_watches SET closed=1 WHERE source_id=? AND closed=0", (request_id,))
+
+
 def watch_edit(db, message_id, agent, now):
     """Use the edit's time for the newly addressed agent's unanswered check."""
     db.execute(
