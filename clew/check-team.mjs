@@ -1,5 +1,5 @@
 // Functional checks on a disposable loopback board. No timings or speed verdict.
-import { checkTeamActivity } from './check-team-activity.mjs';
+import { checkTeamActivity, checkTeamButtons } from './check-team-activity.mjs';
 import { beforePreload } from './check-cold.mjs';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -16,7 +16,7 @@ assert(fixture && scratch && AIM_PLAYWRIGHT_CORE && AIM_CHROME?.endsWith(
   '/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing'));
 const { chromium, webkit } = createRequire(import.meta.url)(AIM_PLAYWRIGHT_CORE);
 
-async function exercise(engine, browser, width, agents = 0) {
+async function exercise(engine, browser, width, { agents, holdList } = {}) {
   const dir = await mkdtemp(join(scratch, 'team-'));
   const host = spawn('/usr/bin/python3', ['-IB', fileURLToPath(new URL('./check-team.py', import.meta.url)),
     fixture, checkout, dir, ...(agents === 20 ? ['--busy'] : [])], { stdio: ['pipe', 'pipe', 'inherit'] });
@@ -81,8 +81,12 @@ async function exercise(engine, browser, width, agents = 0) {
     assert.equal(assets.length, 0);
     assert.equal(requests.some(read => read.name === 'actors' || read.args.window_snapshot), false);
     assert.equal(await entry.count(), 1, 'Team entry must exist');
+    if (holdList) {
+      await checkTeamButtons(page, origin, press, capture);
+      assert.deepEqual(errors, []);
+      return;
+    }
     if (agents) {
-      // Wait for the roster. Showing Add can move Cards during a click.
       await open();
       await checkTeamActivity(page, origin, instance, agents, press, capture);
       assert.deepEqual(errors, []);
@@ -267,7 +271,8 @@ for (const engine of [chromium, webkit]) {
   try {
     for (const width of [1440,1280,1200,390]) await exercise(engine, browser, width);
     for (const width of [1280, 390]) {
-      for (const agents of [1, 20]) await exercise(engine, browser, width, agents);
+      for (const agents of [1, 20]) await exercise(engine, browser, width, { agents });
     }
+    for (const width of [1440, 1280, 390]) await exercise(engine, browser, width, { holdList: true });
   } finally { await browser.close(); }
 }

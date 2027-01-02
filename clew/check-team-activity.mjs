@@ -108,3 +108,55 @@ export async function checkTeamActivity(page, origin, instance, agents, press, c
     assert.equal(refused.length, agents);
   }
 }
+
+// Hold the List read across pointerdown and pointerup on Cards. Pressing
+// the reserved Add slot before the read completes must do nothing.
+export async function checkTeamButtons(page, origin, press, capture) {
+  const bar = page.locator('#team-list .team-bar');
+  const add = bar.locator('[aria-controls="team-picker"]');
+  const cards = bar.locator('a[href*="view=agents"]');
+  const positions = () => bar.locator('.team-actions > *').evaluateAll(controls =>
+    controls.map(el => {
+      const { x, y, width, height } = el.getBoundingClientRect();
+      return [x, y, width, height];
+    }));
+  const center = ([x, y, w, h]) => [x + w / 2, y + h / 2];
+  let release, held = false;
+  const pending = new Promise(resolve => { release = resolve; });
+  await page.route(origin + '/api/view', async route => {
+    if (!held && route.request().postDataJSON().name === 'topic') {
+      held = true;
+      await pending;
+    }
+    return route.continue();
+  });
+  try {
+    const started = page.waitForRequest(req =>
+      req.url() === origin + '/api/view' && req.postDataJSON().name === 'topic');
+    await press(page.locator('.open-team:visible'));
+    await started;
+    await cards.waitFor();
+    await page.evaluate(() => document.fonts.ready);
+    await capture('team-loading');
+    const before = await positions();
+    assert(await add.isHidden());
+    if (before[2][2]) {
+      const pointer = page.viewportSize().width === 390 ? page.touchscreen : page.mouse;
+      if (pointer === page.touchscreen) await pointer.tap(...center(before[2]));
+      else await pointer.click(...center(before[2]));
+      assert(await page.locator('#team-picker').isHidden());
+    }
+    await page.mouse.move(...center(before[1]));
+    await page.mouse.down();
+    release();
+    await add.waitFor();
+    const after = await positions();
+    await page.mouse.up();
+    assert.deepEqual(after, before, 'List or Cards moved as Add appeared');
+    assert(held);
+    await page.locator('#clew-team-cards .team-agent-card').first().waitFor();
+    assert(await page.locator('#team-picker').isHidden());
+    console.log(JSON.stringify({ engine: page.context().browser().browserType().name(),
+      width: page.viewportSize().width, before, after, opened: true }));
+  } finally { release(); }
+}
