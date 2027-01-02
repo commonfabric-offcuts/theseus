@@ -15,8 +15,8 @@ export function menuActions({ bootstrap, api }, signal, current, tell, refresh, 
   const { instance_id, actor } = bootstrap;
   const { authority_id, authority_epoch } = bootstrap.authority;
   const authority = { authority_id, authority_epoch };
-  const read = async (name, args) => checkedView(await api.view(name, args,
-    { signal, readClass: 'foreground', whileBusy: current }), instance_id);
+  const read = async (name, args, until) => checkedView(await api.view(name, args,
+    { signal: until ? AbortSignal.any([signal, until]) : signal, readClass: 'foreground', whileBusy: current }), instance_id);
   const command = (kind, target, args, expected = {}) => {
     if (!Object.values(expected).every(revision)) throw Error('Missing revision');
     return { v: 1, instance_id, kind, target, args, operation_id: crypto.randomUUID(), expected: { ...expected, authority } };

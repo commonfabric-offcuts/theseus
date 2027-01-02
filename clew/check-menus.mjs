@@ -237,12 +237,10 @@ async function check(browser, origin, width) {
       await row.scrollIntoViewIfNeeded();
       const rect = await row.boundingBox();
       if (phone) assert(rect.width >= 44 && rect.height >= 44, JSON.stringify(rect));
-      const dots = () => row.evaluate(el => {
-        const pseudo = getComputedStyle(el, '::after');
-        return pseudo.content !== 'none' && pseudo.opacity !== '0';
-      });
+      const dots = () => row.locator('.rail-actions').evaluate(el =>
+        getComputedStyle(el, '::after').content !== 'none' && getComputedStyle(el).opacity !== '0');
       await page.mouse.move(1, 1);
-      assert.equal(await dots(), false);
+      assert.equal(await dots(), phone);
       if (width === 1440) await photo(name + '-rest');
       if (phone) {
         await page.mouse.move(rect.x + 12, rect.y + rect.height / 2);
@@ -275,6 +273,9 @@ async function check(browser, origin, width) {
     assert.notEqual(secondRoot, root);
     await focus(thread);
     await press('Shift+F10');
+    const moreThread = menu.getByRole('menuitem', { name: 'More', exact: true });
+    if (phone) await moreThread.tap();
+    else await moreThread.click();
     await choose('wiki');
     await page.getByRole('dialog', { name: 'File to wiki' }).waitFor();
     await press('Escape');

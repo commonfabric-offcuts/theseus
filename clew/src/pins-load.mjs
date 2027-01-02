@@ -128,14 +128,20 @@ export function offerPins(page, signal, session, actions) {
   // Keep only the space the rail and marked links occupied until release.
   function reserveSpace() {
     if (!press || !summary?.length) return;
-    const rows = [list];
+    const rows = [rail, list];
     for (const mark of page.querySelectorAll('.thread-pin')) {
       rows.push(mark.closest('#current-thread, a[data-thread-id]'));
     }
-    const sizes = rows.map(row => [row, row.style.height, getComputedStyle(row).height]);
+    // The rail has already shrunk. A rounded CSS height followed by a
+    // second flex pass can move the pressed thread before its click.
+    const shrink = rail.style.flexShrink;
+    const sizes = rows.map(row => [row, row.style.height,
+      row === rail ? rail.getBoundingClientRect().height + 'px' : getComputedStyle(row).height]);
+    rail.style.flexShrink = '0';
     for (const [row, , height] of sizes) row.style.height = height;
     void press.then(() => {
       for (const [row, original] of sizes) row.style.height = original;
+      rail.style.flexShrink = shrink;
     });
   }
 

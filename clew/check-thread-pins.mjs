@@ -223,7 +223,8 @@ async function exercise(engine, browser, width) {
     assert.equal(await railPins.count(), pinned);
     // Removing the marks above Gate repairs, or collapsing the Pinned
     // rail, must not change the link under a press, even on a refusal.
-    for (const scope of phone ? [list] : [list, rail]) {
+    const scopes = phone ? [list] : [list, rail];
+    for (const scope of scopes) for (const cancel of [false, true]) {
       const link = row(scope, 'plain');
       await link.scrollIntoViewIfNeeded();
       const target = await link.elementHandle();
@@ -234,6 +235,12 @@ async function exercise(engine, browser, width) {
       const markedSpan = await span();
       const prior = await failed();
       await target.evaluate(node => {
+        const rows = [document.getElementById('pins-rail'), document.getElementById('pins-list')];
+        for (const mark of document.querySelectorAll('.thread-pin')) {
+          rows.push(mark.closest('#current-thread, a[data-thread-id]'));
+        }
+        const saved = rows.map(row => [row, row.style.cssText]);
+        window.stylesRestored = () => saved.every(([row, style]) => row.style.cssText === style);
         window.sameLink = false;
         document.addEventListener('click', event => {
           window.sameLink = event.target.closest('a') === node;
@@ -249,11 +256,19 @@ async function exercise(engine, browser, width) {
       assert.equal(await railPins.count(), 0);
       assert.equal(await find('#open-pins').textContent(), 'Pinned');
       assert.deepEqual(await target.boundingBox(), before, scope + ' moved on refusal');
-      await page.mouse.up();
+      if (cancel) {
+        // Check cancellation cleanup while the physical mouse is still down.
+        await target.evaluate(node => node.dispatchEvent(new PointerEvent('pointercancel',
+          { bubbles: true, isPrimary: true, pointerType: 'mouse' })));
+      } else {
+        await page.mouse.up();
+      }
       await frames();
-      assert(await page.evaluate(() => window.sameLink), scope + ' received the wrong click');
+      if (!cancel) assert(await page.evaluate(() => window.sameLink), scope + ' received the wrong click');
+      assert(await page.evaluate(() => window.stylesRestored()), scope + ' retained temporary styles');
       assert(await span() < markedSpan, scope + ' kept the blank space after release');
       assert.equal(await find('#pins-list').evaluate(node => node.style.height), '');
+      if (cancel) await page.mouse.up();
       assert.deepEqual(await order(), original);
       await refresh(false);
       await states(list);

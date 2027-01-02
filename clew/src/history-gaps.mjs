@@ -88,7 +88,7 @@ export function historyGaps() {
         }
         // Keyboard navigation and bylines follow the visible row.
         if (ordered !== messages) right = messages[messages.indexOf(left) + 1];
-        gaps.push({ left: left.id, right: right?.id, cursor });
+        gaps.push({ left: left.id, right: right?.id, cursor, leftSeq: left.seq, rightSeq: end });
       };
       for (let i = 1; i < ordered.length; ++i) add(ordered[i - 1], ordered[i], ordered[i].seq);
       if (tail) add(ordered.at(-1), null, tail);
