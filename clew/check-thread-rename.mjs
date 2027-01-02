@@ -36,6 +36,79 @@ async function shown(page, words) {
   await title(page).and(page.getByText(words, { exact: true })).waitFor({ state: 'attached', timeout: 6500 });
 }
 
+// A title resize can restore a reading line from before the user opened
+// thread details. Check the message itself, and the opener after the held
+// header has had time to appear. Each case gets a fresh visit.
+async function checkPlace(browser, origin, width, start, exit) {
+  const phone = width === 390, engine = browser.browserType().name();
+  const page = await browser.newPage({ hasTouch: phone, viewport: { width, height: phone ? 844 : 650 } });
+  page.setDefaultTimeout(6500);
+  const errors = [], writes = [];
+  page.on('pageerror', error => errors.push(error.message));
+  page.on('request', request => {
+    if (request.url() === origin + '/api/command' && request.postDataJSON().kind === 'stack.name') writes.push(request);
+  });
+  try {
+    await open(page, origin + '/clew/?topic=orchard');
+    const info = page.locator('#thread-info');
+    if (start !== 'closed') {
+      await gesture(phone, title(page));
+      await info.waitFor();
+    } else assert(await info.isHidden());
+    const opener = start === 'card' ? '#thread-info [data-thread-choice=rename]' : '#thread-more';
+    const before = await page.evaluate(async () => {
+      await document.fonts.ready;
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      for (const row of document.querySelectorAll('#messages .message-card[data-id]')) {
+        const { top, bottom, height } = row.querySelector('.message-words').getBoundingClientRect();
+        if (height && bottom > 0 && top < innerHeight) return { id: row.dataset.id, top };
+      }
+    });
+    assert(before, 'A message is visible before Rename');
+    const picture = phase => CLEW_PICTURES && start === 'menu' && exit === 'Escape'
+      ? page.screenshot({ path: join(CLEW_PICTURES, engine + '-' + width + '-place-' + phase + '.png') }) : null;
+    await picture('before');
+    if (start === 'card') await gesture(phone, page.locator(opener));
+    else await fromMenu(page, phone);
+    const field = editor(page);
+    const initial = await field.inputValue();
+    const name = initial === 'North gate' ? 'South gate' : 'North gate';
+    await field.fill(name);
+    // Start both clocks at removal, even if the Save receipt is delayed.
+    await field.evaluate((input, { id, opener }) => {
+      const form = input.form;
+      const sample = () => {
+        const words = document.querySelector('#messages [data-id="' + CSS.escape(id) + '"] .message-words');
+        return { top: words?.getBoundingClientRect().top, focused: document.activeElement.matches(opener) };
+      };
+      window.renameClosed = new Promise(resolve => {
+        const observer = new MutationObserver(() => {
+          if (form.isConnected) return;
+          observer.disconnect();
+          resolve(Promise.all([
+            new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(sample())))),
+            new Promise(done => setTimeout(() => done(sample()), 300)),
+          ]));
+        });
+        observer.observe(form.parentElement, { childList: true });
+      });
+    }, { id: before.id, opener });
+    if (exit === 'Escape') await field.press('Escape');
+    else await gesture(phone, page.getByRole('button', { name: exit, exact: true }));
+    await field.waitFor({ state: 'detached' });
+    const [frames, settled] = await page.evaluate(() => window.renameClosed);
+    await picture('after');
+    const delta = frames.top - before.top;
+    console.log(JSON.stringify({ engine, width, start, exit, delta, frames, settled, writes: writes.length }));
+    assert.deepEqual(errors, []);
+    assert.equal(writes.length, exit === 'Save' ? 1 : 0);
+    assert.equal(await title(page).textContent(), exit === 'Save' ? name : initial);
+    assert.equal(await info.isVisible(), start !== 'closed');
+    assert(Math.abs(delta) <= 1, 'First visible message moved by ' + delta + ' px');
+    assert(frames.focused && settled.focused, 'Rename lost focus on ' + opener);
+  } finally { await page.close(); }
+}
+
 async function refuseViews(page, origin) {
   const url = origin + '/api/view';
   let refusals = 0;
@@ -306,6 +379,17 @@ try {
   for (const engine of [chromium, webkit]) {
     const browser = await engine.launch(engine === chromium ? { executablePath: AIM_CHROME } : {});
     try {
+      for (const width of [390, 1280]) {
+        for (const start of ['closed', 'card', 'menu']) {
+          for (const exit of ['Cancel', 'Escape', 'Save']) {
+            try { await checkPlace(browser, origin, width, start, exit); }
+            catch (error) {
+              console.error(engine.name(), width, start, exit, error);
+              failures.push(error);
+            }
+          }
+        }
+      }
       for (const width of CLEW_PICTURES ? [1440, 390, 1280] : [1440, 390]) {
         try { await scenario(browser, origin, width); }
         catch (error) {

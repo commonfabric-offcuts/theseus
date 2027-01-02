@@ -210,8 +210,10 @@ title and Escape cancels. On phones, use the menu and the Save or Cancel
 buttons. If the title changes elsewhere, the editor shows the current title
 alongside the typed words and offers Save mine. If the current title cannot
 be read, Check again retries the read and keeps the typed words. A confirmed
-save updates the heading immediately. Editing from the held title returns
-to the same reading position when the editor closes.
+save updates the heading immediately. Closing the editor keeps your reading
+position, including when thread details are open or the title is held at
+the top. If you used the details card or the title menu, focus returns to
+the Rename button or the menu button you used.
 
 ## Closing a thread
 

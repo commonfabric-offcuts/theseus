@@ -3168,7 +3168,9 @@ function mountThreadRename(page, signal, { api, bootstrap }, current, find, refr
     if (!latest) return;
     const win = doc.defaultView;
     const from = win.getComputedStyle(title).visibility === 'hidden' ? { left: win.scrollX, top: win.scrollY } : null;
-    const restorePlace = from && renamePlace?.();
+    // Opening thread details moves the messages without a scroll event.
+    // Capture their current position even when the inline title is visible.
+    const restorePlace = renamePlace?.();
     const form = doc.createElement('form');
     form.className = 'thread-rename';
     const input = doc.createElement('textarea');
