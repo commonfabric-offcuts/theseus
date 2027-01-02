@@ -450,6 +450,7 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed, sent
   room.paging = paging;
   let deferred, currentMessages;
   const read = reader({ prepare: paging.prepare, api, bootstrap, live: session.live, topicId, messageId,
+    remembered: topicOnly ? [] : [place.resume?.id, place.replyId],
     pinnedSource: item => pins?.watches(item),
     pinsChanged: session.windowView ? null : hits => pins?.refresh(hits),
     selection, signal, changed, refreshes: session.refreshes, warn: notice.failed, confirmed, openingRetries: session.openingRetries,

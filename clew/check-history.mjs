@@ -14,6 +14,7 @@ async function checkBoardPage(browser, origin) {
     const host = page.locator('#messages'), rows = host.locator('.message-card');
     const root = await host.getAttribute('data-thread-id');
     const initial = await rows.count();
+    const preview = await rows.evaluateAll(cards => cards.map(card => card.dataset.id));
     const result = page.waitForResponse(response => {
       if (response.url() !== origin + '/api/view') return false;
       const { name, args } = response.request().postDataJSON();
@@ -28,7 +29,36 @@ async function checkBoardPage(browser, origin) {
     assert(body.items.every(item => item.stack_position.root_id === root));
     await host.locator('[data-id="' + body.items[0].id + '"]').waitFor({ state: 'attached' });
     assert(await rows.count() > initial);
-    return { initial, retained: await rows.count(), core: response.status() };
+    const retained = await rows.count();
+    // Reopen on a genuine older card. Count requests at fetch time, including
+    // background reads that could otherwise race the two painted frames.
+    const saved = body.items.find(item => !preview.includes(item.id)).id;
+    await page.addInitScript(({ instance, saved }) => {
+      const scope = JSON.stringify([instance, 'reader', 'harbor', location.href]);
+      history.replaceState({ clew: { scope, id: saved, top: 220 }, clewReply: { scope, id: saved } }, '');
+      const send = window.fetch, reads = [];
+      window.fetch = function (url, options) {
+        if (String(url).endsWith('/api/view') && options?.body) {
+          const { name, args } = JSON.parse(options.body);
+          if (name === 'topic_messages' || name === 'topic_opening') reads.push([name, args.remembered_message_ids]);
+        }
+        return send.apply(this, arguments);
+      };
+      window[Symbol.for('theseus.dossierMilestone')] = (topic, step) => {
+        if (topic === 'harbor' && step === 'first_card') {
+          const words = document.querySelector('.message-card[data-id="' + saved + '"]:not([hidden]) .message-words');
+          window.atFirstCard = { reads: reads.slice(), top: words?.getBoundingClientRect().top };
+        }
+      };
+    }, { instance: body.instance_id, saved });
+    const report = page.waitForRequest(request => {
+      if (request.url() !== origin + '/api/command') return false;
+      const { kind, args } = request.postDataJSON();
+      return kind === 'performance.record' && args.records.some(row => row.kind === 'topic_open' && row.topic_id === 'harbor');
+    });
+    await Promise.all([page.reload(), report]);
+    assert.deepEqual(await page.evaluate(() => window.atFirstCard), { reads: [['topic_opening', [saved]]], top: 220 });
+    return { initial, retained, core: response.status(), restored: true };
   } finally {
     await page.close();
   }

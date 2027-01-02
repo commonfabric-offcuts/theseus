@@ -1523,7 +1523,49 @@ class Conversation:
         # Size actual attachment annotations, while the words still carry
         # their revision markers. Only the final page reaches message_edit.handed.
         media_removal.project(db, answer)
-        return page.fit(answer)
+        answer = page.fit(answer)
+        if args.get("remembered_message_ids"):
+            self._add_remembered(db, actor, answer, args["remembered_message_ids"], page.remaining)
+        return answer
+
+    def _add_remembered(self, db, actor, answer, ids, remaining):
+        """Only supplement the final preview. Keep its cursors and editor budget intact."""
+        budget = remaining - len(b',"remembered":')
+        if budget <= 0:
+            return
+        feed, topic = answer["feed"], answer["topic_id"]
+        known = {row["id"] for row in feed["items"]}
+        missing = set(ids) - known
+        if feed["newest_seq"] and not any(row["seq"] == feed["newest_seq"] for row in feed["items"]):
+            missing.add(db.execute("SELECT id FROM messages WHERE seq=?", (feed["newest_seq"],)).fetchone()[0])
+        if not missing:
+            return
+        # Filter before walking ancestry. The normal named read then checks
+        # access again and projects the same reader-specific words and positions.
+        rows = db.execute("SELECT m.id FROM json_each(:ids) hints CROSS JOIN messages m ON m.id=hints.value "
+                          "WHERE m.topic_id=:topic AND " + whispers.VISIBLE,
+                          {"topic": topic, "actor": actor, "ids": _json(sorted(missing))})
+        visible = [mid for mid, in rows]
+        roots = StackRoots(db, actor)
+        roots.prefetch_paths(visible)
+        wanted = set()
+        for mid in visible:
+            try:
+                root = roots.root(mid)
+            except Refusal as exc:
+                if exc.code != "STACK_CHANGED":
+                    raise
+                continue
+            wanted.update((mid, root))
+        if not wanted:
+            return
+        try:
+            answer["remembered"] = self._view_topic_messages(
+                db, actor, {"topic_id": topic, "message_ids": sorted(wanted - known)},
+                dossier_context={"roots": roots}, opening_budget=budget)
+        except Refusal as exc:
+            if exc.code not in ("VIEW_TOO_LARGE", "FORBIDDEN", "STACK_CHANGED"):
+                raise
 
     def _view_topic_dossier_counts(self, db, actor, args):
         from .dossier_feed import page_roots, window_scope

@@ -63,7 +63,7 @@ const invalidOpening = message => Object.assign(Error(message), { code: 'INVALID
 
 // A topic opening is a sparse set of dossier previews. Its dossier cursor
 // cannot be used as a cursor for a contiguous topic_messages read.
-export function admitOpening(bootstrap, topicId, opening) {
+export function admitOpening(bootstrap, topicId, opening, rememberedIds) {
   const page = opening?.feed;
   if (!page || opening.header.topic.id !== topicId || page.topic_id !== topicId ||
       !Number.isSafeInteger(page.newest_seq) || page.newest_seq < 0 ||
@@ -84,6 +84,25 @@ export function admitOpening(bootstrap, topicId, opening) {
   views.newest = page.newest_seq;
   views.topic = opening.header.topic;
   views.participants = opening.header.participants;
+  if (rememberedIds?.length && opening.remembered && views.threadCounts?.open !== 0) {
+    try {
+      const extra = opening.remembered;
+      const allowed = new Set(rememberedIds), inFeed = new Set(page.items.map(item => item.seq));
+      for (const item of extra.items) {
+        if (rememberedIds.includes(item.id) || item.seq === views.newest) {
+          allowed.add(item.id);
+          allowed.add(item.stack_position?.root_id);
+        }
+      }
+      if (extra.relevant_versions?.topic === views.topic.version &&
+          (extra.membership_revision ?? 0) === views.membershipRevision && extra.next_cursor === null &&
+          extra.items.every(item => allowed.has(item.id) && !views.messages.has(item.id) &&
+            !inFeed.has(item.seq) && item.seq <= views.newest) &&
+          views.messagesPage(extra, { anchored: true, sparse: true, cursor: Number.MAX_SAFE_INTEGER, draw: false })) return views;
+    } catch { /* A bad optional page cannot invalidate the confirmed feed. */ }
+    // Admission can mutate reading state before detecting a malformed card.
+    return admitOpening(bootstrap, topicId, opening);
+  }
   return views;
 }
 
@@ -143,7 +162,7 @@ function followOpening(api, bootstrap, live, topicId, options, pinsChanged, pinn
 
 // Each save or Retry starts a new set of reads for this visit. Keep the
 // last confirmed snapshot, but retire the old reads and their queued pass.
-export function reader({ api, bootstrap, live, topicId, messageId, selection, signal: visit,
+export function reader({ api, bootstrap, live, topicId, messageId, selection, remembered = [], signal: visit,
   changed, prepare, preview, pinsChanged, pinnedSource, refreshes = refreshQueue(api), warn, confirmed, openingRetries, waiting, read = readTopicOpening }) {
   let state;
   async function update(owner, direct, timing) {
@@ -165,17 +184,21 @@ export function reader({ api, bootstrap, live, topicId, messageId, selection, si
         return;
       }
     }
+    // Match the API's full-argument in-flight key for equal sets of saved IDs.
+    // Explicit links still need the separate landing proof.
+    const ids = initial ? [...new Set([selection?.id, ...remembered].filter(id =>
+      typeof id === 'string' && id && id !== messageId && [...id].length <= 200 && !/[\x00-\x1f]/.test(id)))].slice(0, 8).sort() : [];
     let opening, views;
     try {
       opening = await read(api, bootstrap, topicId, { ...options, propagateOpeningErrors: true,
         ...(!options.singleRead && (initial || direct) ? { retryBusy: 'opening', whileBusy: () => !signal.aborted } : {}),
-      }, undefined, messageId);
+      }, undefined, messageId, ids);
     } catch (error) {
       if (!unusable(error)) throw error;
     }
     if (signal.aborted) return;
     if (Number.isSafeInteger(opening?.commit) && opening.commit >= 0) {
-      try { views = admitOpening(bootstrap, topicId, opening); }
+      try { views = admitOpening(bootstrap, topicId, opening, ids); }
       catch { /* The sparse preview did not pass message admission. */ }
     }
     const fallback = !views;

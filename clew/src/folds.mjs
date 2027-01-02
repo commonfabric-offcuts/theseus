@@ -18,7 +18,12 @@ export function mountFolds(host, signal, room, topicId, place, menus, searchTarg
   const near = new win.IntersectionObserver(entries => {
     for (const entry of entries) if (entry.isIntersecting) {
       near.unobserve(entry.target);
-      void states.get(entry.target.dataset.root)?.count.nearby();
+      const state = states.get(entry.target.dataset.root);
+      if (state?.page.firstPaint) {
+        state.page.firstPaint.then(() => {
+          if (state.thread && !signal.aborted) void state.count.nearby();
+        });
+      } else void state?.count.nearby();
     }
   }, { rootMargin: '300px' });
 

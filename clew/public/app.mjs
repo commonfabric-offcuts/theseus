@@ -6347,12 +6347,13 @@ function answerDismissalArgs(bootstrap, dismissals) {
     ? { dismissed_answers: Object.fromEntries(dismissals.answers) } : {};
 }
 
-async function readTopicOpening(api, bootstrap, topicId, options, dismissals, messageId = null) {
+async function readTopicOpening(api, bootstrap, topicId, options, dismissals, messageId = null, rememberedIds) {
   if (!topicId || !supportsAdmission(bootstrap)) return null;
   let answer;
   try {
     const args = { topic_id: topicId, ...answerDismissalArgs(bootstrap, dismissals) };
     if (messageId !== null) args.message_id = messageId;
+    if (rememberedIds?.length) args.remembered_message_ids = rememberedIds;
     answer = checkedView(await displayView(api, 'topic_opening', args, options), bootstrap.instance_id);
     // A reader with its own recovery policy must see refusals before
     // confirmation turns an unusable snapshot into a plain null.
@@ -6373,7 +6374,9 @@ async function readTopicOpening(api, bootstrap, topicId, options, dismissals, me
     if (['UNKNOWN_VIEW', 'INVALID_ARGUMENT', 'VIEW_TOO_LARGE', 'INVALID_FRESHNESS_VIEW'].includes(code)) return null;
     throw error;
   }
-  return confirmTopicOpening(answer, bootstrap, topicId, messageId);
+  const opening = confirmTopicOpening(answer, bootstrap, topicId, messageId);
+  if (opening && rememberedIds?.length && answer.remembered) opening.remembered = answer.remembered;
+  return opening;
 }
 
 // Record only authenticated terminal attempts. The refused destination is
@@ -12083,7 +12086,7 @@ const invalidOpening = message => Object.assign(Error(message), { code: 'INVALID
 
 // A topic opening is a sparse set of dossier previews. Its dossier cursor
 // cannot be used as a cursor for a contiguous topic_messages read.
-function admitOpening(bootstrap, topicId, opening) {
+function admitOpening(bootstrap, topicId, opening, rememberedIds) {
   const page = opening?.feed;
   if (!page || opening.header.topic.id !== topicId || page.topic_id !== topicId ||
       !Number.isSafeInteger(page.newest_seq) || page.newest_seq < 0 ||
@@ -12104,6 +12107,25 @@ function admitOpening(bootstrap, topicId, opening) {
   views.newest = page.newest_seq;
   views.topic = opening.header.topic;
   views.participants = opening.header.participants;
+  if (rememberedIds?.length && opening.remembered && views.threadCounts?.open !== 0) {
+    try {
+      const extra = opening.remembered;
+      const allowed = new Set(rememberedIds), inFeed = new Set(page.items.map(item => item.seq));
+      for (const item of extra.items) {
+        if (rememberedIds.includes(item.id) || item.seq === views.newest) {
+          allowed.add(item.id);
+          allowed.add(item.stack_position?.root_id);
+        }
+      }
+      if (extra.relevant_versions?.topic === views.topic.version &&
+          (extra.membership_revision ?? 0) === views.membershipRevision && extra.next_cursor === null &&
+          extra.items.every(item => allowed.has(item.id) && !views.messages.has(item.id) &&
+            !inFeed.has(item.seq) && item.seq <= views.newest) &&
+          views.messagesPage(extra, { anchored: true, sparse: true, cursor: Number.MAX_SAFE_INTEGER, draw: false })) return views;
+    } catch { /* A bad optional page cannot invalidate the confirmed feed. */ }
+    // Admission can mutate reading state before detecting a malformed card.
+    return admitOpening(bootstrap, topicId, opening);
+  }
   return views;
 }
 
@@ -12163,7 +12185,7 @@ function followOpening(api, bootstrap, live, topicId, options, pinsChanged, pinn
 
 // Each save or Retry starts a new set of reads for this visit. Keep the
 // last confirmed snapshot, but retire the old reads and their queued pass.
-function reader({ api, bootstrap, live, topicId, messageId, selection, signal: visit,
+function reader({ api, bootstrap, live, topicId, messageId, selection, remembered = [], signal: visit,
   changed, prepare, preview, pinsChanged, pinnedSource, refreshes = refreshQueue(api), warn, confirmed, openingRetries, waiting, read = readTopicOpening }) {
   let state;
   async function update(owner, direct, timing) {
@@ -12185,17 +12207,21 @@ function reader({ api, bootstrap, live, topicId, messageId, selection, signal: v
         return;
       }
     }
+    // Match the API's full-argument in-flight key for equal sets of saved IDs.
+    // Explicit links still need the separate landing proof.
+    const ids = initial ? [...new Set([selection?.id, ...remembered].filter(id =>
+      typeof id === 'string' && id && id !== messageId && [...id].length <= 200 && !/[\x00-\x1f]/.test(id)))].slice(0, 8).sort() : [];
     let opening, views;
     try {
       opening = await read(api, bootstrap, topicId, { ...options, propagateOpeningErrors: true,
         ...(!options.singleRead && (initial || direct) ? { retryBusy: 'opening', whileBusy: () => !signal.aborted } : {}),
-      }, undefined, messageId);
+      }, undefined, messageId, ids);
     } catch (error) {
       if (!unusable(error)) throw error;
     }
     if (signal.aborted) return;
     if (Number.isSafeInteger(opening?.commit) && opening.commit >= 0) {
-      try { views = admitOpening(bootstrap, topicId, opening); }
+      try { views = admitOpening(bootstrap, topicId, opening, ids); }
       catch { /* The sparse preview did not pass message admission. */ }
     }
     const fallback = !views;
@@ -16280,7 +16306,7 @@ function readingPlace(host, bootstrap, topic, signal, incoming) {
   const cover = doc.getElementById('thread-cover'), held = doc.getElementById('held');
   const page = doc.getElementById('clew');
   const questions = doc.getElementById('thread-asks'), home = doc.getElementById('cover-home');
-  let anchor, timer, queued, restoredY, restoring = false;
+  let anchor, pinned, timer, queued, restoredY, restoring = false;
   // When reading a cover, save the page offset instead of making the
   // first message resist the cover growing or shrinking above it.
   function coverPosition() {
@@ -16312,11 +16338,25 @@ function readingPlace(host, bootstrap, topic, signal, incoming) {
     }
     return edge ?? null;
   };
+  // A sparse preview can leave an earlier card readable above the saved
+  // line. Keep the restored line through refills until the viewport moves.
+  // Check the offset too: scroll events are delivered after scrollTo.
+  function heldLine() {
+    if (!pinned || anchor !== pinned) return null;
+    if (win.scrollY === restoredY) return pinned;
+    // Shorter cards below can force the viewport back to the new end.
+    // scrollHeight and clientHeight round to whole CSS pixels.
+    const root = doc.scrollingElement;
+    const end = root && root.scrollHeight - root.clientHeight;
+    return root && end < restoredY && win.scrollY < restoredY && win.scrollY >= end - 1
+      ? pinned : null;
+  }
+  const readingLine = () => heldLine() ?? visible();
   function remember() {
     win.clearTimeout(timer);
     if (signal.aborted || !host.isConnected || !host.childElementCount ||
         win.location.href !== address) return;
-    const place = visible() ?? coverPlace(win.history.state?.clewReply?.id);
+    const place = readingLine() ?? coverPlace(win.history.state?.clewReply?.id);
     if (place) {
       try { win.history.replaceState({ ...win.history.state, clew: place }, ''); }
       catch { /* WebKit can throttle history writes on long scrolls. */ }
@@ -16362,6 +16402,7 @@ function readingPlace(host, bootstrap, topic, signal, incoming) {
     // change size in that same frame. Keep the original reading line
     // until the reader actually scrolls away from the restored offset.
     if (queued || restoring || win.scrollY === restoredY) return;
+    if (heldLine()) return resized();
     queued = win.requestAnimationFrame(() => {
       queued = null;
       if (win.scrollY === restoredY) return;
@@ -16371,20 +16412,27 @@ function readingPlace(host, bootstrap, topic, signal, incoming) {
       timer = win.setTimeout(remember, 400);
     });
   }
-  const resize = new win.ResizeObserver(() => {
+  function resized() {
     // Changing the title editor's height must not scroll the field under a held header.
     if (queued || !anchor || signal.aborted || page?.hasAttribute('data-thread-renaming')) return;
+    if (anchor === pinned && !heldLine()) return;
     const words = row(anchor.id);
     if (words && Math.abs(words.getBoundingClientRect().top - anchor.top) > .01) restore(anchor);
-  });
-  function settled() {
+  }
+  const resize = new win.ResizeObserver(resized);
+  function settled(preferred, picture) {
     win.cancelAnimationFrame(queued);
     queued = null;
     restoredY = win.scrollY;
     resize.disconnect();
     for (const node of [doc.querySelector('#clew > header'), doc.getElementById('thread-title'),
       doc.getElementById('thread-people'), cover, questions, ...host.children]) resize.observe(node);
-    anchor = visible();
+    // A picture within this message scrolls the sentence below it into
+    // place. Keep the resulting message offset through the next refill.
+    const words = preferred && picture && row(preferred.id);
+    pinned = words && words.contains(picture)
+      ? { ...preferred, top: words.getBoundingClientRect().top } : preferred;
+    anchor = pinned ?? visible();
   }
   win.addEventListener('scroll', moved, { signal, passive: true });
   win.addEventListener('pagehide', remember, { capture: true, signal });
@@ -16398,14 +16446,14 @@ function readingPlace(host, bootstrap, topic, signal, incoming) {
     bottom.style.height = adjust.style.height = '';
   }, { once: true });
   return {
-    resume, visible, remember, replyId, rememberReply, settled,
+    resume, visible, remember, replyId, rememberReply, heldLine, settled,
     handoff(id) {
-      const place = visible() ?? coverPlace(id);
+      const place = readingLine() ?? coverPlace(id);
       if (place) return { id: place.id, top: place.top, coverY: place.coverY, hadCover: place.hadCover };
     },
     paint(render, initial = false, target = null, pin = undefined) {
       const draft = initial ? null : writing();
-      const place = initial ? resume : pin === undefined && !page?.hasAttribute('data-thread-renaming') ? visible() : pin;
+      const place = initial ? resume : pin === undefined && !page?.hasAttribute('data-thread-renaming') ? readingLine() : pin;
       restoring = true;
       try {
         const result = render();
@@ -16416,7 +16464,8 @@ function readingPlace(host, bootstrap, topic, signal, incoming) {
           if (target) row(target)?.scrollIntoView({ block: 'center', behavior: 'instant' });
           else win.scrollTo({ top: 0, behavior: 'instant' });
         }
-        settled();
+        const keep = restored && !draft && place && place === (initial ? resume : pinned);
+        settled(keep && !Number.isFinite(place.coverY) ? place : null);
         return result;
       } finally { restoring = false; }
     },
@@ -17886,6 +17935,9 @@ function showPicture(frame, file, picture, place) {
   const open = !frame.closest('[data-fold-lines]');
   const line = open && selectedLine(frame);
   const before = open && (scrolled || line) && frame.getBoundingClientRect();
+  // A picture above a restored message can move the scroll offset itself.
+  // Check for a reader scroll before changing the layout.
+  const held = before && !room && !line ? place?.heldLine() : null;
   if (line && before.height && !room) holdCaption(frame, line);
   sizeFrame(frame, picture.width, picture.height);
   image.style.width = frame.style.width;
@@ -17900,7 +17952,7 @@ function showPicture(frame, file, picture, place) {
   else {
     reserveScroll(doc.getElementById('reading-space'), delta);
     win.scrollBy({ top: delta, behavior: 'instant' });
-    place?.settled();
+    place?.settled(held, frame);
   }
 }
 
@@ -18845,6 +18897,10 @@ function threadHistory({ fold, api, bootstrap, signal, topicId, messageId, topic
     }
   }
 
+  // Leave both first-card frames free of optional history and count reads.
+  function afterCards(callback) {
+    win.requestAnimationFrame(() => win.requestAnimationFrame(() => win.setTimeout(callback, 0)));
+  }
   function layout(thread, target, restart = false) {
     const breaks = thread ? gaps.breaks(thread.messages) : [];
     const preview = source.rows.get(root);
@@ -18876,11 +18932,7 @@ function threadHistory({ fold, api, bootstrap, signal, topicId, messageId, topic
         (restart || breaks.some(touchesNew))) {
       fill = 'pending';
       const before = epoch;
-      // Let both frames of the first-card measurement finish. This
-      // optional read never gates the writer or an explicit page request.
-      win.requestAnimationFrame(() => win.requestAnimationFrame(() => {
-        win.setTimeout(() => fillUnread(before, preview.message_cursor), 0);
-      }));
+      afterCards(() => fillUnread(before, preview.message_cursor));
     }
     const cards = new Map([...host.querySelectorAll('.message-card')].map(card => [card.dataset.id, card]));
     const rows = unreadBreaks(breaks.filter(gap => !arriving.has(gap.left)), current.messages, current.reader, fill,
@@ -18916,7 +18968,7 @@ function threadHistory({ fold, api, bootstrap, signal, topicId, messageId, topic
       button.remove();
       buttons.delete(id);
     }
-    fold(current, source, target, { buttons, gaps: gapAfter, breaks, arriving,
+    fold(current, source, target, { buttons, gaps: gapAfter, breaks, arriving, firstPaint: source.firstPaint,
       newAt: thread?.newAt, hasArrivals: !!thread?.boundary.later.size,
       open: () => rows.length && earlier(rows[0], true) });
   }
@@ -18948,6 +19000,7 @@ function threadHistory({ fold, api, bootstrap, signal, topicId, messageId, topic
       // the count evidence when paging has evicted those records.
       source = { commit: opening.commit, rows: new Map(opening.feed.dossiers.map(
         ({ root_id, message_cursor, reply_total, unread }) => [root_id, { message_cursor, reply_total, unread }])) };
+      if (initial && opening.remembered) source.firstPaint = new Promise(afterCards);
       // A receipt can clear the preview flags while the omitted replies
       // are still missing. Retire the old request, then use the new cursor.
       const restart = fill === 'pending' && root === thread?.id;
@@ -18972,6 +19025,10 @@ function threadHistory({ fold, api, bootstrap, signal, topicId, messageId, topic
     const before = epoch;
     arrival = gap;
     try {
+      if (source.firstPaint) {
+        await source.firstPaint;
+        if (before !== epoch || signal.aborted) return;
+      }
       const page = await pageAt(gap.cursor, { ...arrivals.options, whileBusy: () => before === epoch && !signal.aborted });
       if (before !== epoch || signal.aborted) return;
       admit(page, gap.cursor);
@@ -20038,7 +20095,12 @@ function mountFolds(host, signal, room, topicId, place, menus, searchTarget) {
   const near = new win.IntersectionObserver(entries => {
     for (const entry of entries) if (entry.isIntersecting) {
       near.unobserve(entry.target);
-      void states.get(entry.target.dataset.root)?.count.nearby();
+      const state = states.get(entry.target.dataset.root);
+      if (state?.page.firstPaint) {
+        state.page.firstPaint.then(() => {
+          if (state.thread && !signal.aborted) void state.count.nearby();
+        });
+      } else void state?.count.nearby();
     }
   }, { rootMargin: '300px' });
 
@@ -23123,6 +23185,7 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed, sent
   room.paging = paging;
   let deferred, currentMessages;
   const read = reader({ prepare: paging.prepare, api, bootstrap, live: session.live, topicId, messageId,
+    remembered: topicOnly ? [] : [place.resume?.id, place.replyId],
     pinnedSource: item => pins?.watches(item),
     pinsChanged: session.windowView ? null : hits => pins?.refresh(hits),
     selection, signal, changed, refreshes: session.refreshes, warn: notice.failed, confirmed, openingRetries: session.openingRetries,
