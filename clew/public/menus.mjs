@@ -3800,7 +3800,14 @@ function actionRow(host, action, context, services, visit) {
   warning.className = 'cover-warning';
   warning.id = 'cover-warning-' + action.id;
   status.className = 'cover-run-status';
-  status.setAttribute('aria-live', 'polite');
+  // Keep the two hit targets connected from pointer down to pointer up,
+  // including when an activity poll moves the next scheduled run.
+  const details = doc.createElement('span'), link = doc.createElement('a');
+  const lead = doc.createTextNode(''), suffix = doc.createTextNode('');
+  const time = doc.createElement('time');
+  details.setAttribute('aria-live', 'polite');
+  details.append(lead, time, suffix, link);
+  status.append(details, timing);
   note.setAttribute('role', 'status');
   controls.append(run, cancel);
   row.append(name, controls, status, warning, note);
@@ -3836,29 +3843,33 @@ function actionRow(host, action, context, services, visit) {
     if (confirming) run.setAttribute('aria-describedby', warning.id);
     else run.removeAttribute('aria-describedby');
     note.textContent = attempt?.notice ?? '';
-    status.replaceChildren(working ? 'Running · ' + owner : owner);
-    if (open && !working) status.append(' · No result yet');
     const entry = open ?? last;
+    const summary = (working ? 'Running · ' + owner : owner) +
+      (open && !working ? ' · No result yet' : '') + (entry ? ' · ' : '');
+    if (lead.data !== summary) lead.data = summary;
+    time.hidden = !entry;
     if (entry) {
-      const time = doc.createElement('time');
-      time.dateTime = new Date(entry.at_ms).toISOString();
-      time.textContent = shownTime(entry.at_ms);
-      status.append(' · ', time);
-      if (!open) {
-        const failed = last.outcome === 'failed';
-        if (failed) status.append(' · Failed');
-        const link = doc.createElement('a');
-        link.href = '/clew/?' + new URLSearchParams({ topic: context.topicId, message: last.reply_message_id });
-        link.textContent = failed ? 'Show why' : 'Result';
-        status.append(' · ', link);
-      }
+      const stamp = new Date(entry.at_ms).toISOString();
+      if (time.dateTime !== stamp) time.dateTime = stamp;
+      const label = shownTime(entry.at_ms);
+      if (time.textContent !== label) time.textContent = label;
+    }
+    const result = !open && last;
+    const failed = result && result.outcome === 'failed';
+    const separator = result ? (failed ? ' · Failed · ' : ' · ') : '';
+    if (suffix.data !== separator) suffix.data = separator;
+    link.hidden = !result;
+    if (result) {
+      const url = '/clew/?' + new URLSearchParams({ topic: context.topicId, message: result.reply_message_id });
+      if (link.getAttribute('href') !== url) link.href = url;
+      const label = failed ? 'Show why' : 'Result';
+      if (link.textContent !== label) link.textContent = label;
     }
     // Let the shared picker own confirmation defaults, time zones and retries.
-    status.append(timing);
     schedule(action, context, services, revision, writable, timing, null, waiting && writable());
     const icon = timing.querySelector('svg');
     if (icon) icon.replaceWith('Schedule');
-    timing.hidden = confirming || Boolean(busy);
+    timing.hidden = confirming || Boolean(busy) || !timing.childElementCount;
   }
 
   function cancelRun() {

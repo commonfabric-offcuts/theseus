@@ -819,7 +819,7 @@ else connect({ timing: cold, token: document.querySelector('meta[name="aim-next-
     return true;
   }, notice.listFailed);
   page.addEventListener('click', event => {
-    const link = event.target.closest('#outcome-name[href], #summary a[href], #latest a[href], #people a[data-person], #outline a[data-topic-id], #messages a.message-link, .message-answered-in a, #threads a[data-thread-id], #topic-list a[data-thread-id], #all-threads a[data-thread-id]');
+    const link = event.target.closest('#outcome-name[href], #summary a[href], #latest a[href], #people a[data-person], #outline a[data-topic-id], #messages a.message-link, #thread-cover .cover-run-status a[href], .message-answered-in a, #threads a[data-thread-id], #topic-list a[data-thread-id], #all-threads a[data-thread-id]');
     if (!link || event.defaultPrevented || event.button || event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return;
     if (link.origin !== location.origin || link.pathname !== '/clew/' &&
         !((link.dataset.person || link.closest('#summary')) && link.pathname === '/') || link.target || link.hasAttribute('download')) return;

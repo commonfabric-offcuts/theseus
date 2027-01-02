@@ -287,10 +287,10 @@ button:enabled, a[href] { cursor: pointer; }
 #thread-cover .cover-run-buttons button { text-align: end; }
 .cover-run button { min-height: 32px; min-width: 44px; }
 .cover-run-status, .cover-warning, .cover-run [role=status] { grid-column: 1 / -1; color: var(--read); font-size: 14px; }
-.cover-run-status { margin-top: -3px; }
+.cover-run-status { display: flex; align-items: center; flex-wrap: wrap; column-gap: 14px; margin-top: -3px; }
 .cover-run-status a { white-space: nowrap; }
 .cover-run button:enabled:hover, .cover-run-status :is(a, button):focus-visible { color: var(--ink); text-decoration: underline; }
-.cover-run-status .cover-action-schedule { margin-left: 14px; overflow-wrap: anywhere; max-width: calc(100% - 14px); }
+.cover-run-status .cover-action-schedule { overflow-wrap: anywhere; max-width: 100%; }
 .cover-action-schedule > span::before, .cover-schedule-suffix::before { content: ' · '; }
 .cover-run:has(.cover-warning:not([hidden])) .cover-run-buttons { grid-row: 4; grid-column: 1 / -1; }
 .cover-run:has(.cover-warning:not([hidden])) .cover-run-status { margin-top: 4px; }

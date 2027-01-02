@@ -59,8 +59,19 @@ async function exercise(browser, engine, width) {
       }
       return route.continue();
     });
+    let documentStart;
     async function open(visit = url) {
       await visits.goto(visit);
+      documentStart = await page.evaluate(() => performance.timeOrigin);
+      await ready();
+    }
+    async function backFromResult() {
+      assert.equal(await page.evaluate(() => performance.timeOrigin), documentStart, 'Result reloaded Clew');
+      await page.goBack();
+      await page.waitForURL(u => u.searchParams.get('message') === root);
+      await ready();
+    }
+    async function ready() {
       await page.locator('#reply[data-journal=ready]').waitFor({ state: 'attached' });
       await run('send').waitFor();
       await page.evaluate(() => document.fonts.ready);
@@ -95,7 +106,7 @@ async function exercise(browser, engine, width) {
           check.text = 'Check the irrigation plan for the trees on the far side of the orchard and write a watering report';
           check.owner = 'orchard-maintenance-and-irrigation-coordinator';
           count.schedule = { kind: 'after_activity', tz: 'UTC', min_gap_hours: poll >= 3 ? 4 : 2,
-            next_ms: null, next_due_ms: 1800000000000 + Math.min(poll, 1) * 60000 };
+            next_ms: null, next_due_ms: 1800000000000 + (poll === 2 ? 1 : poll) * 60000 };
           if (poll >= 2) {
             facts.cover.refresh_revision = facts.cover_refresh_revision = 99;
             facts.cover.refresh = facts.cover_refresh = { state: 'pending', operation_id: 'changed' };
@@ -131,6 +142,31 @@ async function exercise(browser, engine, width) {
     await edit.waitFor({ state: 'detached' });
     await press(schedule('count'));
     assert.equal(await gap.inputValue(), '4');
+    await press(edit.getByRole('button', { name: 'Cancel' }));
+    const chip = schedule('count'), result = row('count').getByRole('link', { name: 'Result' });
+    for (const control of [chip, result]) {
+      await control.focus();
+      await change();
+      assert(await control.evaluate(el => el === document.activeElement),
+        'Activity poll dropped focus from ' + await control.innerText());
+    }
+    async function pressAcrossPoll(control) {
+      await control.scrollIntoViewIfNeeded();
+      const box = await control.boundingBox();
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+      await page.mouse.down();
+      try { await change(); }
+      finally { await page.mouse.up(); }
+    }
+    await pressAcrossPoll(chip);
+    await edit.waitFor();
+    await press(edit.getByRole('button', { name: 'Cancel' }));
+    await pressAcrossPoll(result);
+    await page.waitForURL(u => u.searchParams.get('message') === done);
+    await page.locator('#messages [data-id="' + done + '"]').first().waitFor();
+    await backFromResult();
+    await press(chip);
+    await edit.waitFor();
     gate = Promise.withResolvers();
     try {
       const held = page.waitForRequest(origin + '/api/bootstrap');
@@ -172,7 +208,7 @@ async function exercise(browser, engine, width) {
       await press(link);
       await page.waitForURL(u => u.searchParams.get('message') === message);
       await page.locator('#messages [data-id="' + message + '"]').filter({ hasText: text }).first().waitFor();
-      await open();
+      await backFromResult();
     }
 
     await press(schedule('send'));
@@ -251,6 +287,13 @@ async function exercise(browser, engine, width) {
     assert.equal(requests[2].kind, 'action.schedule');
     assert.equal((await cover()).actions.find(a => a.id === 'count').schedule.every_hours, 4);
     await row('count').locator('.has-schedule').waitFor();
+    if (phone) {
+      const words = await row('count').getByText('Count the new trees', { exact: true }).boundingBox();
+      const wrapped = await chip.boundingBox();
+      const resultBox = await result.boundingBox();
+      assert(wrapped.y >= resultBox.y + resultBox.height && Math.abs(wrapped.x - words.x) < 1,
+        'Wrapped Schedule must start at the text edge');
+    }
     await picture('saved');
     await press(schedule('count'));
     await picker.waitFor();

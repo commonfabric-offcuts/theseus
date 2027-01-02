@@ -462,7 +462,9 @@ a lost request and a lost receipt, and verifies the run count and saved
 schedule through Core. A separate visit supplies a People session and projected
 schedule updates to check that concealment closes the dialog and that an
 empty poll or cover refresh leaves edits intact. It also checks keyboard
-focus and label position across Run. Set `CLEW_PICTURES` to keep the views.
+focus and label position across Run. It holds focus and a pointer press on
+Schedule and Result across activity polls and checks where Schedule wraps
+on a phone. Set `CLEW_PICTURES` to keep the views.
 
 The entry check opens each page in a fresh context on the same new loopback
 instance. It requires the original startup module on the default page and
