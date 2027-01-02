@@ -21,11 +21,22 @@ function hint(doc, file) {
 // or apply its styles to this page, and never wait for hints before leaving.
 export function warmRelease(doc, stamp, signal) {
   if (typeof stamp !== 'string' || !/^[0-9a-f]{20}$/.test(stamp)) return;
-  for (const file of ['app.mjs', 'clew.css', 'messages.css', 'reply.css', 'topics.css', 'ask.css']) {
+  const files = ['app.mjs', 'clew.css', 'messages.css', 'reply.css', 'topics.css', 'ask.css'];
+  // WebKit cancels pending hints before pagehide aborts the session.
+  // A prevented unload can leave this document open for real failures.
+  let unloading, pending = files.length;
+  const leaving = event => { unloading = event; };
+  doc.defaultView.addEventListener('beforeunload', leaving, { signal });
+  for (const file of files) {
     const link = hint(doc, '/b/' + stamp + '/' + file);
-    link.onload = () => link.remove();
-    link.onerror = () => {
+    function finish() {
       link.remove();
+      if (--pending === 0) doc.defaultView.removeEventListener('beforeunload', leaving);
+    }
+    link.onload = finish;
+    link.onerror = () => {
+      finish();
+      if (signal.aborted || (unloading && !unloading.defaultPrevented)) return;
       // WebKit can reuse a failed hint on Reload, leaving a dead script
       // or an empty stylesheet. Bypass that entry once, even if the file
       // is still unavailable. The next navigation can then fetch normally.
