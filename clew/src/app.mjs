@@ -388,6 +388,7 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed, sent
       if (room.keep && !await room.keep()) return false;
       return !signal.aborted && topicWriter.flush();
     },
+    threadPinned: async id => pins?.threadPinned(id),
     reply: id => navigate(new URL('/clew/?' + new URLSearchParams({ topic: topicId, message: id }),
       location.href).href + (session.windowView ? location.hash : ''), { replyTo: id }),
     refresh, list: outline.refresh, life: life.signal, navigate, closed, room: () => room,

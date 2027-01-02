@@ -88,15 +88,20 @@ export function sameTopic(topic, next, actor) {
 
 export function checkedOpener(answer, topic, row) {
   const item = answer.items?.[0];
-  if (Array.isArray(answer.items) && answer.items.length === 1 && !row.blocked &&
-      (answer.topic_id == null || answer.topic_id === topic) && hasMessageActions(item) && item.topic_id === topic &&
-      item.id === row.id && item.stack_position?.root_id === row.id && Number.isSafeInteger(item.seq) &&
-      item.seq > 0 && item.seq <= row.through && !filed(item) &&
-      (!item.stack_position.below || row.kept) &&
-      (row.aside == null || item.stack_position.aside_revision === row.aside)) return item;
+  const position = item?.stack_position;
+  if (!Array.isArray(answer.items) || answer.items.length !== 1 || row.blocked ||
+      answer.topic_id != null && answer.topic_id !== topic || !hasMessageActions(item) || item.topic_id !== topic ||
+      item.id !== row.id || position?.root_id !== row.id || !Number.isSafeInteger(item.seq) ||
+      item.seq < 1 || !Number.isSafeInteger(row.through) || item.seq > row.through ||
+      row.aside != null && position.aside_revision !== row.aside) return;
+  if (row.filed) {
+    // Refiling into the same shelf or a new reply can leave the title unchanged.
+    if (Number.isSafeInteger(row.aside) && row.aside > 0 && filed(item) &&
+        row.filed === (position.aside_done ? 'Done' : 'Archived') && position.at?.messages === row.through) return item;
+  } else if (!filed(item) && (!position.below || row.kept)) return item;
 }
 
-export function mountMenus(page, signal, session, { reply, refresh, list, room, life, navigate, closed, threadRows, explain, request }) {
+export function mountMenus(page, signal, session, { reply, refresh, list, room, life, navigate, closed, threadRows, explain, request, threadPinned }) {
   const { api, bootstrap } = session;
   const doc = page.ownerDocument, win = doc.defaultView;
   const current = () => !signal.aborted && !api.peopleChecking && !page.hidden;
@@ -234,6 +239,13 @@ export function mountMenus(page, signal, session, { reply, refresh, list, room, 
     const id = card?.dataset.id ?? threadId(rail);
     const item = fetched ?? messages?.get(id);
     const row = pagedThreads.get(rail);
+    const changed = 'Thread changed. Try again.';
+    const refusal = opener => opener?.removal || opener?.withheld ? 'Open the thread first to use its actions.' : changed;
+    if (event.filedRow && !same(event.filedRow, row)) return explain(changed);
+    if (row?.filed && !fetched && item && !checkedOpener({ items: [item] }, page.dataset.topic, row)) {
+      event.preventDefault();
+      return explain(refusal(item));
+    }
     if (!item && row && row.id === id && !row.blocked) {
       event.preventDefault();
       const topicId = page.dataset.topic;
@@ -243,9 +255,9 @@ export function mountMenus(page, signal, session, { reply, refresh, list, room, 
       return request(rail, (_, answer) => {
         if (!rail.isConnected || !page.contains(rail) || !rail.getClientRects().length ||
             rail.closest('[hidden], [inert]') || !same(pagedThreads.get(rail), row) || threadId(rail) !== id ||
-            page.dataset.topic !== topicId || messages?.has(id)) return explain('The list changed. Open actions again.');
+            page.dataset.topic !== topicId || messages?.has(id)) return explain(row.filed ? changed : 'The list changed. Open actions again.');
         const opener = checkedOpener(answer, topicId, row);
-        if (!opener) return explain('Couldn’t confirm this thread. Open the thread to check.');
+        if (!opener) return explain(row.filed ? refusal(answer.items?.[0]) : 'Couldn’t confirm this thread. Open the thread to check.');
         open({ target: rail, type, clientX, clientY, preventDefault() {} }, key, null, opener);
       }, { point, retryable: !key, retried: event.retried, expires: event.expires,
         keyboard: type === 'keydown' ? rail : null,
@@ -262,11 +274,12 @@ export function mountMenus(page, signal, session, { reply, refresh, list, room, 
     const rows = fetched ? new Map([[id, item]]) : messages;
     const root = filingRoot(item, rows, bootstrap.actor_kind);
     if (key === 'wiki' && !root || key === 'reply' && item.whisper) return;
+    const requiresRow = fetched || row?.filed;
     const valid = () => current() && (!dialog || (dialog.open && dialog.dataset.message === id && card.isConnected)) &&
       anchor.isConnected && !anchor.closest('[hidden]') &&
+      (!requiresRow || same(pagedThreads.get(rail), row) && !rail.closest('[inert]')) &&
       (topic ? rail.dataset.topicId === topic.id && sameTopic(topic, topics.find(t => t.id === topic.id), bootstrap.actor) :
-        fetched ? !messages?.has(id) && threadId(rail) === id &&
-          same(pagedThreads.get(rail), row) && !rail.closest('[inert]') && page.dataset.topic === item.topic_id :
+        fetched ? !messages?.has(id) && threadId(rail) === id && page.dataset.topic === item.topic_id :
         (card ? card.dataset.id : threadId(rail)) === id && sameMessage(item, messages.get(id)) &&
         (!root || sameMessage(root, filingRoot(item, messages, bootstrap.actor_kind))));
     const choose = choice => {
@@ -311,7 +324,12 @@ export function mountMenus(page, signal, session, { reply, refresh, list, room, 
     const shown = menu = presentMenu({ anchor, label: topic ? 'Topic' : card ? card.getAttribute('aria-label') : 'Thread',
       excerpt: rail?.matches('.thread-title-button, #thread-more, #held-more, #window-actions') ? doc.getElementById('thread-title').textContent :
         rail?.matches('a') ? rail.firstElementChild.textContent : rail?.textContent ?? item.body?.slice(0, 120),
-      current: valid, groups, choose,
+      current() {
+        if (valid()) return true;
+        if (row?.filed && !signal.aborted && !page.hidden) explain(changed);
+        return false;
+      },
+      groups, choose,
       restoreTo: event.type === 'keydown' || titleMenu ? rail ?? node : anchor, closed: () => { menu = null; },
       point: event.type === 'contextmenu' ? { x: event.clientX, y: event.clientY } : null });
     // Reserve the rows immediately. Only a matching fresh projection may
@@ -337,11 +355,17 @@ export function mountMenus(page, signal, session, { reply, refresh, list, room, 
         shown.unverified();
       });
     } else if (rail) {
-      void actions.read('topic_pins', { topic_id: item.topic_id }, shown.signal).then(answer => {
+      // A filed row spends its one lookup on the opener. Use the visit’s
+      // existing pin summary, including any pending refresh.
+      const checkPin = row?.filed ? threadPinned(id) :
+        actions.read('topic_pins', { topic_id: item.topic_id }, shown.signal).then(answer => {
+          if (answer.topic_id === item.topic_id && Array.isArray(answer.pins))
+            return answer.pins.some(pin => pin.kind === 'dossier' && pin.id === id);
+        });
+      void checkPin.then(value => {
         if (!shown.open || !valid()) return;
-        if (answer.topic_id !== item.topic_id || !Array.isArray(answer.pins)) return shown.confirm('pin', null);
-        pinned = answer.pins.some(pin => pin.kind === 'dossier' && pin.id === id);
-        shown.confirm('pin', pinned ? 'Unpin' : 'Pin');
+        pinned = value;
+        shown.confirm('pin', pinned == null ? null : pinned ? 'Unpin' : 'Pin');
       }).catch(() => shown.confirm('pin', null));
     }
   }

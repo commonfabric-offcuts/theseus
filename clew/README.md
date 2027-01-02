@@ -770,6 +770,18 @@ set. To open an active row's menu in either list, Clew reads that one
 opener and keeps the filing boundary shown in the list. Escape, scrolling
 the row away and a change of topic cancel a pending lookup.
 
+Done and Archived rows carry the filing revision and newest message from
+the archive page. Pressing ⋯ checks the opener against both values and
+the shelf before offering Reopen or Bring back. A changed row shows a
+short notice. The visit’s pin summary supplies Pin or Unpin.
+
+Run `node clew/check-filed-menus.mjs FIXTURE SCRATCH [CHECKOUT]` in the
+same browser environment. Each Copy link, stale refusal and restore starts
+in a fresh tab. The check counts page and menu reads and verifies the
+remaining rows on the disposable board. Append `--topic-keyboard` after
+the checkout to use Shift+F10 on topic rows where the old layout overlaps
+buttons. Use `--expect-refusal` on a control that predates filed menus.
+
 ## Pinned pieces
 
 Pinned shares the topic tabs with Feed, Team and Knowledge. It keeps the
