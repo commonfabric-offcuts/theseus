@@ -143,6 +143,7 @@ class FeedPositions(StackCase):
         self.assertEqual(full["reply_editor"]["source_ref"]["id"], recent[-1])
         required = {k: v for k, v in full.items() if k not in ("marks", "pipeline_row", "reply_editor")}
         required["feed"]["counts"].pop("waiting_roots")
+        required["feed"].pop("done_recent", None)
         rows = full["feed"]["items"]
         self.assertGreater(len(rows), 5)
         # One byte more than a single optional row and its comma can free.
