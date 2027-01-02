@@ -440,12 +440,15 @@ matching the installed WebKit.
 
 Checks that navigate a page more than once use `watchPage(page)` for
 `goto`, `reload`, `goBack` and `goForward`. Assert that `visits.failures()` is
-empty after the page settles. Each WebKit access-control error needs its
-own exact-URL fetch cancellation from the outgoing main frame, within 50 ms
-of a check-initiated document navigation. A second document change or a
-refusal still in progress rules out a match. Failures include redacted request
-timings. The loopback reload check verifies 20 cancellations and a real
-refused read. The unit tests replay the extra error WebKit sometimes emits.
+empty after the page settles. For a same-tab link use
+`visits.follow(destination, () => link.click())` or the touch equivalent.
+The watcher recognizes only WebKit’s exact same-origin `/api/` access-control
+message between a marked main document request and the main frame commit.
+The replacement must succeed. A nearby HTTP refusal or non-cancellation
+failure still counts, even if it settles later. Diagnostics retain redacted
+request timings and the document number for each excluded error. The loopback
+check exercises reloads and refused reads. Unit tests replay duplicate
+rejections and reads started while leaving the page.
 
 The cover check supplies short and long covers in the loopback opening
 response and stubs the refresh receipt. It checks the target and revision,
