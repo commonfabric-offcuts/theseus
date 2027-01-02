@@ -29,7 +29,7 @@ function filed(item) {
     { words: 'Already archived', label: 'Bring back' };
 }
 
-function choices(item, card, root, actor, inReader) {
+function choices(item, card, root, actor, inReader, canAsk) {
   const link = option('link', 'Copy link'), file = root && option('wiki', 'File to wiki…', '⌥K');
   const where = [option('tab', 'Tab')];
   if (!window.matchMedia('(max-width: 760px)').matches && !document.getElementById('clew').hasAttribute('data-thread-window')) {
@@ -40,7 +40,7 @@ function choices(item, card, root, actor, inReader) {
     return [
       [option('star', item.acts?.starred ? 'Unstar' : 'Star'),
         !item.whisper && option('reply', 'Reply', 'R'),
-        other && item.author_kind === 'agent' && option('update', again(item.acts?.message_refresh) ? 'Ask again' : 'Ask for update'),
+        other && item.author_kind === 'agent' && canAsk && option('update', again(item.acts?.message_refresh) ? 'Ask again' : 'Ask for update'),
         other && option('unread', 'Mark unread'),
         !inReader && option('fold', card.dataset.foldLines ? 'Open message' : 'Fold', 'X')],
       [!item.whisper && row('Quote in', option('Start a new dossier', 'This topic'), option('Start a topic from this', 'New topic')),
@@ -52,7 +52,7 @@ function choices(item, card, root, actor, inReader) {
   const filing = state ? [option('reopen', state.label)] :
     [option('mark-done', 'Mark done', '⇧⌘→'), option('aside', 'Archive', '⌃⌘→')];
   return [
-    [option('rename', 'Rename'), option('cover', again(item.acts?.cover_refresh ?? item.stack_position?.cover?.refresh) ? 'Ask again' : 'Refresh the cover')],
+    [option('rename', 'Rename'), canAsk && option('cover', again(item.acts?.cover_refresh ?? item.stack_position?.cover_refresh ?? item.stack_position?.cover?.refresh) ? 'Ask again' : 'Refresh the cover')],
     [{ ...option('pin', 'Pin'), disabled: true }, row('Open in', ...where)],
     [(item.stack_position?.can_move || item.dossier?.can_move) && !item.whisper && row('Move to', option('Move dossier to a new topic', 'New topic…'), option('Move to topic…', 'Another…')),
       row('Join', option('join-up', 'Above'), option('join-down', 'Below')),
@@ -72,7 +72,9 @@ function sameMessage(item, next) {
     next.stack_position?.can_move === item.stack_position?.can_move && next.dossier?.can_move === item.dossier?.can_move &&
     next.stack_position?.aside_revision === item.stack_position?.aside_revision &&
     next.acts?.star_revision === item.acts?.star_revision &&
-    next.acts?.cover_revision === item.acts?.cover_revision;
+    next.acts?.cover_revision === item.acts?.cover_revision &&
+    next.acts?.cover_refresh_revision === item.acts?.cover_refresh_revision &&
+    next.acts?.message_refresh_revision === item.acts?.message_refresh_revision;
 }
 
 export function mountMenus(page, signal, session, { reply, refresh, list, room, life, navigate, closed, threadRows }) {
@@ -205,9 +207,12 @@ export function mountMenus(page, signal, session, { reply, refresh, list, room, 
     if (!topic && (!available(item) || item.topic_id !== page.dataset.topic)) return;
     const root = filingRoot(item, messages, bootstrap.actor_kind);
     if (key === 'wiki' && !root || key === 'reply' && item.whisper) return;
+    const canAsk = () => !topic && room().statusLine.canAsk(item, card ? 'update' : 'cover');
+    const offered = canAsk();
     const valid = () => current() && (!dialog || (dialog.open && dialog.dataset.message === id && card.isConnected)) &&
       anchor.isConnected && !anchor.closest('[hidden]') &&
       (topic ? topics.includes(topic) : (card ? card.dataset.id : threadId(rail)) === id && sameMessage(item, messages.get(id)) &&
+        offered === canAsk() &&
         (!root || sameMessage(root, filingRoot(item, messages, bootstrap.actor_kind))));
     const choose = choice => {
       if (!valid()) return;
@@ -240,7 +245,7 @@ export function mountMenus(page, signal, session, { reply, refresh, list, room, 
         key, label: label.replace('Mark Done', 'Mark done').replace('Copy Link', 'Copy link').replace('Back to Active', 'Back to active'),
       }));
     const groups = topic ? [topicChoices(topic, true).map(t => ({ ...option(t.key, t.label),
-      disabled: !['settings', 'copy'].includes(t.key) }))] : choices(item, card, root, bootstrap.actor, Boolean(dialog));
+      disabled: !['settings', 'copy'].includes(t.key) }))] : choices(item, card, root, bootstrap.actor, Boolean(dialog), offered);
     if (!groups[0].length) return;
     event.preventDefault();
     menu?.close();

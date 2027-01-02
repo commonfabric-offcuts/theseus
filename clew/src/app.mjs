@@ -444,6 +444,7 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed) {
       },
     });
     room.views = views;
+    if (!initial) statusLine.recheck();
     room.commit = opening.commit;
     currentMessages = forYouMessages = views.messages;
     // Remove the empty-page notice before paging anchors the first card.

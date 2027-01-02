@@ -29,9 +29,8 @@ export function clewRequest(doc, target) {
   } };
 }
 
-export function available(person, views) {
-  return person?.kind === 'agent' && person.enabled && person.receiving !== false && !person.seat_ended &&
-    !views.topic.archived && !views.topic.replaced_by && views.outcomeTarget?.word !== 'reached';
+function available(person) {
+  return person?.kind === 'agent' && person.enabled && person.receiving !== false && !person.seat_ended;
 }
 
 // Pin summaries carry the refresh revision, not the current cover revision.
@@ -43,24 +42,64 @@ export function currentCover(target, current, topic) {
 }
 
 export function refreshActions(signal, { api, bootstrap }, views, tell, redraw) {
-  const read = async (name, args) => checkedView(await api.view(name, args,
-    { signal, readClass: 'foreground', whileBusy: () => !signal.aborted }), bootstrap.instance_id);
-  let checked;
-  function permitted(person) {
-    const view = views();
-    if (!available(person, view)) return false;
-    // Only quiet lines need this read. Share it across the visit's copies
-    // and invalidate it when the topic header changes.
-    if (checked?.topic !== view.topic) {
-      const entry = checked = { topic: view.topic, open: false };
-      const workspace_id = view.topic.workspace_id;
-      read('workspace', { workspace_id }).then(({ workspace }) => {
-        if (signal.aborted || checked !== entry) return;
-        entry.open = workspace.id === workspace_id && workspace.end === null;
-        if (entry.open) redraw();
-      }).catch(() => { if (checked === entry) checked = null; });
+  const read = async (name, args, background = false) => checkedView(await api.view(name, args, background ?
+    { signal, readClass: 'background', quietBusy: true, retryBusy: false } :
+    { signal, readClass: 'foreground', retryBusy: 'opening', whileBusy: () => !signal.aborted }), bootstrap.instance_id);
+  // The topic header is readable by topic-only participants. They cannot
+  // necessarily read the parent workspace. Outcome closure archives its
+  // topics, and reaching a target is reported separately in that header.
+  const checked = new Map(), covers = new Map(), authors = new Map();
+  const check = async (batch, cover) => {
+    if (signal.aborted) return;
+    const topic_id = views().topic.id;
+    const rows = [...batch.values()];
+    batch.clear();
+    while (!signal.aborted && rows.length) {
+      const group = rows.splice(0, 32);
+      const ids = group.map(entry => entry.id);
+      try {
+        const result = await read(cover ? 'dossier_selection' : 'actors',
+          cover ? { topic_id, message_ids: ids } : { kind: 'agent', ids, limit: ids.length }, true);
+        if (signal.aborted) return;
+        const allowed = new Set(cover ?
+          result.items.filter(item => result.topic_id === topic_id && item.cover_refresh_eligible).map(item => item.message_id) :
+          result.items.filter(item => item.kind === 'agent' && !item.seat_ended).map(item => item.id));
+        for (const entry of group) {
+          entry.allowed = allowed.has(entry.id);
+          entry.until = entry.allowed ? Infinity : Date.now() + 60_000;
+        }
+        redraw();
+      } catch {
+        // A failed background check cannot authorize a write. Try on a
+        // later live update or clock tick, never loop on a busy response.
+        for (const entry of group) {
+          entry.allowed = false;
+          entry.until = Date.now() + 5000;
+        }
+        if (!signal.aborted) redraw();
+      }
     }
-    return checked.open;
+  };
+  function permitted(target, person) {
+    const { topic, outcomeTarget } = views();
+    if (topic.archived || topic.replaced_by || outcomeTarget?.word === 'reached') return false;
+    const cover = target.type === 'cover';
+    if (!cover && person) return available(person);
+    // An agent outside the active roster can still be the writer. For
+    // covers, Core resolves the writer and any coordinator fallback.
+    const id = cover ? target.id : target.refresh.recipient;
+    const batch = cover ? covers : authors;
+    const key = cover ? 'cover:' + target.refresh.request_id + ':' + target.refresh.state : 'agent:' + id;
+    const stamp = JSON.stringify([topic.coordinator_id, person?.enabled, person?.receiving, person?.seat_ended]);
+    let entry = checked.get(key);
+    if (entry?.stamp !== stamp || entry.until <= Date.now()) {
+      const allowed = entry?.stamp === stamp && entry.allowed;
+      entry = { id, stamp, allowed, until: Infinity };
+      checked.set(key, entry);
+      if (!batch.size) queueMicrotask(() => check(batch, cover));
+      batch.set(id, entry);
+    }
+    return entry.allowed;
   }
   async function send(doc, target, stillQuiet) {
     if (!target || signal.aborted) return;

@@ -164,6 +164,12 @@ async function exercise(engine, browser, width) {
     await remote('advance 21');
     await page.clock.fastForward(21 * 60_000);
     await surfaces('quiet', 'No answer from worker yet');
+    const retry = line(bubble).locator('button');
+    await retry.evaluate(button => { button.focus(); window.quietButton = button; window.quietCover = document.querySelector('.cover-stands'); });
+    await remote('note');
+    await page.waitForFunction(() => !window.quietCover.isConnected);
+    await frames();
+    assert(await retry.evaluate(button => button === window.quietButton && document.activeElement === button));
     await actions();
     await press(controls.locator('[data-command=reader]'));
     await expect(reader, 'quiet', 'No answer from worker yet');
@@ -186,6 +192,7 @@ async function exercise(engine, browser, width) {
     await surfaces('asked', 'Asked worker');
     assert.deepEqual(sent.map(r => r.kind), ['message.refresh', 'stack.cover_refresh', 'message.refresh', 'stack.cover_refresh']);
     assert.equal(new Set(sent.map(r => r.operation_id)).size, 4);
+    assert.equal(sent[3].expected.cover_revision, sent[1].expected.cover_revision + 1);
     if (phone) {
       await remote('check');
       await surfaces('up_to_date', 'worker checked, nothing to change');
@@ -197,8 +204,41 @@ async function exercise(engine, browser, width) {
     await surfaces(null, '', '5-edited');
     assert.deepEqual(errors, []);
     assert(await page.evaluate(() => document === window.initialDocument));
+    // Interrupt an explicit menu retry before it reaches Core. A reload
+    // followed by the inline action must send the exact saved envelope.
+    await remote('ask-edited');
+    await expect(bubble, 'asked', 'Asked worker');
+    await remote('advance 21');
+    await page.clock.fastForward(21 * 60_000);
+    await expect(bubble, 'quiet', 'No answer from worker yet');
+    const journal = 'aim-next-message-refresh:' + JSON.stringify([instance, 'reader', mid]);
+    const drop = route => route.request().postDataJSON().kind === 'message.refresh' ? route.abort() : route.continue();
+    await page.route(origin + '/api/command', drop);
+    await actions();
+    const dropped = page.waitForRequest(req => req.url() === origin + '/api/command' && req.postDataJSON().kind === 'message.refresh');
+    await press(controls.locator('[data-command=update]'));
+    const envelope = (await dropped).postDataJSON();
+    assert.deepEqual(await page.evaluate(key => JSON.parse(localStorage.getItem(key)), journal), envelope);
+    await page.reload();
+    await page.unroute(origin + '/api/command', drop);
+    await expect(bubble, 'quiet', 'No answer from worker yet');
+    await press(line(bubble).getByRole('button', { name: 'Ask again' }));
+    await expect(bubble, 'asked', 'Asked worker');
+    assert.deepEqual(sent.at(-1), envelope);
+    assert.equal(await page.evaluate(key => localStorage.getItem(key), journal), null);
+    await remote('advance 21');
+    await page.clock.fastForward(21 * 60_000);
+    await expect(bubble, 'quiet', 'No answer from worker yet');
+    await remote('close');
+    await line(bubble).locator('button').waitFor({ state: 'detached' });
+    await bubble.locator('.refresh-line[data-phase=quiet]').waitFor();
+    assert.equal(await line(bubble).locator('button').count(), 0);
+    await actions();
+    assert.equal(await controls.locator('[data-command=update]').count(), 0);
+    assert.deepEqual(errors, []);
     console.log(JSON.stringify({ engine: engine.name(), version: browser.version(), width,
-      tap: phone, requests: sent.map(r => r.kind), unchangedUnread: false, editUnread: true }));
+      tap: phone, requests: sent.map(r => r.kind), unchangedUnread: false, editUnread: true,
+      revisionAfterNote: sent[3].expected.cover_revision, sameEnvelope: true, archivedRetry: false }));
   } catch (error) {
     console.error({ errors, status: await find('#reader-status').textContent(),
       lines: await find('.refresh-line').allTextContents(), url: page.url() });

@@ -76,9 +76,24 @@ def main():
                     assert ended["status"] == "ended", ended
                 elif action.startswith("advance "):
                     now += int(action.split()[1]) * 60_000
+                elif action == "note":
+                    # A revision note, like an owner's Done mark, advances
+                    # the cover revision but leaves the refresh request intact.
+                    before = board.view("dossier_cover", target)
+                    board.command("stack.cover", {"note": "Review is still in progress."}, target,
+                                  {"cover_revision": before["cover_revision"]}, actor="worker")
+                    after = board.view("dossier_cover", target)
+                    assert before["refresh"]["request_id"] == after["refresh"]["request_id"]
+                    assert after["cover_revision"] == before["cover_revision"] + 1
                 elif action == "check":
                     for p in pins():
                         board.command("refresh.complete", {}, {"request_id": p["refresh"]["request_id"]}, actor="worker")
+                elif action == "ask-edited":
+                    board.command("message.refresh", {}, target, {"message_revision": 2})
+                elif action == "close":
+                    workspace = {"workspace_id": "w"}
+                    version = board.view("workspace", workspace)["workspace"]["version"]
+                    board.command("outcome.end_set", {"state": "archived"}, workspace, {"workspace_revision": version})
                 elif action == "edit":
                     cover("**The porch light is ready.**\n\nThe replacement part arrived.")
                     board.command("message.edit", {"body": "**Seed orders for spring**\n\nPickup moved to Friday."},

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { refreshState, elapsed, refreshLines } from './src/refresh-status.mjs';
-import { available, clewRequest, currentCover, pinRequest, refreshActions } from './src/refresh-action.mjs';
+import { clewRequest, currentCover, pinRequest, refreshActions } from './src/refresh-action.mjs';
 import { configureCoverRefresh } from '../web/cover-refresh.mjs';
 
 const min = 60_000, hour = min * 60;
@@ -67,35 +67,66 @@ test('a pin uses the current revision after Done and never retries another reque
 
 const agent = { actor_id: 'robin', kind: 'agent', enabled: true, receiving: true };
 const bootstrap = { actor: 'reader', instance_id: 'my-board', authority: { authority_id: 'one', authority_epoch: 2 } };
-test('show retry only for an available agent in a confirmed open outcome', async () => {
-  const view = { topic: { workspace_id: 'garden' }, participants: [agent] };
-  for (const change of [{ enabled: false }, { receiving: false }, { seat_ended: true }, { kind: 'human' }]) {
-    assert.equal(available({ ...agent, ...change }, view), false);
-  }
-  assert.equal(available(agent, { topic: { archived: true } }), false);
-  assert.equal(available(agent, { ...view, outcomeTarget: { word: 'reached' } }), false);
+test('topic readers keep permissions across unrelated headers without a workspace read', async () => {
+  const view = { topic: { id: 'garden' }, participants: [agent] };
   const controller = new AbortController();
-  let calls = 0, end = { state: 'archived' }, draws = 0;
-  const api = { async view(name, args) {
-    assert.equal(name, 'workspace');
-    assert.equal(args.workspace_id, 'garden');
-    calls++;
-    return { instance_id: bootstrap.instance_id, workspace: { id: 'garden', end } };
+  const calls = [], request = { ...asked, phase: 'quiet' };
+  const api = { async view(name, args, options) {
+    calls.push({ name, args, options });
+    const items = name === 'actors' ? [{ id: 'robin', kind: 'agent' }] :
+      [{ message_id: 'root', cover_refresh_eligible: true }];
+    return { instance_id: bootstrap.instance_id, topic_id: 'garden', items };
   } };
-  const { permitted } = refreshActions(controller.signal, { api, bootstrap }, () => view,
-    assert.fail, () => draws++);
-  assert.equal(permitted(agent), false);
+  const { permitted } = refreshActions(controller.signal, { api, bootstrap }, () => view, assert.fail, () => {});
+  const message = { type: 'message', id: 'reply', refresh: request };
+  const cover = { type: 'cover', id: 'root', refresh: request };
+  assert.equal(permitted(message, agent), true);
+  for (const change of [{ enabled: false }, { receiving: false }, { seat_ended: true }, { kind: 'human' }]) {
+    assert.equal(permitted(message, { ...agent, ...change }), false);
+  }
+  assert.equal(calls.length, 0);
+  assert.equal(permitted(cover), false);
+  assert.equal(permitted(cover), false);
+  assert.equal(permitted(message), false);
   await new Promise(resolve => setImmediate(resolve));
-  assert.equal(permitted(agent), false);
-  assert.equal(calls, 1);
-  assert.equal(draws, 0);
-  view.topic = { ...view.topic };
-  end = null;
-  assert.equal(permitted(agent), false);
-  await new Promise(resolve => setImmediate(resolve));
-  assert.equal(permitted(agent), true);
-  assert.equal(calls, 2);
-  assert.equal(draws, 1);
+  view.topic = { ...view.topic, version: 2 };
+  assert.equal(permitted(cover), true);
+  assert.equal(permitted(message), true);
+  assert.deepEqual(calls.map(c => c.name), ['dossier_selection', 'actors']);
+  assert(calls.every(c => c.options.readClass === 'background' && c.options.retryBusy === false));
+  view.topic.archived = true;
+  assert.equal(permitted(cover), false);
+  assert.equal(permitted(message, agent), false);
+  view.topic.archived = false;
+  view.outcomeTarget = { word: 'reached' };
+  assert.equal(permitted(message, agent), false);
+  controller.abort();
+});
+
+test('a busy pin read is bounded and a checked message menu cannot bypass revocation', async () => {
+  const view = { topic: { id: 'garden' }, participants: [agent] };
+  const controller = new AbortController(), notices = [], calls = [];
+  const api = { async view(name, args, options) {
+    calls.push({ name, options });
+    throw Error('Busy');
+  } };
+  const signal = controller.signal, session = { api, bootstrap };
+  const { send } = refreshActions(signal, session, () => view, text => notices.push(text), assert.fail);
+  await send({}, { type: 'cover', id: 'root', refresh: asked }, () => true);
+  assert.equal(calls[0].name, 'dossier_cover');
+  assert.equal(calls[0].options.retryBusy, 'opening');
+  assert.equal(calls[0].options.readClass, 'foreground');
+  assert.equal(notices.length, 1);
+  const lines = refreshLines(signal, session, () => view, assert.fail);
+  const item = { id: 'message', revision: 2, acts: { message_refresh: { ...asked, state: 'completed',
+    completion: 'unchanged', completed_ms: Date.now(), expires_ms: Date.now() + 24 * hour } } };
+  assert.equal(lines.canAsk(item, 'update'), true);
+  view.participants = [{ ...agent, enabled: false }];
+  assert.equal(lines.canAsk(item, 'update'), false);
+  assert.equal(lines.menu({}, item, 'update'), undefined);
+  view.participants = [agent];
+  view.topic.archived = true;
+  assert.equal(lines.canAsk(item, 'update'), false);
   controller.abort();
 });
 
@@ -134,7 +165,7 @@ test('expiry of a first cover removes the line before rechecking the held title 
       remove() { host.line = null; } }) },
     append(line) { this.line = line; line.parentNode = this; } };
   host.classList.remove = host.classList.delete;
-  const lines = refreshLines(controller.signal, { bootstrap }, () => ({ participants: [agent] }), assert.fail);
+  const lines = refreshLines(controller.signal, { bootstrap }, () => ({ topic: { id: 'garden' }, participants: [agent] }), assert.fail);
   let closed = 0;
   lines.cover(host, 'root', { revision: 0, refresh: { ...asked, observed_revision: 0, state: 'completed',
     completion: 'unchanged', completed_ms: 100, expires_ms: 100 + 24 * hour } }, () => {

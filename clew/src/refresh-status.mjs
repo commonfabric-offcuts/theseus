@@ -40,7 +40,23 @@ export function refreshLines(signal, session, views, tell) {
   const personFor = id => views().participants.find(p => actorId(p) === id);
   const phaseOf = target => refreshState(target.refresh,
     target.type === 'cover' ? target.refresh?.observed_revision : target.revision, actor, Date.now());
-  const mayRetry = target => phaseOf(target)?.retry && permitted(personFor(target.refresh.recipient));
+  const mayRetry = target => phaseOf(target)?.retry && permitted(target, personFor(target.refresh.recipient));
+  function menuTarget(item, choice) {
+    const position = item.stack_position;
+    return choice === 'update' ? messageTarget(item) : { type: 'cover', id: item.id,
+      revision: item.acts?.cover_revision ?? position?.cover_revision,
+      refresh: item.acts?.cover_refresh ?? position?.cover_refresh ?? position?.cover?.refresh,
+      refresh_revision: item.acts?.cover_refresh_revision ?? position?.cover_refresh_revision ?? position?.cover?.refresh_revision };
+  }
+  function canAsk(item, choice) {
+    const target = menuTarget(item, choice);
+    if (!target) return false;
+    const request = target.refresh;
+    if (!request) return true;
+    if (request.state === 'pending') return mayRetry(target);
+    if (phaseOf(target)?.phase !== 'up_to_date') return true;
+    return request.recipient !== actor && permitted(target, personFor(request.recipient));
+  }
   const lines = new Map();
   let timer, due = Infinity;
   function tick() {
@@ -69,7 +85,8 @@ export function refreshLines(signal, session, views, tell) {
     }
     const { phase, at } = state;
     const who = request.recipient, person = personFor(who);
-    const retry = state.retry && permitted(person);
+    const allowed = (state.retry || phase === 'up_to_date') && who !== actor && permitted(target, person);
+    const retry = state.retry && allowed;
     const name = person ? actorName(person) : nameForId(who);
     let row = old;
     if (!row || row.line.parentNode !== host || row.phase !== phase || row.name !== name ||
@@ -125,12 +142,10 @@ export function refreshLines(signal, session, views, tell) {
     message: (host, item) => draw(host, item.acts?.message_refresh && messageTarget(item)),
     cover: (host, id, cover, expired) => draw(host, cover && { ...cover, type: 'cover', id }, expired),
     pin: (host, pin) => draw(host, pinRequest(pin)),
+    canAsk,
+    recheck() { if (lines.size) tick(); },
     menu(doc, item, choice) {
-      const target = choice === 'update' ? messageTarget(item) : { type: 'cover', id: item.id,
-        revision: item.acts?.cover_revision, refresh: item.acts?.cover_refresh,
-        refresh_revision: item.acts?.cover_refresh_revision };
-      if (target?.refresh?.state === 'pending' && !mayRetry(target)) return;
-      return send(doc, target);
+      if (canAsk(item, choice)) return send(doc, menuTarget(item, choice));
     },
   };
 }
