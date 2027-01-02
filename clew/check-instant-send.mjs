@@ -7,6 +7,7 @@ import { createRequire } from 'node:module';
 import { createInterface } from 'node:readline';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
+import { crc32 } from 'node:zlib';
 import { watchPage } from './check-page-errors.mjs';
 import { paste } from './check-paste.mjs';
 
@@ -25,6 +26,29 @@ async function until(event, message) {
   await Promise.race([event.promise, new Promise((_, reject) => {
     timeout.onabort = () => reject(Error(message));
   })]);
+}
+
+// The same logical size as the pasted picture, at 144 dpi.
+async function highDensity(root) {
+  const png = await root.evaluate(() => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 240;
+    canvas.height = 160;
+    const pen = canvas.getContext('2d');
+    pen.fillStyle = '#f1d588';
+    pen.fillRect(0, 0, 240, 160);
+    pen.fillStyle = '#284c34';
+    pen.fillRect(0, 100, 240, 60);
+    return canvas.toDataURL().split(',')[1];
+  });
+  const bytes = Buffer.from(png, 'base64'), density = Buffer.alloc(21);
+  density.writeUInt32BE(9);
+  density.write('pHYs', 4);
+  for (const at of [8, 12]) density.writeUInt32BE(5669, at);
+  density[16] = 1;
+  density.writeUInt32BE(crc32(density.subarray(4, 17)), 17);
+  await root.locator('input[type=file]').setInputFiles({ name: 'orchard.png', mimeType: 'image/png',
+    buffer: Buffer.concat([bytes.subarray(0, 33), density, bytes.subarray(33)]) });
 }
 
 async function exercise(browser, width, scenario) {
@@ -56,8 +80,23 @@ async function exercise(browser, width, scenario) {
   const receipt = Promise.withResolvers(), refresh = Promise.withResolvers(), refusal = Promise.withResolvers();
   let block = false, saved, start, elapsed;
   const result = { engine, width, scenario };
+  async function checkPosition() {
+    const positions = await page.evaluate(async () => {
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      const values = window.positions;
+      window.positions = null;
+      return values;
+    });
+    assert(positions.length > 2);
+    result.top = positions[0];
+    result.shift = Math.max(...positions) - Math.min(...positions);
+    result.frames = positions.length - 1;
+    assert(result.shift <= 1, JSON.stringify([...new Set(positions)]));
+  }
   const textOnly = scenario === 'held-text' || scenario === 'live-text';
-  const receiptFirst = scenario === 'held' || scenario === 'held-text';
+  const late = scenario === 'late';
+  const bytes = Promise.withResolvers(), waitingForBytes = Promise.withResolvers();
+  const receiptFirst = late || scenario === 'held' || scenario === 'held-text';
   try {
     await page.route(origin + '/api/view', async route => {
       const { name, args } = route.request().postDataJSON();
@@ -123,7 +162,29 @@ async function exercise(browser, width, scenario) {
       elapsed = performance.now() - start;
       return route.fulfill({ response });
     });
-    await visit.goto(origin + '/clew/?topic=orchard&message=' + ask);
+    const url = origin + '/clew/?topic=orchard&message=' + ask;
+    if (late) {
+      // Reopen a saved picture draft on a device without local bytes.
+      const other = await browser.newPage(), source = watchPage(other);
+      try {
+        await source.goto(url);
+        const original = other.locator('#reply[data-journal=ready] textarea');
+        const save = other.waitForResponse(r => r.url() === origin + '/api/command' &&
+          r.request().postDataJSON().kind === 'draft.save' && r.request().postDataJSON().args.attachments?.length);
+        await original.fill(words);
+        await paste(original);
+        assert.equal((await (await save).json()).status, 'committed');
+      } finally {
+        await other.close();
+        assert.deepEqual(source.failures(), []);
+      }
+      await page.route(origin + '/api/media/read', async route => {
+        waitingForBytes.resolve();
+        await bytes.promise;
+        return route.continue();
+      });
+    }
+    await visit.goto(url);
     if (scenario === 'blocked') await until(opening, 'The reply read did not start');
     else await ready();
     if (scenario === 'new' || scenario === 'blocked') {
@@ -230,7 +291,12 @@ async function exercise(browser, width, scenario) {
       if (panel) await until(checkedSource, 'For you did not check its source');
       await page.waitForFunction(() => window.first);
       assert.deepEqual(await page.evaluate(() => window.first), { pending: 'Sending…', body: words, value: '' });
-      if (scenario === 'reader-receipt' || scenario === 'for-you') await shot(scenario + '-sending');
+      if (scenario === 'reader-receipt' || scenario === 'for-you') {
+        await shot(scenario + '-sending');
+        const rect = await dialog.locator('.reply-box:visible').boundingBox();
+        result.boxBottom = rect.y + rect.height;
+        assert(rect.y >= 0 && result.boxBottom <= page.viewportSize().height + 1);
+      }
       await field.fill(next);
       if (panel) {
         assert.equal(prepared.length, 0);
@@ -282,8 +348,12 @@ async function exercise(browser, width, scenario) {
       return;
     }
     await box.fill(words);
-    if (!textOnly) {
-      await paste(box);
+    if (late) {
+      await until(waitingForBytes, 'Restored picture was not read');
+      assert.equal(await box.inputValue(), words);
+    } else if (!textOnly) {
+      if (scenario === 'live-first') await highDensity(root);
+      else await paste(box);
       await root.locator('.reply-picture').filter({ hasText: 'orchard.png · Ready' }).waitFor();
       await root.locator('.reply-picture img[src]').evaluate(img => img.decode());
     }
@@ -314,9 +384,9 @@ async function exercise(browser, width, scenario) {
     await page.waitForFunction(() => window.first);
     const { ms, ...first } = await page.evaluate(() => window.first);
     result.firstFrameMs = ms;
-    assert.deepEqual(first, { body: words, status: 'Sending…', value: '', editable: true, pictures: textOnly ? 0 : 1, visible: true });
-    const { picture, filename } = await page.evaluate(() => window.previewFrame);
-    if (!textOnly) assert(picture?.width && picture.height);
+    assert.deepEqual(first, { body: words, status: 'Sending…', value: '', editable: true, pictures: textOnly || late ? 0 : 1, visible: true });
+    let { picture, filename } = await page.evaluate(() => window.previewFrame);
+    if (!textOnly && !late) assert(picture?.width && picture.height);
     await shot(scenario + '-sending');
     await box.fill(next);
     await box.press('Meta+Enter');
@@ -326,6 +396,7 @@ async function exercise(browser, width, scenario) {
       await retry.waitFor();
       assert.equal(await box.inputValue(), words);
       assert.deepEqual(sent, []);
+      await checkPosition();
       await retry.scrollIntoViewIfNeeded();
       await shot('refusal');
       await root.locator('.reply-picture img[src]').evaluate(img => img.decode());
@@ -381,6 +452,15 @@ async function exercise(browser, width, scenario) {
       // Start the seven seconds only once the server has committed.
       await until(committed, 'Missing public commitment');
       assert(saved);
+      if (late) {
+        bytes.resolve();
+        const img = preview.locator('img[src]');
+        await img.evaluate(node => node.decode());
+        picture = await img.boundingBox();
+        // Dismissing the keyboard leaves the visible input on screen.
+        await box.blur();
+        assert(await page.evaluate(() => document.activeElement === document.body));
+      }
       while (performance.now() - start < 7000) await delay(Math.ceil(7000 - (performance.now() - start)));
       assert(await waiting.isVisible());
       assert.equal(await box.inputValue(), next);
@@ -414,20 +494,12 @@ async function exercise(browser, width, scenario) {
     if (scenario !== 'retry') {
       const image = cards.locator('.message-picture img');
       if (picture) await image.evaluate(img => img.decode());
-      const positions = await page.evaluate(async () => {
-        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-        const values = window.positions;
-        window.positions = null;
-        return values;
-      });
-      assert(positions.length > 2);
-      result.top = positions[0];
-      result.shift = Math.max(...positions) - Math.min(...positions);
-      result.frames = positions.length - 1;
-      assert(result.shift <= 1, JSON.stringify([...new Set(positions)]));
+      await checkPosition();
       if (picture) {
         const published = await image.boundingBox();
         result.picture = [picture.width, picture.height, published.width, published.height];
+        assert.equal(picture.width, 120);
+        assert.equal(picture.height, 80);
         assert(Math.abs(published.width - picture.width) <= 1 && Math.abs(published.height - picture.height) <= 1);
         assert(!filename.includes('orchard.png'));
       }
@@ -442,6 +514,7 @@ async function exercise(browser, width, scenario) {
     receipt.resolve();
     refresh.resolve();
     refusal.resolve();
+    bytes.resolve();
     console.log(JSON.stringify({ ...result, sends: sent.length, preparations: prepared.length }));
     const closing = performance.now();
     await context.close();
@@ -450,7 +523,7 @@ async function exercise(browser, width, scenario) {
   }
 }
 
-const scenarios = ['held', 'live-first', 'held-text', 'live-text', 'retry', 'new', 'blocked', 'for-you', 'for-you-next', 'local-copy', 'reader-live', 'reader-receipt'];
+const scenarios = ['held', 'live-first', 'held-text', 'live-text', 'late', 'retry', 'new', 'blocked', 'for-you', 'for-you-next', 'local-copy', 'reader-live', 'reader-receipt'];
 const cases = CLEW_CASES?.split(',') ?? scenarios;
 try {
   assert(cases.every(name => scenarios.includes(name)));

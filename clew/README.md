@@ -554,6 +554,9 @@ For text and picture replies it samples the box on each frame from Send
 through the receipt and the permanent card. The top stays within one
 pixel while the writer enters the next thought. Pictures keep their
 published size, and the receipt leaves space for the cleared status line.
+The check covers a high-density PNG, a draft whose picture arrives after
+Send, dismissal of the keyboard and a refusal before scrolling to retry.
+It checks that the reply controls stay in view in Reader and For you.
 It also opens New thread during refused and stalled reads. Set
 `CLEW_PICTURES` to capture both engines at 390 and 1440 px on a disposable
 board, including Reader and For you.

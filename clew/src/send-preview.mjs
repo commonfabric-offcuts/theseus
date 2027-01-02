@@ -6,8 +6,16 @@ export function sendPreview(host, { signal, messages, bootstrap, place, newThrea
   const saved = new Map();
 
   function keep(render) {
-    if (!place || newThread || host.id !== 'reply' || host.closest('dialog')) render();
-    else place.holdWriter(render);
+    const dialog = host.closest('dialog');
+    if (dialog) {
+      // Reader and For you scroll independently of the thread.
+      const box = host.querySelector('.reply-box'), before = box.getBoundingClientRect();
+      render();
+      if (before.bottom > 0 && before.top < doc.defaultView.innerHeight) {
+        dialog.scrollTop += box.getBoundingClientRect().top - before.top;
+      }
+    } else if (place && !newThread && host.id === 'reply') place.holdWriter(render);
+    else render();
   }
   function reconcile() {
     for (const [id, row] of saved) {

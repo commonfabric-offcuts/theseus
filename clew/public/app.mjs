@@ -16326,7 +16326,11 @@ function readingPlace(host, bootstrap, topic, signal, incoming) {
   // height above a draft. Scrolling away hands the anchor back to the text.
   function writing(sending = false) {
     const reply = doc.getElementById('reply');
-    if (reply.closest('dialog') || (!sending && !reply.contains(doc.activeElement))) return;
+    if (reply.closest('dialog')) return;
+    // Tapping outside the keyboard can leave focus on the body before
+    // a live card replaces a preview. Scrolling away still wins below.
+    if (!sending && !reply.contains(doc.activeElement) &&
+        !(doc.activeElement === doc.body && reply.querySelector('.send-preview'))) return;
     const field = reply.querySelector('textarea');
     if (!field) return;
     const { top, bottom } = field.getBoundingClientRect();
@@ -21015,8 +21019,16 @@ function sendPreview(host, { signal, messages, bootstrap, place, newThread }, fi
   const saved = new Map();
 
   function keep(render) {
-    if (!place || newThread || host.id !== 'reply' || host.closest('dialog')) render();
-    else place.holdWriter(render);
+    const dialog = host.closest('dialog');
+    if (dialog) {
+      // Reader and For you scroll independently of the thread.
+      const box = host.querySelector('.reply-box'), before = box.getBoundingClientRect();
+      render();
+      if (before.bottom > 0 && before.top < doc.defaultView.innerHeight) {
+        dialog.scrollTop += box.getBoundingClientRect().top - before.top;
+      }
+    } else if (place && !newThread && host.id === 'reply') place.holdWriter(render);
+    else render();
   }
   function reconcile() {
     for (const [id, row] of saved) {
@@ -21671,7 +21683,13 @@ function draftNotice(session, { signal, live }, find, changed, failed, schedule)
 // A selection keeps its picture while the upload status and buttons change.
 // Restored drafts may need a media read. Queue those with the other images
 // and never install a late response into a new selection or visit.
-function replyPictures(uploads, signal, missing, repaint) {
+function replyPictures(uploads, signal, missing, keep, repaint) {
+  function size(image, { width, height }) {
+    // Only the outgoing bubble uses these dimensions. The draft keeps
+    // its cropped thumbnails even when the send is refused.
+    image.style.setProperty('--sent-width', Math.min(360, width, 420 * width / height) + 'px');
+    image.style.setProperty('--sent-ratio', width + ' / ' + height);
+  }
   const pictures = new Map();
   function discard(id) {
     const image = pictures.get(id);
@@ -21690,8 +21708,13 @@ function replyPictures(uploads, signal, missing, repaint) {
       // A lost local preview can still have a confirmed upload. Give
       // it a fresh preview attempt once the receipt arrives.
       if (missing.has(id) && entry.ready_descriptor) discard(id);
-      if (pictures.has(id)) continue;
+      const known = submission ? uploads.previewSubmissionSize(submission, ref) : uploads.previewSelectionSize(id);
+      if (pictures.has(id)) {
+        if (known) size(pictures.get(id), known);
+        continue;
+      }
       const image = document.createElement('img');
+      if (known) size(image, known);
       image.alt = '';
       image.decoding = 'async';
       pictures.set(id, image);
@@ -21710,10 +21733,18 @@ function replyPictures(uploads, signal, missing, repaint) {
       readInTurn(() => {
         if (!current()) return null;
         return submission ? uploads.previewSubmission(submission, ref) : uploads.preview(id);
-      }).then(blob => {
+      }).then(async blob => {
         if (!current()) return;
-        if (blob) image.src = URL.createObjectURL(blob);
-        else unreadable();
+        if (!blob) return unreadable();
+        image.src = URL.createObjectURL(blob);
+        // A restored draft may only have the bytes, including the
+        // original screen density. Its preview can finish after Send.
+        if (known) return;
+        const [info] = await Promise.all([pngPicture(blob), image.decode()]);
+        if (!current()) return;
+        const apply = () => size(image, shownSize(image.naturalWidth, image.naturalHeight, info?.scale));
+        if (image.closest('.send-preview')) keep(apply);
+        else apply();
       }).catch(unreadable);
     }
     for (const id of pictures.keys()) if (!ids.has(id)) discard(id);
@@ -21947,7 +21978,7 @@ async function mountReply(host, options) {
     window.addEventListener('resize', fitText, { signal });
     document.fonts.ready.then(() => { if (!signal.aborted) fitText(); });
   }
-  const previews = replyPictures(uploads, signal, missingPictures, () => {
+  const previews = replyPictures(uploads, signal, missingPictures, preview.keep, () => {
     fileState = undefined;
     changed();
   });
@@ -22147,15 +22178,19 @@ async function mountReply(host, options) {
       sendingItem = null;
       if (!signal.aborted) {
         if (preview.sending) {
-          preview.finish();
-          fileState = undefined;
-          retryVersion = editor.localVersion;
-          if (editor.journalExtras?.clewFollowing) {
-            settleFollowing(editor);
-            void persistInput();
-          }
-        }
-        showWriting();
+          // Both the preview and the local copy notice sit above the
+          // field. Restore the failed draft in one anchored change.
+          preview.keep(() => {
+            preview.finish();
+            fileState = undefined;
+            retryVersion = editor.localVersion;
+            if (editor.journalExtras?.clewFollowing) {
+              settleFollowing(editor);
+              void persistInput();
+            }
+            showWriting();
+          });
+        } else showWriting();
         if (editor.dirty && !pendingReply(editor)) schedule();
       }
     }

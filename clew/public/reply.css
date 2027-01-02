@@ -230,8 +230,10 @@
 .send-preview .reply-files, .sent-pictures, .send-preview .reply-picture { display: block; }
 .send-preview .reply-picture { max-width: 100%; }
 .send-preview .reply-picture img {
+  width: var(--sent-width, 0px);
+  aspect-ratio: var(--sent-ratio, auto);
   height: auto;
-  max-width: min(360px, 100%);
+  max-width: 100%;
   max-height: 420px;
   margin: 8px 0 0;
   outline: none;

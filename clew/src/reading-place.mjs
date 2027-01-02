@@ -77,7 +77,11 @@ export function readingPlace(host, bootstrap, topic, signal, incoming) {
   // height above a draft. Scrolling away hands the anchor back to the text.
   function writing(sending = false) {
     const reply = doc.getElementById('reply');
-    if (reply.closest('dialog') || (!sending && !reply.contains(doc.activeElement))) return;
+    if (reply.closest('dialog')) return;
+    // Tapping outside the keyboard can leave focus on the body before
+    // a live card replaces a preview. Scrolling away still wins below.
+    if (!sending && !reply.contains(doc.activeElement) &&
+        !(doc.activeElement === doc.body && reply.querySelector('.send-preview'))) return;
     const field = reply.querySelector('textarea');
     if (!field) return;
     const { top, bottom } = field.getBoundingClientRect();

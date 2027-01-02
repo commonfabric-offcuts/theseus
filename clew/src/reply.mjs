@@ -3,6 +3,7 @@ import { mountMentions } from './mentions.mjs';
 import { PencilInput } from '../../web/pencil-keys.mjs';
 import { holdsWriting, keyAction, written } from '../../web/editor.mjs';
 import { imageChoices, namedPastedImage, pasteImages } from '../../web/writing-helpers.mjs';
+import { pngPicture, shownSize } from '../../web/card-picture-layout.mjs';
 import { readInTurn } from '../../web/image-pick.mjs';
 import { imageTypes, rejectedPaste } from '../../web/upload-state.mjs';
 import { pictureWork, queuedSend, recoverPicture, refused, uncertain } from './queued-send.mjs';
@@ -15,7 +16,13 @@ import { flushReply, openWriter, pendingReply, visibleQuote } from './writer.mjs
 // A selection keeps its picture while the upload status and buttons change.
 // Restored drafts may need a media read. Queue those with the other images
 // and never install a late response into a new selection or visit.
-function replyPictures(uploads, signal, missing, repaint) {
+function replyPictures(uploads, signal, missing, keep, repaint) {
+  function size(image, { width, height }) {
+    // Only the outgoing bubble uses these dimensions. The draft keeps
+    // its cropped thumbnails even when the send is refused.
+    image.style.setProperty('--sent-width', Math.min(360, width, 420 * width / height) + 'px');
+    image.style.setProperty('--sent-ratio', width + ' / ' + height);
+  }
   const pictures = new Map();
   function discard(id) {
     const image = pictures.get(id);
@@ -34,8 +41,13 @@ function replyPictures(uploads, signal, missing, repaint) {
       // A lost local preview can still have a confirmed upload. Give
       // it a fresh preview attempt once the receipt arrives.
       if (missing.has(id) && entry.ready_descriptor) discard(id);
-      if (pictures.has(id)) continue;
+      const known = submission ? uploads.previewSubmissionSize(submission, ref) : uploads.previewSelectionSize(id);
+      if (pictures.has(id)) {
+        if (known) size(pictures.get(id), known);
+        continue;
+      }
       const image = document.createElement('img');
+      if (known) size(image, known);
       image.alt = '';
       image.decoding = 'async';
       pictures.set(id, image);
@@ -54,10 +66,18 @@ function replyPictures(uploads, signal, missing, repaint) {
       readInTurn(() => {
         if (!current()) return null;
         return submission ? uploads.previewSubmission(submission, ref) : uploads.preview(id);
-      }).then(blob => {
+      }).then(async blob => {
         if (!current()) return;
-        if (blob) image.src = URL.createObjectURL(blob);
-        else unreadable();
+        if (!blob) return unreadable();
+        image.src = URL.createObjectURL(blob);
+        // A restored draft may only have the bytes, including the
+        // original screen density. Its preview can finish after Send.
+        if (known) return;
+        const [info] = await Promise.all([pngPicture(blob), image.decode()]);
+        if (!current()) return;
+        const apply = () => size(image, shownSize(image.naturalWidth, image.naturalHeight, info?.scale));
+        if (image.closest('.send-preview')) keep(apply);
+        else apply();
       }).catch(unreadable);
     }
     for (const id of pictures.keys()) if (!ids.has(id)) discard(id);
@@ -291,7 +311,7 @@ export async function mountReply(host, options) {
     window.addEventListener('resize', fitText, { signal });
     document.fonts.ready.then(() => { if (!signal.aborted) fitText(); });
   }
-  const previews = replyPictures(uploads, signal, missingPictures, () => {
+  const previews = replyPictures(uploads, signal, missingPictures, preview.keep, () => {
     fileState = undefined;
     changed();
   });
@@ -491,15 +511,19 @@ export async function mountReply(host, options) {
       sendingItem = null;
       if (!signal.aborted) {
         if (preview.sending) {
-          preview.finish();
-          fileState = undefined;
-          retryVersion = editor.localVersion;
-          if (editor.journalExtras?.clewFollowing) {
-            settleFollowing(editor);
-            void persistInput();
-          }
-        }
-        showWriting();
+          // Both the preview and the local copy notice sit above the
+          // field. Restore the failed draft in one anchored change.
+          preview.keep(() => {
+            preview.finish();
+            fileState = undefined;
+            retryVersion = editor.localVersion;
+            if (editor.journalExtras?.clewFollowing) {
+              settleFollowing(editor);
+              void persistInput();
+            }
+            showWriting();
+          });
+        } else showWriting();
         if (editor.dirty && !pendingReply(editor)) schedule();
       }
     }
