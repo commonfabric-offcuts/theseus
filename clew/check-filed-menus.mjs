@@ -65,6 +65,9 @@ async function visit(browser, origin, width, scope, group, action, data, post) {
     await visits.goto(origin + '/clew/?topic=' + topic);
     await find('#topic-past .thread-pin').waitFor({ state: 'attached' });
     await find('#topic-past a').nth(3).waitFor();
+    // The outline reads its root and conversation in parallel with the
+    // topic. Wait for both to paint before measuring the menu alone.
+    await find('#outline a[data-topic-id="' + topic + '"]').waitFor({ state: 'attached' });
     await page.evaluate(() => document.fonts.ready);
     async function expand() {
       if (phone) await press(find('[aria-controls=all-threads]:visible').first());
