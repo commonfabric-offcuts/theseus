@@ -49,7 +49,9 @@ async function run(browser, width, surface, scenario) {
       omitted++;
       return route.fulfill({ response, json: { ...data, editor: null } });
     }
-    if (request.frame().page() === blocked && name === 'editor_state') {
+    // Reload still has to admit the message editor before New thread opens.
+    if (request.frame().page() === blocked && name === 'editor_state' &&
+        (scenario !== 'omitted' || request.postDataJSON().args.source_ref.kind === 'topic')) {
       refused++;
       return route.fulfill({ status: 503, json: { recorded: false, error: { code: 'SERVER_BUSY' } } });
     }
