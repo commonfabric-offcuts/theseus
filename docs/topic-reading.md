@@ -776,16 +776,18 @@ elsewhere in the topic cannot answer a thread.
 
 | hands | reason | message_id |
 | --- | --- | --- |
-| `none` | null | null when the reader has never written here |
 | `yours` | `ask` | Oldest open Ask on the reader |
+| `none` | null | null when the reader has never written here and has no open Ask |
 | `yours` | `unread_answer` | Newest unread public agent answer |
 | `yours` | `no_answer` | Reader's outstanding message |
 | `theirs` | null | Reader's outstanding message |
 | `answered` | null | Newest public agent answer |
 
-An Ask takes precedence over an unread answer, which takes precedence over
-an overdue reply. An Ask from a person carries its message ID with `who`
-null and `agent_count` zero. Reading the answer updates the next read on every device.
+An open Ask addressed to the reader takes precedence even before their
+first post. Reading the Ask leaves it open. An Ask outranks an unread
+answer, which outranks an overdue reply. An Ask from a person carries its
+message ID with `who` null and `agent_count` zero. Reading the answer
+updates the next read on every device.
 A partial answer in a conversation leaves work with the agent. If the
 reader wrote here and responsibility is unclear, the row stays with the
 reader. Private messages and removed words cannot count as public answers.

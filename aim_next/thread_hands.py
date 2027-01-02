@@ -44,31 +44,35 @@ def page_hands(db, actor, topic, sends, unread):
     asks = waiting_timer_asks(db, actor, cards)
     states, pending = {}, {}
     for root, ids in sends.items():
-        row = states[root] = {}
+        # An Ask can be the reader's first invitation into the thread.
+        open_asks = asks.intersection(ids) if asks else None
+        if open_asks:
+            ask = min((cards[mid] for mid in open_asks), key=lambda m: m["seq"])
+            agent = ask["author_id"] if ask["author_kind"] == "agent" else None
+            states[root] = _state("yours", ask["id"], reason="ask", who=agent,
+                                  count=int(agent is not None), since=ask["sent_ms"])
+            continue
         members = sorted((cards[mid] for mid in ids if mid in cards), key=lambda m: m["seq"])
         mine = next((m for m in reversed(members) if m["author_id"] == actor), None)
         if mine is None:
-            row.update(_state("none"))
+            states[root] = _state("none")
             continue
-        # A person can ask the reader too. Only the answer test below
-        # requires a public agent message.
-        ask = next((m for m in members if m["id"] in asks), None) if asks else None
         public = [m for m in members if m["author_kind"] == "agent" and m["private_to"] is None]
         # Writing a follow-up does not read an earlier reply. Until it has
         # been read, that reply outranks a quiet wait on the newer message.
         first = next(m["seq"] for m in members if m["author_id"] == actor)
         answers = [m for m in public if m["seq"] > first and not m["part"]]
         fresh = next((m for m in reversed(answers) if m["id"] in unread), None)
-        if ask or fresh or (answers and answers[-1]["seq"] > mine["seq"]):
-            source = ask or fresh or answers[-1]
-            reason = "ask" if ask else "unread_answer" if fresh else None
-            agent = source["author_id"] if source["author_kind"] == "agent" else None
-            row.update(_state("yours" if reason else "answered", source["id"], reason=reason,
-                              who=agent, count=int(agent is not None), since=source["sent_ms"]))
+        if fresh or (answers and answers[-1]["seq"] > mine["seq"]):
+            source = fresh or answers[-1]
+            states[root] = _state("yours" if fresh else "answered", source["id"],
+                                  reason="unread_answer" if fresh else None,
+                                  who=source["author_id"], count=1, since=source["sent_ms"])
             continue
         latest = max((m["sent_ms"] or 0 for m in public if m["part"] and m["seq"] > mine["seq"]),
                      default=mine["sent_ms"])
-        pending[mine["id"]] = row, mine, latest
+        states[root] = {}
+        pending[mine["id"]] = states[root], mine, latest
     if pending:
         _waiting(db, topic["id"], pending)
     return states

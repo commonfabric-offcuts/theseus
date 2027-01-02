@@ -770,7 +770,9 @@ class TopicDossiersCase(StackCase):
         self.assertTrue(older_row["waits"])
         self.assertGreater(older_row["unread"], 0)
         # The reader has an Ask here but has never written in this thread.
-        handoff = dict(hands="none", message_id=None, reason=None, who=None, agent_count=0, since=None, sign=None)
+        sent, = self.sql("SELECT sent_ms FROM messages WHERE id=?", (older,))[0]
+        handoff = dict(hands="yours", message_id=older, reason="ask", who="agent-a",
+                       agent_count=1, since=sent, sign=None)
         self.assertEqual(set(older_row), {"root_id", "title", "unread", "waits", "starred", "kind", "stage",
                                          "wait_counts", "placement", "activity_ms", *handoff})
         self.assertEqual({key: older_row[key] for key in handoff}, handoff)
