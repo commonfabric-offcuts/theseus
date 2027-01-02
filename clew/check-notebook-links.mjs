@@ -120,8 +120,7 @@ async function exercise(browser, width, { origin, message, trail, image, wiki, e
       await link.focus();
       await page.locator('#reply[data-journal=ready] textarea').waitFor();
       await page.waitForLoadState('networkidle');
-      await (phone ? link.tap() : link.click());
-      await page.waitForURL(destination);
+      await visits.follow(destination, () => phone ? link.tap() : link.click());
       await page.locator('#clew[data-topic="trail"] .message-card').first().waitFor();
       await page.locator('#reply[data-journal=ready] textarea').waitFor();
       await page.waitForLoadState('networkidle');
