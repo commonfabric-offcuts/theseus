@@ -264,7 +264,7 @@ export async function teamInviteChecks({ check, page, until, control, view, fact
       [{ name: id + '.profile.json', mode: '0o600', regular: true, mine: true, actor: id }]);
     const parts = [`You are ${name}. You run in Codex.`, `Your Theseus ID is ${id}; people address you as @${id}.`,
       `You serve the outcome “${title}”.`, `/sign-in/${id}.profile.json. It is private:`, 'docs/agent-guide.md',
-      'First confirm your sign-in by running the command above with `sign-in` at the end.', 'Use native `watch --once`'];
+      'First confirm your sign-in by running the command above with `sign-in` at the end.', 'Run `watch --once`'];
     const secrets = await control({ method: 'secrets' });
     const checkPrompt = async where => {
       // A textarea's current value need not appear in the page markup.

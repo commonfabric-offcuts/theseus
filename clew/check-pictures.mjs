@@ -323,7 +323,11 @@ async function checkSizes(page, origin, engine, width) {
   const reader = page.locator('dialog.room[open] .room-words');
   await reader.locator('[data-picture=media-Piers] img').evaluate(image => image.decode());
   const wide = await reader.locator('[data-picture=media-Piers]').boundingBox();
-  clear(wide.width, Math.min(600, (await reader.boundingBox()).width));
+  const readerWidth = await reader.evaluate(node => {
+    const style = getComputedStyle(node);
+    return node.getBoundingClientRect().width - parseFloat(style.paddingInlineStart) - parseFloat(style.paddingInlineEnd);
+  });
+  clear(wide.width, Math.min(600, readerWidth));
   clear(wide.height, wide.width * 2 / 3);
   await press(reader.locator('[data-picture=media-Piers]'));
   const viewer = page.locator('dialog.picture-viewer[open]');

@@ -114,10 +114,10 @@ async function run(browser, width, surface, scenario) {
       await press(root.locator('[data-send]'));
       return sent;
     };
-    async function reload(interrupt = false) {
-      // Wait for the commit's refresh to settle, even if the document
-      // reached networkidle before this test action began.
-      if (!interrupt && engine === 'webkit') {
+    async function reload() {
+      // Let WebKit finish the commit's reads before unloading. Only views
+      // count here, so an intercepted Send can stay held through reload.
+      if (engine === 'webkit') {
         const end = performance.now() + 8000;
         let seen;
         do {
@@ -152,7 +152,7 @@ async function run(browser, width, surface, scenario) {
         // Resolve an earlier interrupted attempt as SEND_NOT_RECEIVED.
         // It stays first in the oldest-first list of unsent submissions.
         await interrupt(third);
-        await a.reload(true);
+        await a.reload();
         const resolved = a.wait('submission.resolve');
         await press(a.root.locator('[data-check]'));
         await resolved;
@@ -436,7 +436,7 @@ async function run(browser, width, surface, scenario) {
         } else {
           // A message draft has already been cleared. Lose the page before
           // publication. Check the copy before resolving the original act.
-          await b.reload(true);
+          await b.reload();
           proceed.resolve();
           await b.show.waitFor();
           await press(b.show);
