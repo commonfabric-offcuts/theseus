@@ -307,27 +307,37 @@ button.message-file:hover > span:first-of-type { text-decoration: underline; }
 .message-picture[data-picture] {
   appearance: none;
   position: relative;
-  width: 360px;
+  display: grid;
+  align-content: center;
+  justify-items: start;
+  width: max(44px, var(--picture-width, 360px));
   max-width: 100%;
-  min-width: 44px;
   min-height: 44px;
-  max-height: 420px;
   overflow: hidden;
   padding: 0;
   border: 0;
   background: transparent;
   text-align: start;
 }
+.message-picture[data-picture]:disabled { min-width: min(100%, 144px); }
+.message-picture .picture-slot {
+  display: block;
+  position: relative;
+  width: min(100%, var(--picture-width, 360px));
+  aspect-ratio: var(--picture-ratio, auto);
+}
 .message-picture[data-picture]:enabled { cursor: zoom-in; }
-.message-picture .picture-error {
+.message-picture :is(img, .picture-error),
+.message-picture.picture-sized .picture-placeholder {
   position: absolute;
   inset: 0;
-  background: var(--room);
 }
+.message-picture .picture-error { background: var(--room); }
 .message-picture img {
   display: block;
-  max-width: 100%;
-  height: auto;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
   border-radius: min(8px, 5%);
 }
 .message-words .md-table-wrap { word-spacing: 0; }
@@ -1028,3 +1038,31 @@ html { overflow-anchor: none; }
     background-color: var(--pointer-lit-field);
   }
 }
+
+.message-handoff {
+  margin-right: var(--bubble-inset);
+  text-align: right;
+  color: var(--read);
+  font-size: 13.5px;
+  line-height: 20px;
+  overflow-wrap: anywhere;
+}
+.message-handoff::before {
+  content: '';
+  display: block;
+  height: 14px;
+  border-right: 1px solid var(--struct);
+  margin: 0 9px 3px 0;
+}
+#next-for-you:not([hidden]) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 2px 20px;
+  margin: 30px 0 12px;
+  padding-top: 14px;
+  border-top: 1px solid var(--ownEdge);
+  overflow-wrap: anywhere;
+}
+#next-for-you strong { color: var(--read); font-size: 13.5px; font-weight: 500; }
+#next-for-you span { grid-column: 1; font-weight: 650; }
+#next-for-you a { grid-area: 1 / 2 / 3; display: flex; min-height: 44px; align-items: center; }

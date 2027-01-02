@@ -27,6 +27,11 @@ from test_wake_contract import HostedFixture, own_cases
 NOTICE_TAIL = "\n\nThe Health page, under the instance name, says more; agents can run aim-next health."
 
 
+def published_light(red, seq):
+    """This commit published a change both the content and For You streams need."""
+    return {"red": red, "seq": seq, "browser_content": seq, "browser_for_you": seq}
+
+
 @own_cases
 class HealthCase(HostedFixture):
     def setUp(self):
@@ -519,7 +524,7 @@ class NoticeCase(HealthCase):
         codes = set(re.findall(r'''(?:_settle\((?:work|self\.current), ["'][a-z]+["'], None, |_attach_failed\(thread, |[ .]failed\(|_fail_child\(child, |\bunavailable\()["']([A-Za-z_]+)["']''', source))
         self.assertTrue({"resume_failed", "settings_not_applied", "child_exited", "not_steerable", "stalled", "protocol_error", "broker_unavailable", "route_configuration_changed", "proxy_unverified",
                          "workspace_policy_not_attached", "invalid_cwd", "operator_stopped", "observation_stale", "recovery_home_busy",
-                         "recovery_ownership_lost"} <= codes, codes)
+                         "recovery_ownership_lost", "queue_turn_active", "builder_wake_delivered"} <= codes, codes)
         for code in sorted(codes - {"thread_"}):
             self.assertNotIn("the agent runner said", why_words(code, "unavailable"), code)
         self.assertEqual(why_words("thread_notLoaded", "unavailable"), "its Codex thread is not loaded")
@@ -1586,7 +1591,7 @@ class RunnerNoticeCase(HealthCase):
         self.now = lease
         self.assertEqual(self.store.settle_health_due(lease)["status"], "settled", "the link goes red at the lease's end")
         self.assertEqual(seq(), before + 1, "on a commit of its own, so every open page reads it")
-        self.assertEqual(json.loads(self.sql("SELECT value FROM metadata WHERE key='health_light'")[0][0]), {"red": ["runner"], "seq": before + 1})
+        self.assertEqual(json.loads(self.sql("SELECT value FROM metadata WHERE key='health_light'")[0][0]), published_light(["runner"], before + 1))
         self.assertEqual((self.notices(), self.due()), ([], lease + HANDOVER_MS), "told once no runner has followed it for the handover")
         self.assertEqual(self.store.settle_health_due(lease)["status"], "unchanged")
         self.now = lease + HANDOVER_MS
@@ -1644,17 +1649,17 @@ class LightCase(HealthCase):
         """The live feed sends what is red only with the commit it is true at, so every way of committing keeps it."""
         self.failing()
         light, seq = self.kept()
-        self.assertEqual(light, {"red": ["failing:agent-a"], "seq": seq}, "a runner act")
+        self.assertEqual(light, published_light(["failing:agent-a"], seq), "a runner act")
         self.send_next("A command")
         light, seq = self.kept()
-        self.assertEqual(light, {"red": ["failing:agent-a"], "seq": seq})
+        self.assertEqual(light, published_light(["failing:agent-a"], seq))
         # An operator write.
         self.store.register_actor("agent-c", "agent", "Agent C")
         light, seq = self.kept()
-        self.assertEqual(light, {"red": ["failing:agent-a"], "seq": seq}, "registration")
+        self.assertEqual(light, published_light(["failing:agent-a"], seq), "registration")
         self.assertEqual(self.store.record_runner_exit(__import__("os").getpid(), -9)["status"], "recorded")
         light, seq = self.kept()
-        self.assertEqual(light, {"red": ["failing:agent-a", "runner"], "seq": seq}, "a recorded exit")
+        self.assertEqual(light, published_light(["failing:agent-a", "runner"], seq), "a recorded exit")
         self.assertEqual(self.light(), light["red"], "the view answers what was kept")
         self.assertEqual(self.store.view("owner", "health_light", {})["commit_seq"], seq, "and names its commit")
 
@@ -1684,7 +1689,7 @@ class LightAfterNoticesCase(HealthCase):
         self.fresh_lease()  # one runner renewal posts the notice, work for agent-a
         self.assertEqual(self.deliveries_of("Health: agent-b"), [("agent-a", "pending"), ("owner", "acknowledged")])
         light, seq = self.kept()
-        self.assertEqual(light, {"red": ["failing:agent-b", "parked:agent-a"], "seq": seq})
+        self.assertEqual(light, published_light(["failing:agent-b", "parked:agent-a"], seq))
         self.assertEqual(self.light(), light["red"], "the view at that commit says the same")
 
     def test_a_clear_that_is_work_for_a_parked_coordinator_is_red_at_the_commit_that_posts_it(self):
@@ -1698,7 +1703,7 @@ class LightAfterNoticesCase(HealthCase):
         self.fresh_lease()  # one runner renewal posts the clear, work for agent-a
         self.assertEqual(self.notices()[-1][1], "Health: agent-b can be woken again: a wake got through." + NOTICE_TAIL)
         light, seq = self.kept()
-        self.assertEqual(light, {"red": ["parked:agent-a"], "seq": seq}, "never quiet while the newest fact is red")
+        self.assertEqual(light, published_light(["parked:agent-a"], seq), "never quiet while the newest fact is red")
         self.assertEqual(self.light(), light["red"])
 
 

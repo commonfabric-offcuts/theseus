@@ -550,7 +550,7 @@ def awaiting_fields(db, actor, topic, items):
     start = db.execute("SELECT value FROM metadata WHERE key=?", (WAIT_FROM_KEY,)).fetchone()
     own = [item for item in items if item["author_id"] == actor and not item.get("whisper") and not item.get('removal')
            and start is not None and item["seq"] >= int(start[0])]
-    received, answered, named = set(), set(), None
+    received, answered, named, newest = set(), set(), None, None
     if own:
         ids = [item["id"] for item in own]
         marks = ",".join("?" * len(ids))
@@ -568,7 +568,8 @@ def awaiting_fields(db, actor, topic, items):
         # The newest message on the record by anyone but the reader, from the topic's summary (work.py: the latest
         # message, or the latest by someone other than its author): a message naming the reader can be no newer, so
         # what is read below lies between the reader's oldest message here and it, however the topic grows after.
-        newest = db.execute("SELECT CASE WHEN l.author_id<>:actor THEN l.seq ELSE o.seq END FROM topic_summaries s "
+        newest = db.execute("SELECT CASE WHEN l.author_id<>:actor THEN l.seq ELSE o.seq END,"
+                            " (SELECT max(seq) FROM messages WHERE topic_id=:topic) FROM topic_summaries s "
                             "LEFT JOIN messages l ON l.id=s.latest_message_id LEFT JOIN messages o ON o.id=s.other_message_id "
                             "WHERE s.topic_id=:topic", {"actor": actor, "topic": topic["id"]}).fetchone()
         lowest = min(item["seq"] for item in own)
@@ -601,9 +602,20 @@ def awaiting_fields(db, actor, topic, items):
             item["awaiting_ask_reply"] = item["id"] in waiting_asks
         if item["id"] not in received or item["id"] in answered or named is not None and named > item["seq"]:
             continue
+        # The last row in the topic cannot have a later dossier reply.
+        # Include whispers in this bound, even though the summary omits them.
+        if newest is not None and item["seq"] == newest[1]:
+            item["awaiting_reply"] = True
+            continue
         root = item["stack_position"]["root_id"]
         if root not in others:
-            others[root] = _dossier(db, actor, root)[1]
+            # A root without any reply or incoming join has no other members.
+            # Historical joins and hidden children only force the visible walk.
+            single = root == item["id"] and db.execute(
+                "SELECT 1 FROM messages WHERE reply_to=? UNION ALL "
+                "SELECT 1 FROM message_acts WHERE kind='join' AND json_extract(value,'$.into')=? LIMIT 1",
+                (root, root)).fetchone() is None
+            others[root] = None if single else _dossier(db, actor, root)[1]
         item["awaiting_reply"] = others[root] is None or others[root] < item["seq"]
 
 

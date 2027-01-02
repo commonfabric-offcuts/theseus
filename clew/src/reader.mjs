@@ -1,3 +1,4 @@
+import { handOf } from './thread-hands.mjs';
 import { refreshQueue } from './refresh.mjs';
 import { timingCall } from '../../web/action-timing.mjs';
 import { arrangeItems, orderOf } from '../../web/outline-order.mjs';
@@ -79,6 +80,7 @@ export function admitOpening(bootstrap, topicId, opening) {
   // A sparse preview can prove a lower bound without reading old replies.
   views.threadSizes = new Map((page.dossiers ?? []).map(row => [row.root_id,
     row.message_cursor == null ? 0 : (row.reply_total ?? Infinity) + 1]));
+  views.threadHands = new Map((page.dossiers ?? []).map(row => [row.root_id, handOf(row)]));
   views.threadCounts = page.counts;
   views.threadCursor = page.next_cursor;
   views.newest = page.newest_seq;
@@ -144,8 +146,8 @@ function followOpening(api, bootstrap, live, topicId, options, pinsChanged, pinn
 // Each save or Retry starts a new set of reads for this visit. Keep the
 // last confirmed snapshot, but retire the old reads and their queued pass.
 export function reader({ api, bootstrap, live, topicId, messageId, selection, signal: visit,
-  changed, prepare, preview, pinsChanged, pinnedSource, refreshes = refreshQueue(api), warn, confirmed, openingRetries, waiting, read = readTopicOpening }) {
-  let state;
+  changed, prepare, preview, pinsChanged, pinnedSource, refreshes = refreshQueue(api), warn, confirmed, openingRetries, waiting, visible = () => true, read = readTopicOpening }) {
+  let state, requested = 0, confirmedHands = 0;
   async function update(owner, direct, timing) {
     const { signal, passiveOwner } = owner;
     if (signal.aborted) return;
@@ -156,7 +158,11 @@ export function reader({ api, bootstrap, live, topicId, messageId, selection, si
     const options = initial || direct ? { signal, readClass: 'foreground',
       ...(initial && openingRetries && openingReadOptions) } : passiveOwner.options;
     if (timing) options.timing = timing;
-    if (state && !direct) {
+    // A quiet deadline can pass without a commit. A hidden, failed or
+    // stale pass leaves this request due for the next visible refresh.
+    const ticket = requested;
+    const timed = ticket !== confirmedHands && visible();
+    if (state && !direct && !timed) {
       const follow = followOpening(api, bootstrap, live, topicId, options, pinsChanged, pinnedSource);
       const cursors = await follow(state);
       if (signal.aborted) return;
@@ -189,7 +195,7 @@ export function reader({ api, bootstrap, live, topicId, messageId, selection, si
     // right edge. Invalidate after the new snapshot, even on a resync.
     if (!initial) pinsChanged?.(new Set(['reload']));
     if (state && opening.commit < state.commit) return;
-    if (state && opening.commit === state.commit) {
+    if (state && !timed && opening.commit === state.commit) {
       // An ordinary read's baselines can predate a delivery already
       // reflected in its feed. Retire them even when no repaint is due.
       state.cursors = [opening.checkpoint, opening.actorCheckpoint];
@@ -217,8 +223,9 @@ export function reader({ api, bootstrap, live, topicId, messageId, selection, si
           !views.messages.has(pinned)) throw invalidOpening('This message is unavailable.');
     }
     if (prepare) await prepare(views, initial, options);
-    if (signal.aborted || state && opening.commit <= state.commit) return;
+    if (signal.aborted || state && (opening.commit < state.commit || !timed && opening.commit === state.commit)) return;
     changed({ views, opening, initial });
+    if (timed) confirmedHands = ticket;
     state = { commit: opening.commit, version: views.topic.version, ids: views.messages,
       cursors: [opening.checkpoint, opening.actorCheckpoint] };
   }
@@ -264,7 +271,10 @@ export function reader({ api, bootstrap, live, topicId, messageId, selection, si
     return owner;
   }
   let current = start();
-  const refresh = () => current.passive();
+  const refresh = (timed = false) => {
+    if (timed) requested++;
+    return current.passive();
+  };
   refresh.foreground = timing => {
     const pending = !state && current.opening?.retry();
     if (pending) return pending;

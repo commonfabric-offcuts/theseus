@@ -649,7 +649,8 @@ class Knowledge:
             "body": heading + "\n\n" + instructions,
             "intent": "ask", "addressees": [researcher], "quotes": [], "attachments": [],
         })
-        message = db.execute("SELECT * FROM messages WHERE id=?", (result["message_id"],)).fetchone()
+        message = db.execute("SELECT id,topic_id,seq,author_id,private_to FROM messages WHERE id=?",
+                             (result["message_id"],)).fetchone()
         cover = self._record_cover(db, actor, message, {}, {
             "stands": "The researcher has the question.",
             "waiting": [], "payload": None,
