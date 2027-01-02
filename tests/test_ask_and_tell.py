@@ -163,9 +163,20 @@ class AskOrTellCase(fixtures.ReaderCase):
         message_id = self.person_reply("The other notes")
         root = self.source({"kind": "message", "id": message_id})["dossier"]["root_id"]
         cover = self.store.view("owner", "dossier_cover", {"message_id": root})
-        self.committed(self.command("stack.cover", {"nature": "Question", "waiting": [
-            {"text": "Wait from the reply", "default": "Wait", "message_id": message_id}
-        ]}, target={"message_id": root}, expected={"cover_revision": cover["cover_revision"]}))
+
+        def manual_wait(source):
+            return self.command("stack.cover", {"nature": "Question", "waiting": [
+                {"text": "Wait from the reply", "default": "Wait", "message_id": source}
+            ]}, target={"message_id": root}, expected={"cover_revision": cover["cover_revision"]})
+
+        # A new manual wait on one's own message is refused. An existing
+        # wait from before that rule must still clear on acknowledgement.
+        self.rejected(manual_wait(message_id), "INVALID_ARGUMENT")
+        revision = self.committed(manual_wait(root))["cover_revision"]
+        self.sql("UPDATE message_acts SET value=json_set(value,'$.waiting[0].message_id',?) "
+                 "WHERE kind='cover' AND message_id=? AND revision=?", (message_id, root, revision))
+        pending = self.store.view("owner", "dossier_cover", {"message_id": root})["cover"]["waiting"]
+        self.assertEqual([row["message_id"] for row in pending], [message_id])
         later = self.person_reply("Please check those notes")
         delivery = next(item for item in self.store.view("agent-a", "deliveries", {"limit": 100})["items"]
                         if item["message_id"] == message_id)
@@ -354,16 +365,24 @@ class AskWaitsCase(AskOrTellCase):
         self.assertEqual(self.waiting_on("agent-b"), (1, ["t1"]))
         self.committed(self.post({"addressees": ["agent-a"], "intent": "ask", "reply_to": question,
                                   "reply_without_quote": "The follow-up concerns the whole question."}, actor="agent-b"))
-        # agent-b's ask answered what was asked of agent-b and now waits on agent-a.
+        # Asking the original asker back leaves both questions open.
+        self.assertEqual(self.waiting_on("agent-b"), (1, ["t1"]))
+        self.assertEqual(self.waiting_on("agent-a"), (1, ["t1"]))
+        self.committed(self.post({"body": "Here is the answer", "reply_to": question,
+                                  "reply_without_quote": "This answers the whole question."}, actor="agent-b"))
         self.assertEqual(self.waiting_on("agent-b"), (0, []))
         self.assertEqual(self.waiting_on("agent-a"), (1, ["t1"]))
 
     def test_a_second_ask_keeps_the_wait_from_the_first(self):
         first, sent = self.ask(["owner"])
-        self.ask(["owner"], actor="agent-b")
+        second, later = self.ask(["owner"], actor="agent-b")
         self.assertEqual(self.latest_waiting("owner")[0]["ask"], {"message_id": first, "by": "agent-a", "since_ms": sent})
         self.assertEqual(self.waiting_changes("owner"), 1)
-        self.committed(self.post({"body": "Both answered"}, actor="owner"))
+        self.committed(self.post({"body": "Unrelated update"}, actor="owner"))
+        self.assertEqual(self.latest_waiting("owner")[0]["ask"]["message_id"], first)
+        self.committed(self.post({"body": "First answer", "reply_to": first}, actor="owner"))
+        self.assertEqual(self.latest_waiting("owner")[0]["ask"], {"message_id": second, "by": "agent-b", "since_ms": later})
+        self.committed(self.post({"body": "Second answer", "reply_to": second}, actor="owner"))
         self.assertEqual(self.waiting_on("owner"), (0, []))
 
     def test_a_said_wait_and_an_ask_are_one_wait_and_each_ends_on_its_own(self):

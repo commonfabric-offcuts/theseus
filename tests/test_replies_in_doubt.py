@@ -44,14 +44,16 @@ class RepliesInDoubt(ReaderCase):
         self.assertEqual(everything["through"], seqs[-1])
 
     def test_through_is_the_last_reply_a_read_could_see(self):
-        # aside: the writing's replies set aside, none here (item 548).
-        self.assertEqual(self.page(unsent=True), {"instance_id": "test-instance", "items": [], "next_cursor": None, "through": 0, "aside": []})
+        # The reply cursor follows the source's draft cycle. The listing
+        # still reports the last prepare even when no reply is in doubt.
+        self.assertEqual(self.page(unsent=True), {"instance_id": "test-instance", "items": [], "next_cursor": None, "through": 0, "reply_through": 0})
         first = self.reply(0).get("seq")
-        self.assertEqual(self.page(unsent=True), {"instance_id": "test-instance", "items": [], "next_cursor": None, "through": first, "aside": []},
+        self.assertEqual(self.page(unsent=True), {"instance_id": "test-instance", "items": [], "next_cursor": None, "through": first, "reply_through": first},
                          "a reply that went is not listed, and the read could see it")
         second = self.reply(1, sent=False).get("seq")
         page = self.page(unsent=True)
         self.assertEqual(([item["id"] for item in page["items"]], page["through"]), (["sub-01"], second))
+        self.assertEqual(page["reply_through"], second)
         self.assertGreater(second, first)
 
     def test_a_long_list_of_replies_not_sent_is_paged(self):

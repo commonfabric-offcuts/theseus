@@ -7,6 +7,7 @@ import tempfile
 import unittest
 
 from fixtures.scale_1250 import copy_seed, digest
+from tests.historical_fixture import untimed_operation_fixture
 from fixtures.scale_history import History, Shape, verify_history
 from tools.landing.rehearsal_checks import changed_tables, observe_writes, replaced_tables, snapshot
 from tools.landing.scale_rehearsal import step
@@ -42,6 +43,9 @@ class ProductionShape(unittest.TestCase):
         verified_digest = digest(source.path)
         copy, ledger = copy_seed(source.root, self.root / "copy")
         self.assertNotEqual(ledger["binding"], source.binding)
+        # Recorded operation times arrived in 78. Prepare only the scratch
+        # copy for its historical search round trip. The source stays current.
+        untimed_operation_fixture(copy)
         step(ROOT, copy, ledger, "73")
         before = snapshot(copy)
         original_tables = sorted(before["tables"])

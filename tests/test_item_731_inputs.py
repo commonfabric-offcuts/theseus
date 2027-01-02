@@ -71,8 +71,16 @@ class ConversationSeedCase(unittest.TestCase):
             before = {item['stack_position']['root_id']:item['stack_position']['order_key'] for item in page()}
             post('b2','b')
             after = page()
-            self.assertEqual({item['stack_position']['root_id']:item['stack_position']['order_key'] for item in after}, before)
+            # The participant's new visible reply raises b above a.
+            # Every member of the same dossier must carry its new key.
             self.assertGreater(before[ids['a']], before[ids['b']])
+            self.assertCountEqual([item['id'] for item in after], ids.values())
+            for item in after:
+                position = item['stack_position']
+                expected = ids['b'] if item['id'] in (ids['b'], ids['b1'], ids['b2']) else ids['a']
+                self.assertEqual(position['root_id'], expected)
+                key = before[ids['a']] + (1 if expected == ids['b'] else 0)
+                self.assertEqual(position['order_key'], key)
             record = next(item for item in after if item['id']==ids['b2'])
             self.assertEqual((record['topic_id'],record['body'],record['author_id']), (topic,'> This fixture answer concerns the complete synthetic discussion\n\nExact 731 b2','aim-core'))
         finally:

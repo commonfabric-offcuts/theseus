@@ -83,10 +83,12 @@ class DataSubjectCase(ReaderCase):
         self.committed(self.command("wiki.update", {"keeper_id": "agent-b"}, {"wiki_id": wiki},
                                     {"topic_revision": version}))
         before = self.public_state()
+        subjects = self.sql("SELECT * FROM message_data_subjects ORDER BY message_id")
+        self.assertEqual([row[1:] for row in subjects], [("w1", "wiki", wiki)])
         self.rejected(self.command("message.send", {"submission_id": "wiki-submission"},
                                    {"topic_id": "t1"}, op="wiki-send"), "INVALID_RECIPIENT")
         self.assertEqual(self.public_state(), before)
-        self.assertEqual(self.sql("SELECT * FROM message_data_subjects"), [])
+        self.assertEqual(self.sql("SELECT * FROM message_data_subjects ORDER BY message_id"), subjects)
         self.rejected(self.store.view("outsider", "knowledge_proposed",
                                      {"wiki_id": wiki, "request_page_id": page}), "FORBIDDEN")
         self.rejected(self.store.view("owner", "knowledge_proposed", {

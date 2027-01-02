@@ -111,7 +111,10 @@ class OutlineStars(StackCase):
         self.assertEqual([row["id"] for row in limited["items"]], [root, newest])
         self.assertIsNotNone(limited["next_cursor"])
         self.assertEqual(self.store.view("outsider", "topic_messages", args)["error"]["code"], "FORBIDDEN")
-        for wrong in (dict(args, dossier_id=first), dict(args, cursor=5)):
+        earlier = self.store.view("agent-b", "topic_messages", dict(args, cursor=limited["next_cursor"]))
+        self.assertEqual([row["id"] for row in earlier["items"]], [first, joined])
+        self.assertIsNone(earlier["next_cursor"])
+        for wrong in (dict(args, dossier_id=first), dict(args, cursor=True)):
             self.assertEqual(self.store.view("agent-b", "topic_messages", wrong)["error"]["code"], "INVALID_ARGUMENT")
 
 

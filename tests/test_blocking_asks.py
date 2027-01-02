@@ -29,6 +29,7 @@ class BlockingCase(test_pipeline_steering.PipelineCase):
     create_topic = test_pipeline_stages.StagesCase.create_topic
     start, topic = test_pipeline_stages.StagesCase.start, test_pipeline_stages.StagesCase.topic
     release_stages, combine = test_pipeline_stages.StagesCase.release_stages, test_pipeline_stages.StagesCase.combine
+    freeze_source = test_pipeline_stages.StagesCase.freeze_source
     CHECKS = test_pipeline_stages.StagesCase.CHECKS
     propose, revision, checks_view = test_targets.TargetCase.propose, test_targets.TargetCase.revision, test_targets.TargetCase.checks_view
 
@@ -147,6 +148,7 @@ class RecordingCase(BlockingCase):
         self.release_stages(*test_pipeline_stages.STAGES[:3], self.CHECKS)
         self.topic("t2")
         first = self.committed(self.start(stage="wait"))["piece_id"]
+        self.freeze_source(first)
         second = self.committed(self.start(numbers=(3,), topic="t2", stage="wait"))["piece_id"]
         release = self.committed(self.combine([first]))
         self.assertEqual(release["release_number"], 23)
@@ -167,6 +169,7 @@ class RecordingCase(BlockingCase):
         self.release_stages(*test_pipeline_stages.STAGES[:3], self.CHECKS)
         self.topic("t2")
         first = self.committed(self.start(stage="wait"))["piece_id"]
+        self.freeze_source(first)
         second = self.committed(self.start(numbers=(3,), topic="t2", stage="wait"))["piece_id"]
         self.assertEqual(self.committed(self.combine([first]))["release_number"], 23)
         on_release = self.asked("Restart fseventsd, please", blocks={"kind": "release", "ref": 23})
@@ -188,6 +191,7 @@ class RecordingCase(BlockingCase):
         for topic in ("t2", "t3", "t4"):
             self.topic(topic)
         first = self.committed(self.start(stage="wait"))["piece_id"]
+        self.freeze_source(first)
         second = self.committed(self.start(numbers=(3,), topic="t2", stage="wait"))["piece_id"]
         release = self.committed(self.combine([first]))
         old_release = self.asked("Restart fseventsd, please", blocks={"kind": "release", "ref": 23})
@@ -286,6 +290,7 @@ class RefusingCase(BlockingCase):
     def test_a_release_other_than_the_one_being_put_together_is_refused(self):
         self.release_stages(*test_pipeline_stages.STAGES[:3], self.CHECKS)
         first = self.committed(self.start(stage="wait"))["piece_id"]
+        self.freeze_source(first)
         refused = self.ask(blocks={"kind": "release", "ref": 23})
         self.refused(refused, "BLOCKS_UNKNOWN")
         self.assertIn("none is", refused["error"]["message"])
@@ -379,19 +384,23 @@ class ClearingCase(BlockingCase):
         self.assertEqual([message for message, _ in self.blocking("other-reader")], [held])
 
     def test_it_holds_everywhere_while_the_wait_moves_on_to_a_newer_wording_the_owner_is_asked_about(self):
-        # A newer held ask (a target wording proposed to the owner, D8) can take over the topic's wait from an older one
-        # while the blocking ask between them is still unanswered; that ask still holds the piece in all three places.
+        # Replacing the proposal leaves the intervening blocker oldest.
+        # The new wording takes its place in the topic wait once that blocker is answered.
         self.committed(self.propose("First words."))
         self.committed(self.propose("Other words.", ask_message_id=self.asked("Use these words?")))
         held = self.asked("Please restart fseventsd.", blocks={"kind": "piece", "ref": self.piece})
         self.agree(self.piece, [held])
         newer = self.committed(self.propose("Third words.", ask_message_id=self.asked("Or these?")))["ask_message_id"]
-        self.assertEqual(self.sql("SELECT ask_message_id FROM topic_waiting WHERE topic_id='t1' AND actor_id='owner'"), [(newer,)],
-                         "the wait moved on to the newer wording's ask")
+
+        def oldest():
+            return self.sql("SELECT ask_message_id FROM topic_waiting WHERE topic_id='t1' AND actor_id='owner'")
+
+        self.assertEqual(oldest(), [(held,)])
         self.agree(self.piece, [held])
         # Answering it clears it everywhere; the wording still waits on the owner, holding nothing.
         self.thumb(held)
         self.agree(self.piece, [])
+        self.assertEqual(oldest(), [(newer,)])
         self.assertEqual(self.store.view("owner", "attention", {})["waiting_on_me"], 1)
         self.thumb(held, on=False)
         self.agree(self.piece, [held])

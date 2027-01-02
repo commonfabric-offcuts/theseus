@@ -236,7 +236,8 @@ class RailPinsCase(reader_fixture.ReaderCase):
         self.assertEqual([row["topic_title"] for row in self.rail()["items"]], [name, name])
         self.committed(self.command("message.withdraw", target={"message_id": root}))
         self.assertNotIn("Sail at nine", str(self.rail()))
-        self.assertEqual([row["title"] for row in self.rail()["items"]], ["Withdrawn message"] * 2)
+        self.assertEqual([(row["kind"], row["title"]) for row in self.rail()["items"]],
+                         [("message", "Withdrawn message"), ("dossier", "Dossier")])
 
     def test_a_hidden_store_is_skipped_before_decoding_and_an_unsent_target_is_omitted(self):
         mid = self.post("Never sent")

@@ -1,13 +1,12 @@
 from __future__ import annotations
 
 import hashlib
-import sqlite3
 import unittest
 from unittest import mock
 
 from aim_next import migrations
-from aim_next.hosted_seats import SEAT_DOWN
 from aim_next.store import SCHEMA_VERSION
+from tests.historical_fixture import untimed_operation_fixture
 import test_store as fixture
 
 
@@ -20,9 +19,7 @@ class SeatMigration(unittest.TestCase):
     def setUp(self):
         self.setUp_store()
         self.workspace()
-        # Remove only this slice's empty tables in a scratch store. Every
-        # predecessor table/data/authority remains, including987/757 and1004
-        # when its approved head is composed. This models the real before-layout.
+        # Locate the real predecessor even as later schema steps accumulate.
         steps = [step for step in migrations.STEPS
                  if any(isinstance(statement, str) and statement.startswith('CREATE TABLE hosted_seats ')
                         for statement in step[2])]
@@ -30,11 +27,9 @@ class SeatMigration(unittest.TestCase):
         self.before, self.after = steps[0][:2]
 
     def predecessor(self):
-        with sqlite3.connect(str(self.path)) as db:
-            db.execute("DROP TABLE IF EXISTS workspace_links")  # Empty later1021 collection is absent from this predecessor.
-            for statement in SEAT_DOWN:
-                db.execute(statement)
-            db.execute("UPDATE metadata SET value=? WHERE key='schema_version'", (self.before,))
+        untimed_operation_fixture(self.path)
+        result = migrations.migrate(self.path, 'test-instance', self.binding, self.before)
+        self.assertEqual(result['schema_version'], self.before)
 
     def test_upgrade_preserves_predecessor_data_and_enables_one_recorded_seat(self):
         self.predecessor()

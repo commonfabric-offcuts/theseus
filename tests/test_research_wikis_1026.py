@@ -524,7 +524,7 @@ class ResearchWikiCase(ReaderCase):
         new_value = self.add_answer(topic="survey")
         before = changes_at()
         self.committed(self.command("knowledge.place", {
-            "page_id": answer_page, "field": "Mooring", "section": "About", "value": "West berth",
+            "page_id": answer_page, "field": "Mooring", "section": "About", "value": "West berth", "replace": True,
         }, {"fact_id": new_value}, {"fact_revision": 1}))
         self.assertEqual(changed_topics(before).count(("t1",)), 1)
         refreshed = {item["fact_id"]: item for item in self.store.view("owner", "knowledge_page", args)["items"]}

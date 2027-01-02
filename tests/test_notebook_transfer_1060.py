@@ -338,9 +338,11 @@ class TransferCase(ReaderCase):
         before = self.effects()
         witnesses = self.sql("SELECT * FROM memory_transfer_acts ORDER BY rowid")
         schema = self.sql("SELECT name,sql FROM sqlite_master WHERE name LIKE '%memory%' ORDER BY name")
+        untimed_operation_fixture(self.path)
         for _ in range(2):
-            # Model the same retained later layout that the existing seat
-            # migration fixtures leave beside their lower schema marker.
+            # Retain the transfer layout and witnesses. Roll back later steps
+            # before replaying this installer so their columns are added once.
+            migrate(self.path, "test-instance", self.binding, TRANSFER_STEP[1])
             with sqlite3.connect(str(self.path)) as db:
                 db.execute("UPDATE metadata SET value=? WHERE key='schema_version'", (TRANSFER_STEP[0],))
             migrate(self.path, "test-instance", self.binding, STEPS[-1][1])

@@ -6,6 +6,7 @@ import sqlite3
 import unittest
 
 from aim_next import cli
+from aim_next.colors import AGENT_COLORS
 from aim_next.contract import LIMITS, _json
 from aim_next.profile import write_profile
 import test_store as fixtures
@@ -21,7 +22,8 @@ class WorkspacesCase(fixtures.StoreCase):
         answer = self.store.view(actor, "workspaces", args)
         self.assertNotIn("error", answer, answer)
         # order: the reader's own order of their outcomes (docs/outline-order.md).
-        self.assertEqual(set(answer), {"instance_id", "items", "next_cursor", "reached_count", "ended_count", "order"})
+        self.assertEqual(set(answer), {"instance_id", "items", "next_cursor", "reached_count", "ended_count", "order", "color_palette"})
+        self.assertEqual(answer["color_palette"], list(AGENT_COLORS))
         self.assertEqual(answer["instance_id"], "test-instance")
         return answer
 
@@ -52,9 +54,15 @@ class WorkspacesCase(fixtures.StoreCase):
         light = {"light": "quiet", "label": "Quiet", "short": {"kind": "no_topics"}, "unreadable": False}
         # Each names its Conversation, so the Outcomes home can open that (item 384); neither has a Build topic (item 297).
         conversation = {w: self.store.view("owner", "conversation", {"workspace_id": w})["conversation"]["topic_id"] for w in ("w-b", "w-d")}
+        counts = {"unread": 0, "addressed": 0, "needs_you": 0}
         expected = [
-            {"id": "w-b", "owner_id": "owner", "title": "Same title", "conversation_id": conversation["w-b"], "title_truncated": False, "version": 1, "unread": 0, "addressed": 0, "build": {"unread": 0, "addressed": 0}, "kind": "keep", "reached_ms": None, "end": None, "light": light},
-            {"id": "w-d", "owner_id": "agent-a", "title": "Same title", "conversation_id": conversation["w-d"], "title_truncated": False, "version": 1, "unread": 0, "addressed": 0, "build": {"unread": 0, "addressed": 0}, "kind": "keep", "reached_ms": None, "end": None, "light": light},
+            {"id": workspace, "owner_id": owner, "coordinator_id": None, "title": "Same title",
+             "conversation_id": conversation[workspace], "title_truncated": False, "version": 1,
+             **counts, "build": counts, "kind": "keep", "reached_ms": None, "end": None, "light": light,
+             "color": None, "color_revision": 0, "cover_waiting": 0,
+             "wait_counts": {"questions": 0, "to_accept": 0},
+             "rail_badges": {"asks": 0, "replies": 0, "oldest_reply_id": None, "oldest_reply_topic_id": None}}
+            for workspace, owner in (("w-b", "owner"), ("w-d", "agent-a"))
         ]
         self.assertEqual(self.listing()["items"], expected)
         self.assertEqual(self.listing("agent-a")["items"], expected)

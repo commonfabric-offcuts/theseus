@@ -505,7 +505,8 @@ class AskChoiceCase(fixtures.ReaderCase):
         result = self.committed(receipt)
         reply = result["choice"]["reply_id"]
         choice = {"reply_id": reply, "option": literal, "ordinal": 1}
-        self.assertEqual(result, {"message_id": ask, "topic_id": "t1", "choice": choice})
+        commit = self.store.view("owner", "health_light", {})["commit_seq"]
+        self.assertEqual(result, {"message_id": ask, "topic_id": "t1", "choice": choice, "reply_commit_seq": commit})
         self.assertEqual(self.link(ask), (0, dict(before, choice=choice)))
         self.assertEqual(self.waiting(ask), {(ask, "other-reader"), (other_ask, "owner")})
         self.assertEqual(self.sql("SELECT ask_message_id FROM topic_waiting WHERE topic_id='t1' AND actor_id='owner'"),
@@ -679,12 +680,12 @@ class AskChoiceCase(fixtures.ReaderCase):
         self.assertEqual(wait()["ask_context"], {"body": body, "revision": 1, "truncated": False})
         self.assertNotIn("ask_context", wait("other-reader"))
         self.assertNotIn("ask_context", wait("agent-a"))
-        with mock.patch("aim_next.cover_values.withheld", side_effect=lambda source: source == ask):
+        with mock.patch("aim_next.choice_context.withheld", side_effect=lambda source: source == ask):
             self.assertNotIn("ask_context", wait())
         raw = self.source({"kind": "message", "id": ask})["body"]
-        self.committed(self.command("message.edit", {"body": raw + "\n\n" + "x" * 9000},
-                                    target={"message_id": ask}, expected={"message_revision": 1},
-                                    actor="agent-a"))
+        edit = {"body": raw + "\n\n" + "x" * 9000, "long_reason": "Exercise the long choice preview."}
+        self.committed(self.command("message.edit", edit, target={"message_id": ask},
+                                    expected={"message_revision": 1}, actor="agent-a"))
         context = wait()["ask_context"]
         self.assertEqual(context["revision"], 2)
         self.assertTrue(context["body"].startswith(body))

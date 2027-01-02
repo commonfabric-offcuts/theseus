@@ -306,16 +306,19 @@ class TopicThumbCase(ThumbAnswerCase):
         self.thumb(last)
         self.assertEqual(self.wait_heads()[1:], [])
 
-    def test_a_thumb_that_moves_no_wait_touches_nothing_open_pages_read(self):
+    def test_answer_changes_refresh_open_pages_even_when_the_first_wait_stays_put(self):
         first = self.ask("Which day?")
         second = self.ask("Which hour?")
         version, told = self.topic_version(), self.told_waiting("owner", "t1")
         self.assertTrue(self.thumb(second).get("answered"), "it answers the second ask")
+        self.assertEqual(self.wait_heads(), [("owner", first)])
+        self.assertEqual((self.topic_version(), self.told_waiting("owner", "t1")), (version + 1, told + 1))
         self.thumb(second, on=False)
         self.assertEqual(self.wait_heads(), [("owner", first)])
-        self.assertEqual((self.topic_version(), self.told_waiting("owner", "t1")), (version, told), "the wait, from the first ask, never changed")
+        self.assertEqual((self.topic_version(), self.told_waiting("owner", "t1")), (version + 2, told + 2))
         self.thumb(first)
-        self.assertGreater(self.topic_version(), version, "and a thumb that moves it does")
+        self.assertEqual(self.wait_heads(), [("owner", second)])
+        self.assertGreater(self.topic_version(), version + 2)
 
     def test_a_thumb_by_anyone_else_on_an_ask_to_someone_else_or_on_a_message_that_asks_nothing_changes_no_wait(self):
         ask = self.ask()

@@ -72,7 +72,11 @@ class BirthCase(ReaderCase):
         self.assertEqual(self.cover()["cover"], before)
         result = self.committed(self.birth(expected={"cover_revision": 1, "name_revision": 1},
                                           name="Proposed other name", nature="Decision", stands="Draft"))
-        self.assertEqual(result["cover"]["payload"], before["payload"])
+        # Birth returns the stored payload. The full read also includes
+        # author, source time and attachment details.
+        self.assertEqual(self.cover()["cover"]["payload"], before["payload"])
+        self.assertEqual(result["cover"]["payload"], {key: before["payload"][key] for key in
+                                                      ("kind", "text", "link", "message_id", "seq", "done")})
         self.assertEqual(result["cover"]["stands"], before["stands"])
         self.assertEqual(result["cover"]["waiting"], before["waiting"])
         self.assertEqual(result["cover"]["birth"], before["birth"])

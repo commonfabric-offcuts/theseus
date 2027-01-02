@@ -453,10 +453,11 @@ class AsideMigrationCase(StackCase):
         from aim_next.migrations import ASIDE_UP, STEPS, migrate, MigrationError
         before_aside = next(step[0] for step in STEPS if step[2] is ASIDE_UP)
         import sqlite3
-        root = self.post('Migration root')
+        # Agent roots create cover acts, which cannot exist before schema 46.
+        root = self.post('Migration root', actor='owner')
         self.committed(self.star(root))
         self.committed(self.fold(root))
-        moved = self.post('Migration dossier moved below More')
+        moved = self.post('Migration dossier moved below More', actor='owner')
         schema = self.sql("SELECT type,name,sql FROM sqlite_master WHERE sql IS NOT NULL ORDER BY name")
         rows = self.sql('SELECT * FROM message_acts ORDER BY id')
         with sqlite3.connect(str(self.path)) as db:
