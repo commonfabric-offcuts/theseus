@@ -293,3 +293,95 @@ test('every pending reply must be distinct, including after a rejection and edit
     if (body !== 'distinct') assert.equal(log.notice.reason, 'sending');
   }
 });
+
+test('an omitted topic editor opens offline but can only send on a confirmed empty slot', async () => {
+  for (const condition of ['empty', 'occupied', 'busy', 'foreign', 'pending', 'partial', 'unavailable']) {
+    const abort = new AbortController(), source = { kind: 'topic', id: 'garden' };
+    const journal = new RecoveryJournal({ get: () => undefined }, 'writer');
+    journal.resumeUnsaved = async () => null;
+    const current = { ...state(null), source_ref: source };
+    if (condition === 'occupied') current.draft = { ...base, source_ref: source, body: 'another writer' };
+    if (condition === 'foreign') current.instance_id = 'elsewhere';
+    if (condition === 'pending') current.submissions.items.push({ send_status: 'unknown' });
+    if (condition === 'partial') current.submissions.next_cursor = 1;
+    if (condition === 'unavailable') current.destination_available = false;
+    let calls = 0, notice;
+    const api = { async view(name, args) {
+      calls++;
+      assert.equal(name, 'editor_state');
+      assert.deepEqual(args, { topic_id: 'garden', source_ref: source, limit: 20, unsent: true });
+      if (condition === 'busy') throw Error('503');
+      return current;
+    } };
+    const session = await openWriter({ bootstrap, api, journal, topicId: 'garden', signal: abort.signal,
+      editor: null, newThread: {}, commit: 10 });
+    assert.equal(calls, 0);
+    session.editor.edit({ body: 'fresh' });
+    session.send = async () => 'prepared';
+    const guard = replyDraft(session, abort.signal, event => { notice = event; }, () => false, locks);
+    const answer = await guard.send();
+    assert.equal(calls, 1);
+    assert.equal(answer, condition === 'empty' ? 'prepared' : undefined);
+    assert.equal(session.editor.draft.reply_through, condition === 'empty' ? 0 : undefined);
+    assert.equal(session.editor.draft.body, 'fresh');
+    if (condition !== 'empty') assert(notice.notSent);
+  }
+});
+
+test('a topic draft opened offline checks peer sends since that opening, even after reload', async () => {
+  const source = { kind: 'topic', id: 'garden' };
+  const remote = { ...state({ ...next, source_ref: source }), source_ref: source };
+  remote.submissions.reply_through = 27;
+  for (const scenario of ['same', 'different', 'earlier', 'gap', 'reload', 'missing receipt', 'wrong slot',
+    'retry', 'retry same', 'bad cycle', 'new attempt']) {
+    const abort = new AbortController(), store = new Map();
+    const journal = new RecoveryJournal({ get: key => store.get(key), put: row => store.set(row.id, row) }, 'writer');
+    journal.resumeUnsaved = async () => null;
+    const calls = [];
+    const retry = scenario.startsWith('retry');
+    remote.submissions.through = retry ? 31 : 27;
+    remote.submissions.items = retry ? [{ seq: 31, send_status: 'rejected' }] : [];
+    const api = { async view(name, args) {
+      if (name === 'editor_state') return remote;
+      if (name === 'submissions') {
+        assert.equal(args.limit, 1);
+        const seq = args.cursor + 1;
+        calls.push(seq);
+        return { instance_id: 'island', reply_through: 27, through: scenario === 'new attempt' ? 35 : remote.submissions.through,
+          items: [{ seq, id: String(seq), reply_through: seq === 27 ? (retry ? 24 : 9) : 0,
+            dossier_cycle: seq === 27 ? (scenario === 'bad cycle' ? 28 : 9) : 0, source_ref: source, topic_id: 'garden',
+            send_status: 'committed', send_operation_id: 'op-' + seq }] };
+      }
+      assert.equal(name, 'submission');
+      const id = args.submission_id, last = id === '27', op = 'op-' + id;
+      const receipt = { instance_id: 'island', kind: 'message.send', operation_id: op, status: 'committed',
+        result: { submission_id: id, message_id: 'm-' + id, reply_commit_seq: last ? 102 : scenario === 'earlier' ? 98 : 101,
+          next_draft: { id: base.id, generation: scenario === 'wrong slot' ? 'wrong' : next.generation,
+            reply_through: scenario === 'gap' && !last ? 7 : Number(id) } } };
+      return { id, instance_id: 'island', topic_id: 'garden', source_ref: source, send_operation_id: op,
+        draft_revision: 1, draft_generation: 'first', body: last || scenario === 'different' || scenario === 'retry' ? 'distinct' : 'same',
+        attachments: [], authority: { authority_id: 'one', authority_epoch: 'epoch' },
+        send_receipt: scenario === 'missing receipt' ? null : receipt };
+    } };
+    const open = (editor, commit) => openWriter({ bootstrap, journal, api, topicId: 'garden',
+      newThread: {}, signal: abort.signal, editor, commit });
+    let session = await open(null, 100);
+    session.editor.edit({ body: 'same' });
+    if (scenario === 'reload') {
+      await journal.save(session.editor.snapshot());
+      session = await open(remote, 104);
+      assert.equal(session.editor.draft.body, 'same');
+      assert.equal(session.editor.draft.reply_through, undefined);
+    }
+    let notice;
+    session.send = async () => 'prepared';
+    const guard = replyDraft(session, abort.signal, value => { notice = value; }, () => false, locks);
+    const ok = ['different', 'earlier', 'retry'].includes(scenario);
+    assert.equal(await guard.send(), ok ? 'prepared' : undefined, scenario);
+    assert.equal(session.editor.draft.reply_through, ok ? 27 : undefined, scenario);
+    assert.equal(session.editor.draft.body, 'same');
+    if (['same', 'reload', 'retry same'].includes(scenario)) assert.equal(notice.reason, 'sent');
+    if (!ok) assert(notice);
+    assert.deepEqual(calls, ['wrong slot', 'missing receipt', 'bad cycle', 'new attempt'].includes(scenario) ? [27] : [27, 9]);
+  }
+});

@@ -136,10 +136,16 @@ async function check(page, engine, width, origin, choice, nextAsk) {
 
   // Only failure to open the journal should replace the underlying error.
   await page.route(origin + '/api/view', async route => {
-    if (route.request().postDataJSON().name !== 'editor_state') return route.continue();
+    const { name, args } = route.request().postDataJSON();
+    if (name !== 'topic_opening' || args.topic_id !== 'garden') return route.continue();
     const response = await route.fetch(), data = await response.json();
-    await route.fulfill({ response, json: { ...data, source_available: false } });
+    data.editor.source_available = false;
+    await route.fulfill({ response, json: data });
   });
+  await change('nursery');
+  await page.locator('#clew[data-topic=nursery] #reply[data-journal=ready]').waitFor();
+  await change('garden');
+  await page.locator('#clew[data-topic=garden] #reply[data-journal=ready]').waitFor();
   if (phone) await press(page.locator('#phone-nav [aria-controls=all-threads]'));
   await press(start);
   await ready('garden');

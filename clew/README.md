@@ -258,7 +258,16 @@ writer, even for a picture alone. Edits, changes to recipients or pictures,
 and leaving the writer cancel it. An interrupted upload is checked when the
 draft reopens. Try again continues an unconfirmed upload only after checking
 the original operation. Reopening or retrying never sends the message.
-Close or Escape keeps the draft. Check send looks up an interrupted submission.
+Close or Escape keeps the draft.
+
+After the picture and recipient checks finish, a pending row shows the
+words and pictures with “Sending…” and the empty field accepts more text.
+The next message waits for a separate Send. A committed receipt removes
+“Sending…” and shows “Sent.” below the field. The preview gives way to
+the matching message when it appears in the reader.
+If the send fails, the original writing and pictures return to the field.
+Try again checks an interrupted submission by its original operation ID
+before resuming. The local copies panel keeps any later writing separate.
 
 If this browser cannot open its draft store, the box shows a notice and
 Retry. Reading, folding, switching topics and choosing an Ask option still
@@ -272,9 +281,11 @@ New beside Threads opens the topic draft and focuses the field. Command-N
 or Option-D/M does the same even while writing a reply when the browser
 delivers the shortcut. Other fields and input methods keep their keys.
 Close or Escape keeps the draft and returns to the previous
-reply. While sending, the field and pictures belong to the pending submission.
-Check send reconciles that operation after an interrupted request. Only a
-committed receipt opens the thread. Back returns to the previous reply target.
+reply. New thread can open from this visit and the local journal even
+when reads stall. Saving and sending still check the destination and the
+current private draft. Only a committed receipt opens the thread. When
+there is later writing, the writer stays open with a link to the sent
+thread. Back returns to the previous reply target.
 
 ## For you
 
@@ -410,6 +421,7 @@ node clew/check-reply.mjs "$FIXTURE" "$SCRATCH"
 node clew/check-picture-recovery.mjs "$FIXTURE" "$SCRATCH"
 node clew/check-queued-send.mjs "$FIXTURE" "$SCRATCH"
 node clew/check-fold-reply.mjs "$FIXTURE" "$SCRATCH"
+node clew/check-instant-send.mjs "$FIXTURE" "$SCRATCH"
 node clew/check-reply-drafts.mjs "$FIXTURE" "$SCRATCH"
 node clew/check-short-reply.mjs "$SCRATCH"
 node clew/check-draft-retry.mjs "$SCRATCH"
@@ -532,6 +544,13 @@ the first button change, cancellation, retry and a lost receipt on reload.
 Set `CLEW_PICTURES` for the 390 and 1280 px waiting and recovery states.
 On a combined build with mention choices, set `CLEW_ROSTER=1` for both
 completion orders and a changed and restored name.
+
+The instant Send check inspects the first animation frame and holds a
+committed receipt for seven seconds. It delays the topic read separately,
+lets a live update arrive first, and exercises a refusal and lost receipt
+with a picture and more writing. It also opens New thread during refused
+and stalled reads. Set `CLEW_PICTURES` to capture both engines at 390 and
+1440 px on a disposable board.
 
 The picture recovery check uses a second page to hold the writer’s Web Lock
 while a reply reloads. It compares the selected image with the frozen and

@@ -120,7 +120,7 @@ export async function writingJournal({ bootstrap, windows, windowView, transfer 
 export function mountWriting(host, { editor, replyEditor, ...options }, { write, published, resume, remember, closePanels }) {
   const { signal, selection, messages, bootstrap, topicId } = options;
   const page = document.getElementById('clew'), start = document.getElementById('new-thread');
-  let target = selection.id, confirmAnswer;
+  let target = selection.id, confirmAnswer, openingReply, switchToNew;
   const canStart = !start.hidden;
   const leases = new Map();
   let journal, owner, keep, leaving = false, switching = false, creating = false, offset;
@@ -159,7 +159,17 @@ export function mountWriting(host, { editor, replyEditor, ...options }, { write,
   }
 
   async function show(create, { initial, openingEditor, requested = target, retrying, recipient } = {}) {
-    if (signal.aborted || switching || leaving || create && !canStart) return;
+    if (signal.aborted || leaving || create && !canStart) return;
+    // No writing is mounted yet. A slow reply read must not
+    // prevent opening a topic draft which already has a local source.
+    if (switching) {
+      if (create && openingReply && !switchToNew) {
+        switchToNew = { recipient };
+        start.disabled = true;
+        owner.abort();
+      }
+      return;
+    }
     // Close the full list through its own history entry before opening
     // the editor, so Back still returns to the original reading position.
     const list = document.getElementById('all-threads');
@@ -168,7 +178,7 @@ export function mountWriting(host, { editor, replyEditor, ...options }, { write,
       start.disabled = true;
       list.addEventListener('toggle', () => {
         start.disabled = false;
-        if (list.hidden) void show(true);
+        if (list.hidden) void show(true, { recipient });
       }, { once: true, signal });
       list.dispatchEvent(new Event('dismiss'));
       return;
@@ -225,11 +235,14 @@ export function mountWriting(host, { editor, replyEditor, ...options }, { write,
         if (!signal.aborted) leases.set(root, journal);
       }
       if (signal.aborted) return;
+      openingReply = !create && target;
+      if (openingReply) start.disabled = false;
       keep = await mountReply(host, {
         ...options, journal, shortcut, retrying, signal: owner.signal,
         confirmed,
-        // The opening's topic draft predates any edits made in this visit.
-        editor: openingEditor,
+        // Keep using the scoped topic snapshot with the local journal.
+        // A selected reply can use its opening editor only on first mount.
+        editor: create && !retrying ? editor : openingEditor,
         selection: create ? { remember() {} } : selection,
         newThread: create ? {
           recipient,
@@ -246,12 +259,18 @@ export function mountWriting(host, { editor, replyEditor, ...options }, { write,
         keep.field.setSelectionRange(...transfer.caret);
       }
     } catch (error) {
-      if (signal.aborted) return;
+      if (signal.aborted || switchToNew) return;
       unavailable(error, create, retrying, recipient);
       if (initial) throw error;
     } finally {
+      openingReply = false;
       switching = false;
       if (!signal.aborted) start.disabled = false;
+      if (switchToNew) {
+        const request = switchToNew;
+        switchToNew = null;
+        return show(true, request);
+      }
     }
   }
   start.addEventListener('click', () => show(true), { signal });
@@ -272,17 +291,16 @@ export function mountWriting(host, { editor, replyEditor, ...options }, { write,
       shortcut(event);
     }
   }, { signal });
-  // Only this first attempt receives a snapshot. A failed journal open,
-  // a different target or New thread also spends the opportunity.
+  // Spend the selected reply snapshot only on the initial attempt.
   const create = write && canStart;
-  const ready = show(create, { initial: true, openingEditor: create ? editor : replyEditor });
+  const ready = show(create, { initial: true, openingEditor: create ? undefined : replyEditor });
   // Preserve the first failure for opening timing. Reader, For you and
   // Ask need the current writer, which may have recovered through Retry.
   const settled = ready.catch(() => {});
   return {
     ready,
     async message(actor) {
-      await settled;
+      if (!openingReply) await settled;
       if (!creating && !signal.aborted) return show(true, { recipient: actor });
     },
     async primary() { await settled; return signal.aborted || creating || switching || leaving ? null : keep; },
@@ -317,7 +335,7 @@ export function mountWriting(host, { editor, replyEditor, ...options }, { write,
         const live = !signal.aborted && !leaving && !creating && messages().get(item.id);
         return live && live.revision === revision && !live.removal && !live.withheld &&
           !live.withdrawal && !live.whisper && !document.querySelector('dialog[open]') &&
-          !keep.field.readOnly && keep.editor.localVersion === version;
+          !keep.field.readOnly && !keep.field.hasAttribute('data-following') && keep.editor.localVersion === version;
       };
       if (!current()) return;
       if (item.id === target) return quoteText(keep, item, excerpt);

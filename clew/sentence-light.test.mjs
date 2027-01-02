@@ -9,6 +9,7 @@ function writing() {
   const editor = { draft, edit: patch => Object.assign(draft, patch) };
   const field = {
     value: draft.body, ownerDocument: { getSelection: () => null },
+    hasAttribute(name) { return name === 'data-following' && this.following; },
     focus() { this.focused = true; },
     setRangeText(text, start, end, mode) {
       assert.equal(mode, 'end');
@@ -46,6 +47,9 @@ test('an unavailable target, locked field or unknown revision cannot change the 
   writer.field.readOnly = true;
   quoteText(writer, item, 'Locked');
   writer.field.readOnly = false;
+  writer.field.following = true;
+  quoteText(writer, item, 'Do not attach this to the previous message');
+  writer.field.following = false;
   writer.target = null;
   quoteText(writer, item, 'Unavailable');
   assert.deepEqual(writer.editor.draft, { body: 'My existing reply.', quotes: [] });

@@ -209,3 +209,21 @@
     font-size: 16px;
   }
 }
+
+/* The outgoing row precedes the field in every writer, including Reader. */
+.send-preview {
+  margin-bottom: 20px;
+  overflow-wrap: anywhere;
+  font: 400 16px/24px var(--type, sans-serif);
+  color: var(--ink);
+}
+.send-preview > span {
+  display: block;
+  margin-top: 5px;
+  text-align: right;
+  color: var(--read);
+  font-size: 14px;
+}
+.send-words { white-space: pre-wrap; }
+.send-preview .reply-files, .sent-pictures { display: grid; }
+.send-preview .reply-files button, .send-preview .reply-file-status { display: none; }

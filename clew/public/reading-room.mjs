@@ -175,7 +175,7 @@ async function showReader(dialog, room, host, first, signal, track) {
   function choose(value) {
     passage = value;
     cite.textContent = value ? 'Quote selection' : 'Quote';
-    cite.disabled = Boolean(edit) || !writer || item.preview || writer.field.readOnly;
+    cite.disabled = Boolean(edit) || !writer || item.preview || writer.field.readOnly || writer.field.hasAttribute('data-following');
   }
   cite.onclick = () => {
     if (!passage) choose(item.body);
@@ -476,6 +476,11 @@ async function showReader(dialog, room, host, first, signal, track) {
         stay = false;
       }, { signal: current });
       writer.host.querySelector('[data-send]').addEventListener('click', () => { stay = false; }, { signal: current, capture: true });
+      // The same reply can move between the thread and Reader. Its
+      // follow-up field accepts typing while the original send owns quotes.
+      const availability = new MutationObserver(() => choose(passage));
+      availability.observe(writer.field, { attributeFilter: ['readonly', 'data-following'] });
+      current.addEventListener('abort', () => availability.disconnect(), { once: true });
       choose(passage);
     } catch (error) {
       if (!current.aborted) slot.textContent = error.message || 'This reply is unavailable.';

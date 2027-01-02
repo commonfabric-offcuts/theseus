@@ -21000,6 +21000,119 @@ async function recoverPicture(uploads, entry, retry) {
   }
 }
 
+// The writer still owns the only submission. These rows are display copies,
+// never inputs to a read cursor, quote, menu or publication.
+function sendPreview(host, { signal, messages, bootstrap }, files) {
+  const doc = host.ownerDocument, thread = doc.getElementById('messages');
+  let active, observer;
+  const saved = new Map();
+
+  function reconcile() {
+    for (const [id, row] of saved) {
+      if (thread.querySelector('.message-card[data-id="' + CSS.escape(id) + '"]')) {
+        row.remove();
+        saved.delete(id);
+      }
+    }
+    // A live projection can beat the HTTP receipt. Collapse only the
+    // repeating words and pictures, keeping Sending visible. A matching
+    // body is never a receipt and cannot authorize a retry or clear a draft.
+    if (active && !active.row.closest('dialog') && host.id === 'reply') {
+      const { previous, body, attachments, target } = active;
+      const arrived = [...messages().values()].some(item => !previous.has(item.id) &&
+        item.author_id === bootstrap.actor && item.reply_to === target && item.body === body &&
+        item.attachments?.length === attachments.length &&
+        attachments.every((ref, i) => ref.id === item.attachments[i].id) &&
+        thread.querySelector('.message-card[data-id="' + CSS.escape(item.id) + '"]'));
+      active.content.hidden = arrived;
+    }
+    if (!saved.size && !active) {
+      observer?.disconnect();
+      observer = null;
+    }
+  }
+  signal.addEventListener('abort', () => observer?.disconnect(), { once: true });
+
+  function begin(draft, target) {
+    const row = doc.createElement('article'), content = doc.createElement('div');
+    // Reuse the outgoing bubble without creating a second navigable
+    // message card or giving the preview a server ID.
+    row.className = 'send-preview own';
+    content.className = 'message-words';
+    const words = doc.createElement('div'), label = doc.createElement('span');
+    words.className = 'send-words';
+    words.dir = 'auto';
+    words.textContent = draft.body;
+    label.setAttribute('aria-live', 'polite');
+    label.textContent = 'Sending…';
+    content.append(words);
+    // Keep the existing preview URLs alive while preparation transfers
+    // ownership of the selections to the submission.
+    if (files.childElementCount) {
+      files.inert = true;
+      content.append(files);
+    }
+    row.append(content, label);
+    host.querySelector('.reply-to').before(row);
+    active = { row, label, content, body: draft.body, attachments: draft.attachments,
+      target, previous: new Set(messages().keys()) };
+    if (!observer) {
+      observer = new MutationObserver(reconcile);
+      observer.observe(thread, { childList: true });
+    }
+  }
+  function finish(id) {
+    if (!active) return;
+    const { row, label, content } = active;
+    active = null;
+    if (content.contains(files)) {
+      if (id) {
+        const pictures = doc.createElement('div');
+        pictures.className = 'sent-pictures';
+        pictures.append(...files.childNodes);
+        pictures.querySelectorAll('button, .reply-file-status').forEach(button => button.remove());
+        content.append(pictures);
+      }
+      files.inert = false;
+      host.querySelector('.reply-actions').before(files);
+    }
+    if (!id) row.remove();
+    else {
+      content.hidden = false;
+      // The writer's status announces the receipt exactly once.
+      label.remove();
+      row.dataset.sentId = id;
+      saved.set(id, row);
+    }
+    reconcile();
+  }
+  return { begin, finish, get sending() { return Boolean(active); } };
+}
+
+// The original draft must stay untouched while the cross-tab lock and the
+// draft comparison run. Keep later typing in the *same* journal transaction
+// as the operation, without giving it a second publication identity.
+function keepFollowing(editor, patch, submission) {
+  editor.journalExtras ??= {};
+  editor.journalExtras.clewFollowing = { ...patch, submission: submission?.id };
+}
+
+// A failed send owns the editor again. Retain the next thought in the
+// existing local copies panel, including after a reload between receipts.
+function settleFollowing(editor, item) {
+  const next = editor.journalExtras?.clewFollowing;
+  if (!next) return;
+  delete editor.journalExtras.clewFollowing;
+  if (!next.body) return;
+  if (item?.status === 'confirmed' && item.id === next.submission && !item.detached &&
+      !editor.holdsReplyWriting && !editor.sendConflict && !editor.authorityRecovery) {
+    editor.edit({ body: next.body, caret: next.caret });
+  } else {
+    const prior = editor.journalExtras.clewCopies ?? [];
+    editor.journalExtras.clewCopies = [next.body, ...prior.filter(body => body !== next.body)];
+  }
+}
+
 function replyContext(bootstrap, topicId, target) {
   if (target && (target.topic_id !== topicId || !target.id || !target.author_id || target.whisper || target.withheld || target.removal)) {
     throw Error('Choose an available public message to reply.');
@@ -21023,19 +21136,22 @@ async function recoverTopicReply(journal, key, signal) {
 
 // Do not open a different actor's recovery row, a private note, or a draft
 // containing choices this small public reply surface cannot show.
-async function restoreReply(context, state, journal, signal) {
+async function restoreReply(context, state, journal, signal, localTopic = false) {
   const { instanceId, actor, sourceRef, topicId } = context;
   const remote = state?.draft, page = state?.submissions;
-  if (state?.error || state?.instance_id !== instanceId || !same$1(state.source_ref, sourceRef) ||
+  // The opening can omit a large topic editor. Start locally only on a
+  // topic already admitted by this visit. No save or Send skips ready().
+  const local = localTopic && sourceRef.kind === 'topic' && state === null;
+  if (!local && (state?.error || state?.instance_id !== instanceId || !same$1(state.source_ref, sourceRef) ||
       !same$1(state.destination, { topic_id: topicId }) || !state.source_available || !state.destination_available ||
       page?.instance_id !== instanceId || !Array.isArray(page.items) ||
       remote && (!remote.id || !remote.generation || !Number.isSafeInteger(remote.revision) ||
-        remote.revision < 1 || !same$1(remote.source_ref, sourceRef))) {
+        remote.revision < 1 || !same$1(remote.source_ref, sourceRef)))) {
     throw Error('Could not confirm the reply destination.');
   }
   const key = editorKey(context);
   const initial = { ...(remote ?? { id: crypto.randomUUID(), revision: 0, generation: crypto.randomUUID() }) };
-  if (Number.isSafeInteger(page.reply_through)) initial.reply_through = page.reply_through;
+  if (Number.isSafeInteger(page?.reply_through)) initial.reply_through = page.reply_through;
   // Reader can select a different reply after the main field opens.
   const row = journal.heldWriter ? null :
     await journal.own(key) ?? await recoverTopicReply(journal, key, signal)
@@ -21045,10 +21161,26 @@ async function restoreReply(context, state, journal, signal) {
       snapshot?.key !== key || !same$1(snapshot.context, context) || !same$1(snapshot.sourceRef, sourceRef))) {
     throw Error('The recovered writing belongs to another reply.');
   }
-  const editor = snapshot ? restoreEditor(context, initial, snapshot) : new Editor(context, initial);
+  // A later visit to New thread may use the same opening. Do not roll
+  // back a local save acknowledged after the opening was obtained.
+  const own = snapshot?.draft;
+  // An offline draft must keep its original boundary even when a
+  // refreshed opening now includes a peer's empty successor.
+  const unbound = sourceRef.kind === 'topic' && own?.revision === 0 && own.reply_through === undefined &&
+    (snapshot.localVersion > snapshot.ackVersion || snapshot.uploadState?.entries?.length);
+  const newer = localTopic && own && (local || own.reply_through > initial.reply_through ||
+    own.reply_through === initial.reply_through && own.revision > initial.revision);
+  const editor = snapshot ? restoreEditor(context, unbound || newer ? own : initial, snapshot) : new Editor(context, initial);
   // Text-only journals also retain copies verified before a peer draft was cleared.
   if (Array.isArray(snapshot?.clewCopies) && snapshot.clewCopies.every(body => typeof body === 'string')) {
     editor.journalExtras = { ...editor.journalExtras, clewCopies: snapshot.clewCopies };
+  }
+  const following = snapshot?.clewFollowing;
+  if (following && typeof following.body === 'string') {
+    editor.journalExtras = { ...editor.journalExtras, clewFollowing: following };
+    // On reload the draft, session or reader may have moved on. Keep the
+    // second thought available to copy without editing a newer server draft.
+    settleFollowing(editor);
   }
   const pending = pendingReply(editor);
   if (pending && (pending.topicId !== topicId || !same$1(pending.sourceRef, sourceRef) ||
@@ -21091,16 +21223,20 @@ async function checkReply(session, item, beforeResume = () => true) {
   return item;
 }
 
-async function openWriter({ bootstrap, topicId, target, api, editor: opening, journal,
+async function openWriter({ bootstrap, topicId, target, api, editor: opening, journal, newThread, retrying,
   signal, changed, published, schedule, cancelSave, commit, live }) {
   const context = replyContext(bootstrap, topicId, target);
   // Another tab can save while the opening or the journal is in flight.
   // A reading-only update cannot have changed this draft.
   const superseded = () => target && live?.seq > commit && !live.contentCurrentAt?.(commit);
-  const matches = opening && !target?.withdrawal && same$1(opening.source_ref, context.sourceRef) &&
+  const matches = !retrying && opening && !target?.withdrawal && same$1(opening.source_ref, context.sourceRef) &&
     opening.instance_id === context.instanceId && same$1(opening.destination, { topic_id: topicId });
   signal.throwIfAborted();
-  let restored = matches && !superseded() ? await restoreReply(context, opening, journal, signal) : null;
+  const localTopic = Boolean(!target && newThread && !retrying);
+  // An omitted topic editor may start locally. A mismatched editor
+  // still needs a scoped read, as does a stale selected reply.
+  let restored = (matches && !superseded()) || (localTopic && opening == null)
+    ? await restoreReply(context, opening ?? null, journal, signal, localTopic) : null;
   signal.throwIfAborted();
   if (!restored || superseded()) {
     const state = await api.view('editor_state', {
@@ -21111,6 +21247,10 @@ async function openWriter({ bootstrap, topicId, target, api, editor: opening, jo
     signal.throwIfAborted();
   }
   const { editor, snapshot } = restored;
+  if (context.sourceRef.kind === 'topic' && editor.draft.reply_through === undefined) {
+    editor.journalExtras ??= {};
+    editor.journalExtras.clewOpeningCommit = snapshot ? snapshot.clewOpeningCommit ?? 0 : commit ?? 0;
+  }
   editor.observedReplyCommit = () => live?.seq ?? commit;
   if (target && target.author_id !== bootstrap.actor) editor.offerAddressees([target.author_id]);
   const authority = bootstrap.authority;
@@ -21169,6 +21309,47 @@ async function snapshot(read, session, item) {
     same$1(sent.source_ref, e.sourceRef) && sent.topic_id === e.context.topicId ? sent : null;
 }
 
+async function committed(read, session, item) {
+  const sent = await snapshot(read, session, item);
+  const receipt = sent?.send_receipt;
+  if (!sent || receipt?.instance_id !== sent.instance_id || receipt.status !== 'committed' ||
+      receipt.kind !== 'message.send' || receipt.operation_id !== item.send_operation_id ||
+      receipt.result?.submission_id !== sent.id || !receipt.result.message_id) return null;
+  return sent;
+}
+
+// If the opening omitted its editor, we know the commit we saw, but
+// not its submission cursor. Walk the exact predecessor links backwards
+// from the confirmed slot until we reach writing visible at that opening.
+async function sinceOpening(read, session, remote, submissions, args) {
+  const { reply_through: through, through: latest = through } = submissions;
+  if (!Number.isSafeInteger(latest) || latest < through) return null;
+  const history = [], opened = session.editor.journalExtras?.clewOpeningCommit;
+  if (!Number.isSafeInteger(opened) || opened < 0) return null;
+  for (let seq = through; seq > 0;) {
+    if (history.length === args.limit) return 'limit';
+    const page = await read('submissions', { ...args, cursor: seq - 1, limit: 1 });
+    const item = page.items?.[0];
+    if (page.instance_id !== session.editor.context.instanceId || page.reply_through !== through ||
+        page.through !== latest || !Array.isArray(page.items) || page.items.length !== 1 || item?.seq !== seq ||
+        item.send_status !== 'committed' || !Number.isSafeInteger(item.reply_through) ||
+        item.reply_through < 0 || item.reply_through >= seq) return null;
+    const sent = await committed(read, session, item);
+    const result = sent?.send_receipt.result, next = result?.next_draft;
+    if (next?.reply_through !== seq || !Number.isSafeInteger(result.reply_commit_seq) ||
+        result.reply_commit_seq <= 0 || seq === through && (!remote || remote.id !== next.id ||
+          remote.generation !== next.generation || remote.generation === sent.draft_generation ||
+          !(remote.revision > sent.draft_revision))) return null;
+    if (result.reply_commit_seq <= opened) break;
+    history.push(sent);
+    // The previous attempt may be a refusal. Core keeps the same
+    // dossier cycle across retries, pointing back to the prior send.
+    seq = item.dossier_cycle ?? item.reply_through;
+    if (!Number.isSafeInteger(seq) || seq < 0 || seq > item.reply_through) return null;
+  }
+  return history;
+}
+
 // A tab can miss several complete sends. Compare the whole interval from
 // its original cycle, or leave its writing untouched. A partial page can
 // never authorize a rebind, even when the last publication looks distinct.
@@ -21187,12 +21368,8 @@ async function interveningSends(read, session, remote, cursor, through, args) {
     const after = index + 1 < page.items.length ? page.items[index + 1].reply_through : through;
     if (item.reply_through !== before || !Number.isSafeInteger(after) || after <= before || after > through ||
         topic && item.seq !== after || item.send_status !== 'committed') return null;
-    const sent = await snapshot(read, session, item);
-    const receipt = sent?.send_receipt;
-    if (!sent || receipt?.instance_id !== sent.instance_id || receipt.status !== 'committed' ||
-        receipt.kind !== 'message.send' || receipt.operation_id !== item.send_operation_id ||
-        receipt.result?.submission_id !== sent.id || !receipt.result.message_id) return null;
-    if (topic && receipt.result.next_draft?.reply_through !== after) return null;
+    const sent = await committed(read, session, item);
+    if (!sent || topic && sent.send_receipt.result.next_draft?.reply_through !== after) return null;
     history.push(sent);
     before = after;
   }
@@ -21254,9 +21431,13 @@ function replyDraft(session, signal, report, confirmLoss, locks = navigator.lock
       }
       state = await read('editor_state', { ...args, unsent: true });
       const page = state?.submissions, remote = state?.draft;
+      // No topic draft fitted in the opening. Only this authoritative
+      // scoped read can anchor the first local save to a send cycle.
+      const unbound = !pending && e.sourceRef.kind === 'topic' && local.revision === 0 &&
+        local.reply_through === undefined;
       if (state?.error || !session.validPrivateState(state) || !same$1(state.destination, { topic_id: args.topic_id }) ||
           page?.instance_id !== e.context.instanceId || !Array.isArray(page.items) ||
-          !Number.isSafeInteger(page.reply_through) || !(page.reply_through >= local.reply_through) ||
+          !Number.isSafeInteger(page.reply_through) || !(page.reply_through >= (unbound ? 0 : local.reply_through)) ||
           remote !== null && (!remote?.id || !remote.generation || !Number.isSafeInteger(remote.revision))) return stop('read');
       // Unsent is oldest first, including rejected attempts. Only a complete
       // list from this same draft read can rule out a later interrupted send.
@@ -21280,7 +21461,12 @@ function replyDraft(session, signal, report, confirmLoss, locks = navigator.lock
       }
       // Typing during a later lookup can match an earlier snapshot.
       if (unresolved.some(sent => sameWriting(local, sent))) return stop('sending');
-      if (page.reply_through !== local.reply_through) {
+      if (unbound) {
+        if (!emptyReply(remote)) return stop('occupied', publicText(remote, e.sourceRef));
+        prior = await sinceOpening(read, session, remote, page, args);
+        if (prior === 'limit') return stop('limit');
+        if (!prior) return stop('read');
+      } else if (page.reply_through !== local.reply_through) {
         if (pending) return stop('sending');
         prior = await interveningSends(read, session, remote, local.reply_through, page.reply_through, args);
         if (prior === 'limit') return stop('limit');
@@ -21552,7 +21738,7 @@ function replyTarget(bootstrap, topicId, messageId) {
 
 function quoteText(writer, item, excerpt) {
   const { field, editor } = writer;
-  if (field.readOnly || !excerpt.trim() || writer.target?.id !== item.id ||
+  if (field.readOnly || field.hasAttribute('data-following') || !excerpt.trim() || writer.target?.id !== item.id ||
       !Number.isSafeInteger(item.revision) || item.revision < 1) return;
   const source = { kind: 'message', id: item.id, revision: item.revision };
   const prefix = !field.value || field.value.endsWith('\n\n') ? '' : field.value.endsWith('\n') ? '\n' : '\n\n';
@@ -21575,7 +21761,8 @@ async function mountReply(host, options) {
   }
   signal.throwIfAborted();
   let installed = !options.quoteSwitch;
-  let session, timer, busy = false, waitingForTab = false, composing = false, notice = '';
+  let retryVersion, sendingItem, session, timer;
+  let busy = false, waitingForTab = false, composing = false, notice = '';
   const cancelSave = () => clearTimeout(timer);
   function schedule() {
     cancelSave();
@@ -21597,9 +21784,16 @@ async function mountReply(host, options) {
     // The receipt can retire this writer synchronously. The destination
     // owns the trace from here until its read and paint finish.
     timingCall(timing, 'watch', null);
+    preview.finish(item.receipt.result.message_id);
+    fileState = undefined;
+    const following = editor.journalExtras?.clewFollowing;
+    if (following) {
+      settleFollowing(editor, item);
+      void persistInput();
+    }
     if (newThread) {
       const id = item.receipt.result.message_id;
-      if (id && editor.journalExtras?.clewCopies?.length) {
+      if (id && (following?.body || editor.journalExtras?.clewCopies?.length)) {
         notice = 'Sent.';
         const link = find('[data-view-sent]');
         link.hidden = false;
@@ -21613,24 +21807,26 @@ async function mountReply(host, options) {
       }
       return;
     }
-    selection.remember(null);
+    if (!following?.body) selection.remember(null);
     notice = 'Sent.';
     // These surfaces normally close immediately. Keep the saved copy
     // within reach until the writer dismisses the card or leaves.
     const copied = editor.journalExtras?.clewCopies?.length;
-    if (copied && host.classList.contains('for-you-write')) {
-      find('.reply-box').hidden = true;
+    if ((copied || following?.body) && host.classList.contains('for-you-write')) {
+      find('.reply-box').hidden = !following?.body;
       const done = find('[data-view-sent]');
       done.textContent = 'Done';
       done.hidden = false;
-      done.onclick = () => options.confirmed(item.receipt.result);
-      done.focus();
+      done.onclick = async () => {
+        if (await keepReply()) options.confirmed(item.receipt.result);
+      };
+      if (!following?.body) done.focus();
       void refresh(item.receipt.result, timing);
       return;
     }
     options.confirmed?.(item.receipt.result);
     const follow = !host.closest('dialog') && host.hasAttribute('data-writing');
-    if (!copied) host.dispatchEvent(new Event('clew-sent'));
+    if (!copied && !following?.body) host.dispatchEvent(new Event('clew-sent'));
     // A pointer send can move focus off the textarea. Follow this receipt
     // once, after its row is painted, without focusing or reopening a draft.
     void Promise.resolve(refresh(item.receipt.result, timing)).then(() => {
@@ -21687,6 +21883,7 @@ async function mountReply(host, options) {
   if (host.classList.contains('room-writer')) field.id = 'reader-writing-body';
   if (host.classList.contains('for-you-write')) field.id = 'for-you-writing-body';
   const mentions = mountMentions(field, options, target);
+  const preview = sendPreview(host, options, files);
   const recipients = find('.reply-to strong');
   const shortcut = send.querySelector('span');
   const queue = queuedSend({ editor, uploads, signal, changed, mentions,
@@ -21734,7 +21931,7 @@ async function mountReply(host, options) {
   function showFiles() {
     // Preparing a send moves the selections out of the draft. Only show
     // that submission's frozen files until its public receipt settles.
-    const submission = newThread && pendingReply(editor);
+    const submission = pendingReply(editor);
     const rows = submission ? submission.snapshot.attachments.map(ref => {
       const entry = uploads.submissionEntry(submission, ref);
       const name = entry?.file?.name ?? entry?.ready_descriptor?.name ?? 'Attachment';
@@ -21785,7 +21982,7 @@ async function mountReply(host, options) {
         button.disabled = field.readOnly;
         button.setAttribute('aria-label', label + ' ' + name);
         button.onclick = async () => {
-          if (signal.aborted || field.readOnly || !button.isConnected) return;
+          if (signal.aborted || field.readOnly || preview.sending || !button.isConnected) return;
           queue.cancel();
           button.disabled = true;
           notice = '';
@@ -21819,10 +22016,20 @@ async function mountReply(host, options) {
       }
     }
     const waiting = busy && options.api.peopleChecking;
-    const hideCheck = !waiting && (busy || !pending || Boolean(session.recovery));
+    const retry = retryVersion === editor.localVersion && written(editor.draft) && !uploads.pending();
+    const hideCheck = !waiting && (busy || !pending && !retry || Boolean(session.recovery || editor.sendConflict));
+    // The receipt can arrive while the journal is still writing it. Keep
+    // the submission identity through that interval, even on a first edit.
+    if (preview.sending && pending && !sendingItem) {
+      sendingItem = pending;
+      if (editor.journalExtras?.clewFollowing) editor.journalExtras.clewFollowing.submission = pending.id;
+    }
     check.disabled = busy;
-    text(check, waiting ? 'Checking session…' : 'Check send');
-    if (field.readOnly !== locked) field.readOnly = add.disabled = locked;
+    text(check, waiting ? 'Checking session…' : 'Try again');
+    const readOnly = locked && !preview.sending;
+    if (field.readOnly !== readOnly) field.readOnly = readOnly;
+    add.disabled = locked;
+    field.toggleAttribute('data-following', preview.sending);
     if (send.disabled !== disabled) send.disabled = disabled;
     if (check.hidden !== hideCheck) check.hidden = hideCheck;
     const names = [...editor.draft.addressees, ...editor.offeredAddressees]
@@ -21833,16 +22040,17 @@ async function mountReply(host, options) {
       editor.sendConflict ? 'This draft needs review. Copy your words before opening the full editor.' :
       editor.journalError ? 'Couldn’t keep this draft on this device. Keep this page open.' :
       busy && waitingForTab ? 'Waiting for another tab to finish sending.' :
-      busy ? 'Sending…' : pending ? 'Send unconfirmed. Check before trying again.' :
+      busy ? '' : pending ? 'Send unconfirmed. Try again to check whether it arrived.' :
       queue.message || (session.unsettledSave()?.error ? 'Draft saved on this device only.' : notice);
     const restoreWarning = missingPictures.size && uploads.current().some(e =>
       missingPictures.has(e.selection_id) && !checking.has(e.selection_id) && !e.ready_descriptor)
         ? "The picture wasn’t restored. Remove it and paste it again." : '';
     text(status, [pasteWarning, heldWarning, restoreWarning, message].filter(Boolean).join(' '));
-    if (editor.uploadState || editor.rejectedPaste || files.childElementCount) showFiles();
+    if (!preview.sending && (editor.uploadState || editor.rejectedPaste || files.childElementCount)) showFiles();
   }
   function showWriting() {
-    const draft = pendingReply(editor)?.snapshot ?? editor.draft;
+    const draft = preview.sending ? editor.journalExtras?.clewFollowing ?? { body: '' } :
+      pendingReply(editor)?.snapshot ?? editor.draft;
     if (field.value !== draft.body) {
       field.value = draft.body;
       fitText?.();
@@ -21873,9 +22081,14 @@ async function mountReply(host, options) {
     if (busy || composing || signal.aborted || pendingReply(editor) !== prior ||
         !prior && (send.disabled || uploads.pending() || !written(editor.draft))) return;
     busy = true;
+    retryVersion = undefined;
     cancelSave();
-    changed();
     try {
+      preview.begin(prior?.snapshot ?? editor.draft, target?.id);
+      showWriting();
+      if (document.activeElement === field) revealBox(host, field);
+      // For you rechecks the source before publication. The local
+      // preview and next edit need not wait for that read.
       if (!prior && options.beforeSubmit) {
         if (options.api.peopleChecking && !await options.confirm()) return;
         signal.throwIfAborted();
@@ -21892,7 +22105,17 @@ async function mountReply(host, options) {
       failed(error);
     } finally {
       busy = waitingForTab = false;
+      sendingItem = null;
       if (!signal.aborted) {
+        if (preview.sending) {
+          preview.finish();
+          fileState = undefined;
+          retryVersion = editor.localVersion;
+          if (editor.journalExtras?.clewFollowing) {
+            settleFollowing(editor);
+            void persistInput();
+          }
+        }
         showWriting();
         if (editor.dirty && !pendingReply(editor)) schedule();
       }
@@ -21950,17 +22173,25 @@ async function mountReply(host, options) {
     const rect = field.getBoundingClientRect();
     if (rect.top < viewport.offsetTop + previous && rect.bottom > viewport.offsetTop) revealBox(host, field);
   }, { signal });
+  function persistInput() {
+    const saving = localSave = session.persist(undefined, true);
+    return saving.catch(failed).finally(() => { if (localSave === saving) localSave = null; });
+  }
   field.addEventListener('input', () => {
     if (signal.aborted || field.readOnly) return;
     pasteWarning = '';
     notice = '';
     selection.remember(target?.id);
     const patch = { body: field.value, caret: { start: field.selectionStart, end: field.selectionEnd } };
+    if (preview.sending) {
+      keepFollowing(editor, patch, sendingItem);
+      void persistInput();
+      return;
+    }
     if (editor.draft.quotes.length) patch.quotes = editor.draft.quotes.filter(quote =>
       visibleQuote(quote, editor.context.sourceRef, field.value));
     editor.edit(patch);
-    const saving = localSave = session.persist(undefined, true);
-    void saving.catch(failed).finally(() => { if (localSave === saving) localSave = null; });
+    void persistInput();
     schedule();
     changed();
   });
@@ -21988,7 +22219,7 @@ async function mountReply(host, options) {
     if (!images && event.clipboardData?.getData?.('text/plain')) return;
     cancelSend();
     const warning = 'The picture wasn’t added.';
-    if (field.readOnly) {
+    if (field.readOnly || preview.sending) {
       pasteWarning = warning;
       changed();
       return;
@@ -22009,7 +22240,7 @@ async function mountReply(host, options) {
   picker.onchange = () => {
     const file = picker.files[0];
     picker.value = '';
-    if (!signal.aborted && file && !add.disabled) {
+    if (!signal.aborted && file && !add.disabled && !preview.sending) {
       cancelSend();
       selection.remember(target?.id);
       void uploads.add(file, { fromFilePicker: true }).catch(failed);
@@ -22018,7 +22249,7 @@ async function mountReply(host, options) {
   find('[data-close]').onclick = close;
   // A pointer press must not dismiss a phone keyboard during the wait.
   send.onmousedown = event => {
-    if (document.activeElement === field && (queue.waiting || pictureWork(uploads))) event.preventDefault();
+    if (document.activeElement === field) event.preventDefault();
   };
   send.onclick = event => {
     // Return the caret as the user clicks. A late receipt must never
@@ -22063,12 +22294,14 @@ async function mountReply(host, options) {
       if (keepingFile()) {
         throw Error('Wait for the file to save on this device or remove it before leaving.');
       }
-      if (editor.dirty || editor.journalError || editor.uploadState || pendingReply(editor)) {
-        let version;
+      if (editor.dirty || editor.journalError || editor.uploadState || pendingReply(editor) || editor.journalExtras?.clewFollowing) {
+        let version, following;
         do {
           version = editor.localVersion;
+          following = editor.journalExtras?.clewFollowing;
           await session.persist();
-        } while (!signal.aborted && version !== editor.localVersion);
+        } while (!signal.aborted && (version !== editor.localVersion ||
+          following !== editor.journalExtras?.clewFollowing));
       }
       return !signal.aborted;
     } catch (error) {
@@ -22231,7 +22464,7 @@ async function writingJournal({ bootstrap, windows, windowView, transfer }, topi
 function mountWriting(host, { editor, replyEditor, ...options }, { write, published, resume, remember, closePanels }) {
   const { signal, selection, messages, bootstrap, topicId } = options;
   const page = document.getElementById('clew'), start = document.getElementById('new-thread');
-  let target = selection.id, confirmAnswer;
+  let target = selection.id, confirmAnswer, openingReply, switchToNew;
   const canStart = !start.hidden;
   const leases = new Map();
   let journal, owner, keep, leaving = false, switching = false, creating = false, offset;
@@ -22270,7 +22503,17 @@ function mountWriting(host, { editor, replyEditor, ...options }, { write, publis
   }
 
   async function show(create, { initial, openingEditor, requested = target, retrying, recipient } = {}) {
-    if (signal.aborted || switching || leaving || create && !canStart) return;
+    if (signal.aborted || leaving || create && !canStart) return;
+    // No writing is mounted yet. A slow reply read must not
+    // prevent opening a topic draft which already has a local source.
+    if (switching) {
+      if (create && openingReply && !switchToNew) {
+        switchToNew = { recipient };
+        start.disabled = true;
+        owner.abort();
+      }
+      return;
+    }
     // Close the full list through its own history entry before opening
     // the editor, so Back still returns to the original reading position.
     const list = document.getElementById('all-threads');
@@ -22279,7 +22522,7 @@ function mountWriting(host, { editor, replyEditor, ...options }, { write, publis
       start.disabled = true;
       list.addEventListener('toggle', () => {
         start.disabled = false;
-        if (list.hidden) void show(true);
+        if (list.hidden) void show(true, { recipient });
       }, { once: true, signal });
       list.dispatchEvent(new Event('dismiss'));
       return;
@@ -22336,11 +22579,14 @@ function mountWriting(host, { editor, replyEditor, ...options }, { write, publis
         if (!signal.aborted) leases.set(root, journal);
       }
       if (signal.aborted) return;
+      openingReply = !create && target;
+      if (openingReply) start.disabled = false;
       keep = await mountReply(host, {
         ...options, journal, shortcut, retrying, signal: owner.signal,
         confirmed,
-        // The opening's topic draft predates any edits made in this visit.
-        editor: openingEditor,
+        // Keep using the scoped topic snapshot with the local journal.
+        // A selected reply can use its opening editor only on first mount.
+        editor: create && !retrying ? editor : openingEditor,
         selection: create ? { remember() {} } : selection,
         newThread: create ? {
           recipient,
@@ -22357,12 +22603,18 @@ function mountWriting(host, { editor, replyEditor, ...options }, { write, publis
         keep.field.setSelectionRange(...transfer.caret);
       }
     } catch (error) {
-      if (signal.aborted) return;
+      if (signal.aborted || switchToNew) return;
       unavailable(error, create, retrying, recipient);
       if (initial) throw error;
     } finally {
+      openingReply = false;
       switching = false;
       if (!signal.aborted) start.disabled = false;
+      if (switchToNew) {
+        const request = switchToNew;
+        switchToNew = null;
+        return show(true, request);
+      }
     }
   }
   start.addEventListener('click', () => show(true), { signal });
@@ -22383,17 +22635,16 @@ function mountWriting(host, { editor, replyEditor, ...options }, { write, publis
       shortcut(event);
     }
   }, { signal });
-  // Only this first attempt receives a snapshot. A failed journal open,
-  // a different target or New thread also spends the opportunity.
+  // Spend the selected reply snapshot only on the initial attempt.
   const create = write && canStart;
-  const ready = show(create, { initial: true, openingEditor: create ? editor : replyEditor });
+  const ready = show(create, { initial: true, openingEditor: create ? undefined : replyEditor });
   // Preserve the first failure for opening timing. Reader, For you and
   // Ask need the current writer, which may have recovered through Retry.
   const settled = ready.catch(() => {});
   return {
     ready,
     async message(actor) {
-      await settled;
+      if (!openingReply) await settled;
       if (!creating && !signal.aborted) return show(true, { recipient: actor });
     },
     async primary() { await settled; return signal.aborted || creating || switching || leaving ? null : keep; },
@@ -22428,7 +22679,7 @@ function mountWriting(host, { editor, replyEditor, ...options }, { write, publis
         const live = !signal.aborted && !leaving && !creating && messages().get(item.id);
         return live && live.revision === revision && !live.removal && !live.withheld &&
           !live.withdrawal && !live.whisper && !document.querySelector('dialog[open]') &&
-          !keep.field.readOnly && keep.editor.localVersion === version;
+          !keep.field.readOnly && !keep.field.hasAttribute('data-following') && keep.editor.localVersion === version;
       };
       if (!current()) return;
       if (item.id === target) return quoteText(keep, item, excerpt);
