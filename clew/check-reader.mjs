@@ -275,9 +275,11 @@ for (const engine of [chromium, webkit]) {
           }
           if (name !== 'topic_opening' || args.topic_id !== 'trail') return route.continue();
           const response = await route.fetch(), json = await response.json();
-          const item = [...json.feed.items].sort((a, b) => a.seq - b.seq).at(-2);
+          const [previous, item, next] = [...json.feed.items].sort((a, b) => a.seq - b.seq).slice(-3);
+          previous.body = '> Old plan\n\n## **First stop**';
+          next.body = '| [Pier](https://example.org/plan) | Boats |\n| --- | --- |\n| East | 8 |';
           clipped = item.id;
-          Object.assign(item, { body: item.body.slice(0, 8), preview: true });
+          Object.assign(item, { body: '**Field**', preview: true });
           return route.fulfill({ response, json });
         });
         await visits.goto(origin + '/clew/?topic=trail');
@@ -288,10 +290,14 @@ for (const engine of [chromium, webkit]) {
         await field.waitFor();
         const retry = body.getByRole('button', { name: /Retry/ });
         await retry.waitFor();
+        assert.equal(await dialog.locator('.room-preview').textContent(), 'Field');
+        assert.deepEqual(await dialog.locator('.room-neighbors button > span')
+          .evaluateAll(notes => notes.map(note => note.lastChild.textContent.trim())), ['First stop', 'Pier Boats']);
         assert(await dialog.locator('.room-quote').isDisabled());
         assert(!(await body.innerText()).includes('Wrong text'));
         await retry.click();
         await body.filter({ hasText: /blue boat/ }).waitFor();
+        assert.equal(await dialog.locator('.room-preview').textContent(), 'Field report 17');
         assert.equal(expansions, 2);
         await page.evaluate(() => document.fonts.ready);
         await frames(page);

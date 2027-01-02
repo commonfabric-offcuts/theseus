@@ -19,30 +19,38 @@ export function messageTime(item, root) {
 
 // Interpret the original block structure once. A written link label can
 // itself begin with list, heading or quote punctuation. It is still text.
-function firstLine(blocks) {
+function firstLine(blocks, reader) {
   let quote;
   for (const block of blocks) {
     if (block.kind === 'quote') {
       quote ??= block;
       continue;
     }
-    const rows = block.kind === 'list' ? block.items.map(item => item.words.text) :
-      block.kind === 'table' ? [block.head, ...block.rows].map(row =>
-        row.cells.map(cell => cell.text).filter(Boolean).join(' | ')) : [block.words?.text];
+    if (block.kind === 'table') {
+      for (const row of [block.head, ...block.rows]) {
+        const cells = row.cells.map(cell => cell.text).filter(Boolean);
+        if (cells.length) return reader ? cells.map(inlineWords).join(' ') : inlineWords(cells.join(' | '));
+      }
+      continue;
+    }
+    const rows = block.kind === 'list' ? block.items.map(item => item.words.text) : [block.words?.text];
     for (const row of rows) {
       const line = row?.split('\n').find(part => part.trim());
       if (line) return block.kind === 'code' ? line : inlineWords(line);
     }
   }
   if (!quote) return '';
-  const line = quote.blocks ? firstLine(quote.blocks) : inlineWords(quote.words.text.split('\n')[0]);
-  return line ? '“' + line + '”' : '';
+  const line = quote.blocks ? firstLine(quote.blocks, reader) : inlineWords(quote.words.text.split('\n')[0]);
+  return line && !reader ? '“' + line + '”' : line;
 }
 
-function openerTitle(item) {
-  if (!item.body?.includes('](')) return messagePreview(item);
-  const title = firstLine(parseBlocks(item.body, { partial: !!item.preview })).replace(/\s+/g, ' ').trim();
-  if (!title) return messagePreview(item);
+// Reader needs the words alone, even when a thread preview would add
+// quotation marks or table dividers. Leave literal punctuation intact.
+export function openerTitle(item, { reader = false } = {}) {
+  if (!reader && !item.body?.includes('](')) return messagePreview(item);
+  const blocks = parseBlocks(item.body ?? '', { partial: !!item.preview });
+  const title = firstLine(blocks, reader).replace(/\s+/g, ' ').trim();
+  if (!reader && !title) return messagePreview(item);
   if (title.length <= 200) return title;
   const letters = Array.from(title);
   if (letters.length <= 200) return title;

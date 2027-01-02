@@ -16458,30 +16458,38 @@ function messageTime(item, root) {
 
 // Interpret the original block structure once. A written link label can
 // itself begin with list, heading or quote punctuation. It is still text.
-function firstLine(blocks) {
+function firstLine(blocks, reader) {
   let quote;
   for (const block of blocks) {
     if (block.kind === 'quote') {
       quote ??= block;
       continue;
     }
-    const rows = block.kind === 'list' ? block.items.map(item => item.words.text) :
-      block.kind === 'table' ? [block.head, ...block.rows].map(row =>
-        row.cells.map(cell => cell.text).filter(Boolean).join(' | ')) : [block.words?.text];
+    if (block.kind === 'table') {
+      for (const row of [block.head, ...block.rows]) {
+        const cells = row.cells.map(cell => cell.text).filter(Boolean);
+        if (cells.length) return reader ? cells.map(inlineWords).join(' ') : inlineWords(cells.join(' | '));
+      }
+      continue;
+    }
+    const rows = block.kind === 'list' ? block.items.map(item => item.words.text) : [block.words?.text];
     for (const row of rows) {
       const line = row?.split('\n').find(part => part.trim());
       if (line) return block.kind === 'code' ? line : inlineWords(line);
     }
   }
   if (!quote) return '';
-  const line = quote.blocks ? firstLine(quote.blocks) : inlineWords(quote.words.text.split('\n')[0]);
-  return line ? '“' + line + '”' : '';
+  const line = quote.blocks ? firstLine(quote.blocks, reader) : inlineWords(quote.words.text.split('\n')[0]);
+  return line && !reader ? '“' + line + '”' : line;
 }
 
-function openerTitle(item) {
-  if (!item.body?.includes('](')) return messagePreview(item);
-  const title = firstLine(parseBlocks(item.body, { partial: !!item.preview })).replace(/\s+/g, ' ').trim();
-  if (!title) return messagePreview(item);
+// Reader needs the words alone, even when a thread preview would add
+// quotation marks or table dividers. Leave literal punctuation intact.
+function openerTitle(item, { reader = false } = {}) {
+  if (!reader && !item.body?.includes('](')) return messagePreview(item);
+  const blocks = parseBlocks(item.body ?? '', { partial: !!item.preview });
+  const title = firstLine(blocks, reader).replace(/\s+/g, ' ').trim();
+  if (!reader && !title) return messagePreview(item);
   if (title.length <= 200) return title;
   const letters = Array.from(title);
   if (letters.length <= 200) return title;
@@ -23997,4 +24005,4 @@ else connect({ timing: cold, token: document.querySelector('meta[name="aim-next-
   navigate(undefined, { transfer: session.windowView?.ticket });
 }).catch(expired);
 
-export { hasMessageActions as $, pinUpdateButton as A, glyph as B, tableSourceSpan as C, drawnText as D, drawnRevision as E, passageSpans as F, drawnDisplayRules as G, rangeOf as H, listItemSourceSpan as I, sourcePosition as J, copyDrawnPassage as K, attemptOf as L, mayReact as M, reactionChips as N, label as O, pieceFailed as P, rails as Q, reactionsOf as R, thumbed as S, orderOf as T, arrangeItems as U, moved as V, toSave as W, same$1 as X, rememberReturn as Y, openWindow as Z, pendingReturn as _, askWords as a, threadId as a0, pagedThreads as a1, readFailure as a2, menuRouteHash as a3, dossierMenuRoute as a4, dayStart as a5, nextDayStart as a6, spokenTime as a7, imageTypes as a8, fileAttachmentType as a9, cells as aA, paintEdges as aB, inheritSourceSpan as aC, markSourceDecoration as aD, caretPosition as aE, rejectedPaste as aF, WRITING_FIELDS as aG, RecoveryJournal as aH, imageBarrier as aI, editorKey as aJ, restoreEditor as aK, Editor as aL, EditorSession as aM, Uploads as aN, WaitingWrites as aO, isBusy as aP, SharedReadTiming as aQ, unconfirmed as aR, timingCall as aS, pngPicture as aT, shownSize as aU, fileSize as aV, fileGlyph as aW, afterPaint as aX, RuntimeAuthority as aY, actorId as aZ, nameForId as a_, fileDigest as aa, shownTime as ab, writtenLink as ac, actorName as ad, mountMentions as ae, messagePreview as af, watchDays as ag, initials as ah, faceTone as ai, actorChoice as aj, drawWords as ak, quoteText as al, mountReply as am, fenceOpen as an, fenceEnd as ao, opaquePersonId as ap, paintActorChoice as aq, appendOutside as ar, markSeatEnded as as, sourceSpan as at, atomicLinkSpan as au, inlineSpanAt as av, listIndentColumns as aw, hasBlockMarker as ax, parseBlocks as ay, caretRangeOf as az, mountAsk as b, laterMenu as c, checkedView as d, editMark as e, formatWords as f, routeHref as g, linkNode as h, inlineWords as i, literalTextAt as j, mayAskForUpdate as k, listLineParts as l, messageDetails as m, editCaption as n, markTableCells as o, handOffLinks as p, quoteLinePrefix as q, reloader as r, formatNodes as s, timeNode as t, literalHTMLNodes as u, sliceFormattedText as v, pinKey as w, syncPins as x, pinAttempt as y, pinHeading as z };
+export { hasMessageActions as $, pinUpdateButton as A, glyph as B, tableSourceSpan as C, drawnText as D, drawnRevision as E, passageSpans as F, drawnDisplayRules as G, rangeOf as H, listItemSourceSpan as I, sourcePosition as J, copyDrawnPassage as K, attemptOf as L, mayReact as M, reactionChips as N, label as O, pieceFailed as P, rails as Q, reactionsOf as R, thumbed as S, orderOf as T, arrangeItems as U, moved as V, toSave as W, same$1 as X, rememberReturn as Y, openWindow as Z, pendingReturn as _, askWords as a, nameForId as a$, threadId as a0, pagedThreads as a1, readFailure as a2, menuRouteHash as a3, dossierMenuRoute as a4, dayStart as a5, nextDayStart as a6, spokenTime as a7, imageTypes as a8, fileAttachmentType as a9, caretRangeOf as aA, cells as aB, paintEdges as aC, inheritSourceSpan as aD, markSourceDecoration as aE, caretPosition as aF, rejectedPaste as aG, WRITING_FIELDS as aH, RecoveryJournal as aI, imageBarrier as aJ, editorKey as aK, restoreEditor as aL, Editor as aM, EditorSession as aN, Uploads as aO, WaitingWrites as aP, isBusy as aQ, SharedReadTiming as aR, unconfirmed as aS, timingCall as aT, pngPicture as aU, shownSize as aV, fileSize as aW, fileGlyph as aX, afterPaint as aY, RuntimeAuthority as aZ, actorId as a_, fileDigest as aa, shownTime as ab, writtenLink as ac, actorName as ad, mountMentions as ae, messagePreview as af, watchDays as ag, initials as ah, faceTone as ai, actorChoice as aj, drawWords as ak, openerTitle as al, quoteText as am, mountReply as an, fenceOpen as ao, fenceEnd as ap, opaquePersonId as aq, paintActorChoice as ar, appendOutside as as, markSeatEnded as at, sourceSpan as au, atomicLinkSpan as av, inlineSpanAt as aw, listIndentColumns as ax, hasBlockMarker as ay, parseBlocks as az, mountAsk as b, laterMenu as c, checkedView as d, editMark as e, formatWords as f, routeHref as g, linkNode as h, inlineWords as i, literalTextAt as j, mayAskForUpdate as k, listLineParts as l, messageDetails as m, editCaption as n, markTableCells as o, handOffLinks as p, quoteLinePrefix as q, reloader as r, formatNodes as s, timeNode as t, literalHTMLNodes as u, sliceFormattedText as v, pinKey as w, syncPins as x, pinAttempt as y, pinHeading as z };

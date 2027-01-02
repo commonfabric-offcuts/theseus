@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { threadInfo, chooseThread, publicTarget, threadsOf } from './src/threads.mjs';
+import { threadInfo, chooseThread, openerTitle, publicTarget, threadsOf } from './src/threads.mjs';
 
 const root = (id, order) => ({ id, seq: id, sent_ms: id * 1000, body: 'Title ' + id,
   author_id: 'maple', stack_position: { at: { acts: 1, messages: 3 }, root_id: id, order_key: order, order_tie: id } });
@@ -78,6 +78,25 @@ test('labels are inline text and never turn into a different opening block', () 
       ]) assert.equal(list({ ...root(1, 1), body })[0].title, expected);
     }
   }
+});
+
+test('Reader uses the first plain line without changing the source or decorating quotes and tables', () => {
+  for (const [body, expected] of [
+    ['> Earlier words\n\n**Our reply**\n\nLater', 'Our reply'],
+    ['> > **Blue** boat', 'Blue boat'],
+    ['## **This week**\n\n| Orchard | ETA |\n| --- | --- |', 'This week'],
+    ['[The **plan**](https://example.org/source) for today', 'The plan for today'],
+    ['| **Orchard** | [ETA](https://example.org) |\n| --- | --- |\n| North | 2 |', 'Orchard ETA'],
+    ['| | |\n| --- | --- |\n| North | 2 |', 'North 2'],
+    ['- **First** stop\n- Second stop', 'First stop'],
+    ['[> North](https://example.org) | South', '> North | South'],
+    ['   ', ''],
+  ]) {
+    const item = Object.freeze({ body });
+    assert.equal(openerTitle(item, { reader: true }), expected);
+  }
+  assert.equal(list({ ...root(1, 1), body: '> Blue boat' })[0].title, '“Blue boat”');
+  assert.equal(list({ ...root(1, 1), body: '| Boat | ETA |\n| --- | --- |' })[0].title, 'Boat | ETA');
 });
 
 test('thread links show a lower bound while part of a thread is missing', () => {
