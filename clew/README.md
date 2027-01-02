@@ -377,8 +377,13 @@ Code and tables reset the extra word spacing used for prose.
 
 The Node suite checks each JavaScript module under `clew/src/` and follows
 its imports into `web/`, including the lazy Team cards. It reports unbound
-names by file, line and column. Install the pinned dependencies in the Build
-step above before running the suite in a fresh checkout.
+names by file, line and column. Qualify ambiguous globals such as `window.focus()`
+so a missing local helper cannot silently call the browser.
+
+The test imports a checked-in, test-only parser. No install is needed to
+run the tests. To update the parser, install the pinned packages as in Build,
+run `node tools/web-bundle/build-clew-parser.mjs`, and commit the result.
+Use `node tools/web-bundle/build-clew-parser.mjs --check` to verify the bytes.
 
 Use the normal machine admission tool for checks. From the checkout root, run
 
