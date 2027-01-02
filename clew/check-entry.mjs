@@ -2,6 +2,7 @@
 import { expandPositions } from '../web/dossier-positions.mjs';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { openingFailuresKey } from './src/opening-retry.mjs';
 import { watchPage } from './check-page-errors.mjs';
 import { checkFolds } from './check-folds.mjs';
 import { checkHistory } from './check-history.mjs';
@@ -244,9 +245,11 @@ async function exercise(browser, origin, probe, nextBody, stamp, actor) {
   const card = '#messages .message-card[data-id]';
   const link = id => '#outline a[data-topic-id="' + id + '"]';
   // waitForFunction uses eval under some Playwright versions. Keep the real CSP.
-  const observed = async check => {
+  const observed = async (check, arg) => {
     const deadline = Date.now() + 8000;
-    while (!await page.evaluate(check)) {
+    for (;;) {
+      const value = await page.evaluate(check, arg);
+      if (value) return value;
       if (Date.now() > deadline) throw Error('Probe did not settle.');
       await page.evaluate(() => new Promise(done => requestAnimationFrame(() => done())));
     }
@@ -267,34 +270,55 @@ async function exercise(browser, origin, probe, nextBody, stamp, actor) {
   };
   try {
     // A successful message read must not mask an unavailable topic list.
-    // Exercise both explicit retry and an online event at the same commit.
-    let busyOpening = true, busyList = true, openingReads = 0;
+    // Exercise automatic retry and an online wake without reopening the topic.
+    let busyOpening = true, busyList = true, openingReads = 0, listRefusals = 0;
     const injectBusy = route => {
       const name = route.request().postDataJSON().name;
       if (name === 'topic_opening') openingReads++;
       if (name === 'topic_opening' && busyOpening || name === 'workspace_topics' && busyList) {
         if (name === 'topic_opening') busyOpening = false;
+        else listRefusals++;
         return route.fulfill({ status: 503, json: { error: { code: 'DATABASE_BUSY', retryable: true } } });
       }
       return route.continue();
     };
     await page.route(origin + '/api/view', injectBusy);
     const retry = page.locator('#retry-topics');
-    for (const mode of ['manual', 'online']) {
+    const isList = request => request.url() === origin + '/api/view' &&
+      request.postDataJSON().name === 'workspace_topics';
+    for (const mode of ['automatic', 'online']) {
       busyList = true;
-      await visits.goto(origin + '/clew/?topic=trail');
+      listRefusals = 0;
+      const prior = mode === 'online' ? await page.evaluate(key =>
+        JSON.parse(sessionStorage.getItem(key) ?? '[]').length, openingFailuresKey) : 0;
+      // Five refusals put the next automatic attempt six seconds away.
+      const minimumRefusals = mode === 'online' ? 5 : 1;
+      const refused = page.waitForResponse(response => isList(response.request()) &&
+        response.status() === 503 && listRefusals >= minimumRefusals);
+      await Promise.all([refused, visits.goto(origin + '/clew/?topic=trail')]);
       await page.locator(card).first().waitFor();
-      await retry.waitFor();
+      assert(await retry.isHidden(), 'the empty list retries quietly');
       const reads = openingReads;
+      // Response headers can arrive before the client has scheduled its next retry.
+      const failedAt = mode === 'online' && await observed(([key, start, count]) =>
+        JSON.parse(sessionStorage.getItem(key) ?? '[]').slice(start)
+          .filter(row => row.code === 'DATABASE_BUSY')[count - 1]?.at_ms,
+        [openingFailuresKey, prior, minimumRefusals]);
       busyList = false;
-      if (mode === 'manual') await retry.click();
-      else await page.evaluate(() => window.dispatchEvent(new Event('online')));
+      if (mode === 'online') {
+        await Promise.all([
+          page.waitForRequest(isList, { timeout: 4000 }),
+          page.evaluate(() => window.dispatchEvent(new Event('online'))),
+        ]);
+        const elapsed = await page.evaluate(at => Date.now() - at, failedAt);
+        assert(elapsed >= 0 && elapsed < 6000, 'online wake missed the automatic retry deadline: ' + elapsed);
+      }
       await opened('trail');
       assert(await retry.isHidden());
-      if (mode === 'manual') assert.equal(openingReads, reads);
+      assert.equal(openingReads, reads, mode + ' list recovery reopened the topic');
       // Let visible-message receipts and the count refresh finish before
       // replacing the document. In-page switches still race pending reads.
-      if (mode === 'manual') await page.waitForLoadState('networkidle');
+      if (mode === 'automatic') await page.waitForLoadState('networkidle');
     }
     await page.unroute(origin + '/api/view', injectBusy);
     const trail = await opened('trail');
@@ -520,7 +544,7 @@ async function exercise(browser, origin, probe, nextBody, stamp, actor) {
     assert.equal(await page.locator('#messages > *, #reply > *, #outline > *, #threads > *').count(), 0);
     assert(!await page.evaluate(() => Boolean(window[Symbol.for('theseus.topicWorkingSet')])));
     assert.deepEqual(visits.failures(), []);
-    return { trail, orchard, harbor, marks, record, scope, live: true, busyRecovery: ['opening', 'manual', 'online'], lateRead: 'ignored', changedBuild: 'silent', identityChange: 'cleared',
+    return { trail, orchard, harbor, marks, record, scope, live: true, busyRecovery: ['opening', 'automatic', 'online'], lateRead: 'ignored', changedBuild: 'silent', identityChange: 'cleared',
       threadSwitch: true, nextBody: elsewhere.nextBody };
   } catch (error) {
     console.error(visits.failures(), await page.locator('body').innerText().then(text => text.slice(0, 250)),

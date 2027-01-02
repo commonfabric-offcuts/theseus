@@ -21,7 +21,16 @@ async function check(browser, origin, width) {
   const page = await browser.newPage({ colorScheme: 'dark', deviceScaleFactor: 2, hasTouch: phone,
     viewport: { width, height: phone ? 844 : 900 } });
   await beforePreload(page);
-  page.setDefaultTimeout(6000);
+  const timeout = 6000;
+  page.setDefaultTimeout(timeout);
+  // Poll from the driver so the page's CSP need not allow dynamic code.
+  async function waitFor(predicate, arg) {
+    const end = Date.now() + timeout;
+    while (!await page.evaluate(predicate, arg)) {
+      assert(Date.now() < end, 'Timed out waiting for ' + predicate);
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(resolve)));
+    }
+  }
   const errors = [], reads = [], catalogs = [], writes = [];
   const roomAssets = [];
   page.on('request', request => {
@@ -89,7 +98,7 @@ async function check(browser, origin, width) {
     await page.evaluate(() => document.fonts.ready);
     assert.equal(await page.locator('.fold-menu, [role=menu], .wiki-filing, .message-bar, .message-actions').count(), 0, 'No menu DOM before pressing');
     const countsPins = await page.locator('#open-pins').count() === 1;
-    if (countsPins) await page.waitForFunction(() => window.pinStarts.length > 0);
+    if (countsPins) await waitFor(() => window.pinStarts.length > 0);
     assert.deepEqual(await page.evaluate(() => window.pinStarts), countsPins ? [true] : []);
     assert.deepEqual(reads.filter(row => row.name === 'topic_pins').map(row => row.args.topic_id),
       countsPins ? ['orchard'] : []);
@@ -405,8 +414,8 @@ async function check(browser, origin, width) {
     const unstar = await save(selected, 'star', 'message.star', { message_id: id });
     assert.equal(unstar.args.starred, false);
     assert.equal(unstar.expected.star_revision, star.expected.star_revision + 1);
-    // A hidden title cannot take focus. Check both desktop controls
-    // against the real thread, including the return to the inline title.
+    // Check both controls on the same thread. The inline title cannot
+    // take focus until scrolling back to the top hides the held bar.
     const title = page.locator('#thread-title'), heldMore = page.locator('#held-more');
     const pinThread = async row => {
       for (const pinned of [true, false]) {
@@ -414,16 +423,15 @@ async function check(browser, origin, width) {
         assert.equal(sent.args.pinned, pinned);
       }
     };
-    if (!phone) {
-      await page.evaluate(() => scrollTo(0, 230));
-      await heldMore.waitFor();
-      assert(await title.isHidden());
-      const position = await page.evaluate(() => scrollY);
-      await pinThread(heldMore);
-      assert.equal(await page.evaluate(() => scrollY), position);
-      await page.evaluate(() => scrollTo(0, 0));
-      await heldMore.waitFor({ state: 'hidden' });
-    }
+    await page.evaluate(() => scrollTo(0, 230));
+    await heldMore.waitFor();
+    assert(await title.isHidden());
+    const position = await page.evaluate(() => scrollY);
+    await pinThread(heldMore);
+    assert.equal(await page.evaluate(() => scrollY), position);
+    await page.evaluate(() => scrollTo(0, 0));
+    await page.locator('#held').waitFor({ state: 'hidden' });
+    await title.waitFor();
     await pinThread(title);
     await showPanel('topic');
     // The joined outline retains links. Track each command's own
@@ -434,7 +442,7 @@ async function check(browser, origin, width) {
       return request.name === 'changes' && request.args.windows.some(w => w.scope.kind === 'workspace');
     }).then(async r => {
       await r.finished();
-      await page.waitForFunction(() => {
+      await waitFor(() => {
         const retry = document.getElementById('retry-topics');
         return !retry.disabled && retry.getAttribute('aria-disabled') !== 'true';
       });
@@ -443,7 +451,7 @@ async function check(browser, origin, width) {
     await save(topic, 'read', 'topic.read_through', { topic_id: 'trail' });
     await beforeRead;
     await save(topic, 'down', 'outline.order_set', { workspace_id: 'w' });
-    await page.waitForFunction(() => document.querySelector('#outline a')?.dataset.topicId !== 'trail');
+    await waitFor(() => document.querySelector('#outline a')?.dataset.topicId !== 'trail');
     // This fixture reader cannot archive. Simulate only the manager projection
     // and its two receipts, leaving the real writes above untouched.
     const archives = [], ready = Promise.withResolvers(), gate = Promise.withResolvers();
@@ -473,8 +481,8 @@ async function check(browser, origin, width) {
     const beforeArchive = projected();
     gate.resolve();
     await choose('archive');
-    const notice = page.locator('.release-toast');
-    await notice.getByText('Archived').waitFor();
+    const notice = page.locator('.release-toast').filter({ has: page.getByText('Archived', { exact: true }) });
+    await notice.waitFor();
     await hidePanel('topic');
     if (phone) {
       await selected.locator('.message-words').tap();
@@ -484,7 +492,7 @@ async function check(browser, origin, width) {
     await photo('archived');
     await beforeArchive;
     const undoProjection = projected();
-    await tap(notice.getByText('Undo'));
+    await tap(notice.getByRole('button', { name: 'Undo', exact: true }));
     await undoProjection;
     assert.deepEqual(archives.map(a => [a.target.topic_id, a.args.archived, a.expected.topic_fields.archived]),
       [['trail', true, false], ['trail', false, true]]);
@@ -508,7 +516,7 @@ async function check(browser, origin, width) {
       await page.waitForURL(/message=/);
     }
     assert.deepEqual(errors, []);
-    return { width, stats, focus: true, reader: true, filedFrom: 3, replies: 5, draft: true, committed: phone ? 14 : 16, moved: true, catalogs: catalogs.length };
+    return { width, stats, focus: true, reader: true, filedFrom: 3, replies: 5, draft: true, committed: 16, moved: true, catalogs: catalogs.length };
   } finally { await page.close(); }
 }
 const directory = await mkdtemp(join(scratch, 'menus-'));
