@@ -104,7 +104,23 @@ async function openTeamCards(host, options) {
   function openOriginal(target) {
     if (current()) doc.defaultView.open('/' + routeHref(target), '_blank', 'noopener,noreferrer');
   }
+  const outputs = doc.createElement('section');
+  outputs.className = 'agent-wheelhouse';
+  outputs.setAttribute('aria-label', 'Team outputs');
+  outputs.hidden = true;
+  const showAll = doc.createElement('button');
+  showAll.type = 'button';
+  showAll.className = 'clew-activity-toggle';
   class ClewCardViews extends TeamCardViews {
+    setWheelhouse(members, waiting, page) {
+      super.setWheelhouse(members, waiting, page);
+      const { root } = this.wheelhouse;
+      outputs.hidden = root.hidden;
+      root.style.setProperty('--team-count', members.length);
+      showAll.hidden = members.length <= 6;
+      if (showAll.hidden && showAll.getAttribute('aria-expanded') === 'true') expand(false);
+    }
+
     register(page, row, entry) {
       const card = super.register(page, row, entry);
       const action = entry.buttons.get('coordinator');
@@ -215,9 +231,24 @@ async function openTeamCards(host, options) {
     add: (actor_id, workspace_revision, operation) => send('workspace.member_set',
       { workspace_id: workspace }, { actor_id, present: true }, { workspace_revision }, operation),
   });
-  // Keep the cards first, with the same team's activity and output controls
-  // after them. Setup, queue and card disclosures still belong to Team.
-  cardHost.append(cards.wheelhouse.root);
+  // TeamPage already mounts activity above the cards. Move only the output
+  // nodes, retaining the shared renderer’s handlers and live status.
+  const chart = cards.wheelhouse;
+  chart.root.classList.add('clew-team-activity');
+  chart.root.setAttribute('aria-label', 'Team activity');
+  outputs.append(chart.outputsNote.parentElement, chart.tiles, chart.emptyOutputs, chart.outputStatus);
+  cardHost.append(outputs);
+  chart.rows.id = 'clew-team-activity';
+  showAll.setAttribute('aria-controls', chart.rows.id);
+  chart.summary.parentElement.append(showAll);
+  function expand(open) {
+    if (!open) chart.clearTip();
+    chart.rows.toggleAttribute('data-expanded', open);
+    showAll.setAttribute('aria-expanded', String(open));
+    showAll.textContent = open ? 'Show less' : 'Show all';
+  }
+  expand(false);
+  showAll.onclick = () => expand(showAll.getAttribute('aria-expanded') !== 'true');
   if (page.coordinator?.notice) page.grid.after(page.coordinator.notice, page.coordinator.empty);
 
   const authority = () => bootstrap.authority;
