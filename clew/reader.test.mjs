@@ -533,8 +533,8 @@ test('a newer save supersedes pending preparation and later arrivals follow only
 
 // The current Reader deliberately skips window checks unless a thread
 // is open. Commit the first paint before asking it to re-read held cards.
-function heldWindow(api, signal, reply = { dataset: {} }, place = {}) {
-  return threadHistory({ api, signal, bootstrap, topicId: 'a',
+function heldWindow(api, signal, reply = { dataset: {} }, place = {}, messageId) {
+  return threadHistory({ api, signal, bootstrap, topicId: 'a', messageId,
     host: { querySelectorAll: () => [], ownerDocument: { getElementById: () => reply, getSelection: () => null } },
     place: Object.assign(place, { visible: () => ({ id: 'id-3' }), paint: show => show() }),
     paint: views => ({ id: 'id-1', messages: [views.messages.get('id-1')], newest: 1, boundary: { later: new Set() } }),
@@ -572,6 +572,26 @@ for (const source of ['position', 'reply', 'session']) {
     assert.deepEqual(calls, source === 'position' ? [['gone'], 'forget'] : [['gone'], 'forget', null]);
   });
 }
+
+test('a refused saved place drops only the place when the link is still readable', async () => {
+  const { signal } = new AbortController();
+  const place = { resume: { id: 'gone' }, forget() { this.resume = null; } };
+  const api = { view(name, args) {
+    assert.equal(name, 'topic_messages');
+    assert.deepEqual(args.message_ids, ['gone']);
+    return { error: { code: 'FORBIDDEN' } };
+  } };
+  const messageId = 'id-1', links = [];
+  const history = heldWindow(api, signal, undefined, place, messageId);
+  const { refresh, painted } = setup((api, bootstrap, topic, options, unused, id) => {
+    links.push(id);
+    return opening(3 + links.length);
+  }, { api, signal, place, messageId, prepare: history.prepare });
+  await refresh();
+  assert.deepEqual(links, [messageId, messageId]);
+  assert.equal(place.resume, null);
+  assert.deepEqual(painted.map(p => p.opening.commit), [5]);
+});
 
 test('a refused saved message cannot authorize a revoked topic or revive a refused visit', async () => {
   let count = 0, named = 0;

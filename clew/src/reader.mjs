@@ -217,7 +217,7 @@ export function reader({ api, bootstrap, live, topicId, messageId, selection, si
         page = checkedView(await api.view('topic_messages', { topic_id: topicId, message_ids: [pinned] },
           options), bootstrap.instance_id);
       } catch (error) {
-        if (!refusedHint(error, initial, messageId)) throw error;
+        if (!refusedHint(error, initial, pinned, messageId)) throw error;
         if (signal.aborted) return;
         place.forget();
         selection.id = null;

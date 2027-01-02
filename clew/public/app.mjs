@@ -4037,8 +4037,9 @@ const reported = new Set([
 
 // Only a named read for a saved hint can be dropped. A link still needs
 // its landing proof, and renewal always belongs to the session.
-function refusedHint(error, initial, messageId) {
-  return initial && !messageId && !error?.renewal && error?.status !== 401 && readFailure(error).code === 'FORBIDDEN';
+function refusedHint(error, initial, target, messageId) {
+  return initial && target && target !== messageId && !error?.renewal && error?.status !== 401 &&
+    readFailure(error).code === 'FORBIDDEN';
 }
 
 function classify(error) {
@@ -12406,7 +12407,7 @@ function reader({ api, bootstrap, live, topicId, messageId, selection, signal: v
         page = checkedView(await api.view('topic_messages', { topic_id: topicId, message_ids: [pinned] },
           options), bootstrap.instance_id);
       } catch (error) {
-        if (!refusedHint(error, initial, messageId)) throw error;
+        if (!refusedHint(error, initial, pinned, messageId)) throw error;
         if (signal.aborted) return;
         place.forget();
         selection.id = null;
@@ -19250,9 +19251,9 @@ function threadHistory({ fold, api, bootstrap, signal, topicId, messageId, topic
       const opener = views.messages.get(target || messageId)?.stack_position?.root_id;
       if (opener && !views.messages.has(opener)) await addNamed(views, [opener], options);
     } catch (error) {
-      // Only the first named restoration can be stale. Keep the normal
-      // refusal for a link, the newest page and every subsequent refresh.
-      if (!target || !refusedHint(error, initial, messageId)) throw error;
+      // A saved position can differ from the link the reader just proved.
+      // Discard only that hint and prove the original link again.
+      if (!refusedHint(error, initial, target, messageId)) throw error;
       return { refusedPlace: true };
     }
   }

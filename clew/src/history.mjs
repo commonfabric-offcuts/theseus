@@ -137,9 +137,9 @@ export function threadHistory({ fold, api, bootstrap, signal, topicId, messageId
       const opener = views.messages.get(target || messageId)?.stack_position?.root_id;
       if (opener && !views.messages.has(opener)) await addNamed(views, [opener], options);
     } catch (error) {
-      // Only the first named restoration can be stale. Keep the normal
-      // refusal for a link, the newest page and every subsequent refresh.
-      if (!target || !refusedHint(error, initial, messageId)) throw error;
+      // A saved position can differ from the link the reader just proved.
+      // Discard only that hint and prove the original link again.
+      if (!refusedHint(error, initial, target, messageId)) throw error;
       return { refusedPlace: true };
     }
   }

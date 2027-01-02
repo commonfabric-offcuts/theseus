@@ -16,6 +16,65 @@ const [scratch, checkout = fileURLToPath(new URL('../', import.meta.url))] = pro
 const fixture = fileURLToPath(new URL('read-fixture.py', import.meta.url));
 assert(scratch);
 
+// A thread link and the last message read in that thread can differ.
+// Only the author can have read the message before a real unsend.
+async function checkLinkedPlace(page, engine, width, origin, command) {
+  const { link, gone, other } = await command('linked-place');
+  const phone = width === 390, visits = watchPage(page);
+  const press = loc => phone ? loc.tap() : loc.click();
+  const open = async id => {
+    if (phone) await press(page.locator('#phone-nav [aria-controls=all-threads]'));
+    const list = phone ? '#all-threads' : '#threads';
+    await press(page.locator(list + ' a[data-thread-id="' + id + '"]').first());
+    await page.waitForURL(url => url.searchParams.get('message') === id);
+    await page.locator('#messages[data-thread-id="' + id + '"]').waitFor();
+    await page.locator('#reply[data-journal=ready] textarea').waitFor();
+  };
+  page.setDefaultTimeout(8000);
+  await visits.goto(origin + '/clew/?topic=orchard');
+  await page.locator('#messages[data-thread-id="' + other + '"]').waitFor();
+  await open(link);
+  const field = page.locator('#reply textarea');
+  const body = 'Keep the pear tree near the gate';
+  const saved = page.waitForResponse(r => r.url() === origin + '/api/command' &&
+    r.request().postDataJSON().args.body === body);
+  await field.fill(body);
+  assert.equal((await (await saved).json()).status, 'committed');
+  await field.blur();
+  const words = page.locator('#messages [data-id="' + gone + '"] .message-words');
+  await words.evaluate(node => window.scrollBy({ top: node.getBoundingClientRect().top + 1, behavior: 'instant' }));
+  await page.waitForFunction(id => history.state?.clew?.id === id, gone);
+  await open(other);
+  assert.equal(await command('unsend-place'), 'unsent');
+  const openings = [], lookups = [];
+  function record(request) {
+    if (request.url() !== origin + '/api/view') return;
+    const { name, args } = request.postDataJSON();
+    if (args.topic_id !== 'orchard') return;
+    // The unsend can refresh the other thread while Back is starting.
+    if (name === 'topic_opening' && args.message_id !== other) openings.push(args.message_id);
+    if (name === 'topic_messages' && args.message_ids?.includes(gone)) lookups.push(gone);
+  }
+  page.on('request', record);
+  for (const step of ['goBack', 'reload']) {
+    await page.waitForLoadState('networkidle');
+    await visits[step]();
+    await page.waitForFunction(id => !document.querySelector('#load-error').hidden ||
+      document.querySelector('#messages')?.dataset.threadId === id, link);
+    assert(await page.locator('#load-error').isHidden(), step);
+    await page.locator('#reply[data-journal=ready] textarea').waitFor();
+    assert.equal(await page.locator('#messages').getAttribute('data-thread-id'), link);
+    assert.equal(await field.inputValue(), body);
+    assert.notEqual(await page.evaluate(() => history.state?.clew?.id), gone);
+    assert.deepEqual(openings, step === 'goBack' ? [link, link] : [link, link, link]);
+    assert.deepEqual(lookups, [gone]);
+    if (CLEW_PICTURES) await page.screenshot({ path: join(CLEW_PICTURES, engine + '-' + width + '-' + step + '.png') });
+  }
+  page.off('request', record);
+  assert.deepEqual(visits.failures(), []);
+  console.log(JSON.stringify({ engine, width, linkedPlace: 'unsent', openings: openings.length, draft: true }));
+}
+
 async function check(page, engine, width, origin, a, b) {
   const phone = width === 390, reads = [], visits = watchPage(page);
   const press = loc => phone ? loc.tap() : loc.click();
@@ -200,6 +259,10 @@ for (const engine of [webkit, chromium]) {
       try {
         const { origin } = await read();
         assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/);
+        await checkLinkedPlace(page, engine.name(), width, origin, action => {
+          child.stdin.write(action + '\n');
+          return read();
+        });
         child.stdin.write('drafts\n');
         const first = await read();
         child.stdin.write('parallel-ask\n');
