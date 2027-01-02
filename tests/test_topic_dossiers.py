@@ -184,14 +184,20 @@ class TopicDossiersCase(StackCase):
         self.assertEqual(self.store.view("agent-b", "topic_open_dossiers", args)["error"]["code"], "FORBIDDEN")
 
     def test_counts_rescan_when_the_content_stamp_is_malformed(self):
+        from aim_next import dossier_feed
+
         self.post("Another visible root")
         expected = self.counts()
         stamp = json.loads(self.sql("SELECT value FROM metadata WHERE key='health_light'")[0][0])
         stamp["seq"] = float(stamp["seq"])
-        self.sql("UPDATE metadata SET value=? WHERE key='health_light'", (json.dumps(stamp),))
-        with patch("aim_next.dossier_feed._archived", wraps=_archived) as classified:
+        # Roots with no aside need no archive lookup. Count the scan itself.
+        with patch.object(dossier_feed, "_topic_root_rows", wraps=dossier_feed._topic_root_rows) as scan:
             self.assertEqual(self.counts(), expected)
-            self.assertGreater(classified.call_count, 0)
+            scan.assert_not_called()
+            self.sql("UPDATE metadata SET value=? WHERE key='health_light'", (json.dumps(stamp),))
+            for attempt in (1, 2):
+                self.assertEqual(self.counts(), expected)
+                self.assertEqual(scan.call_count, attempt)
 
     def test_opening_matches_point_reads_on_a_branching_dossier(self):
         parent = self.post("A single opening")
