@@ -64,6 +64,11 @@ snapshot on every wake. Sign-out, passkey revocation, switch-off and expiry
 end that stream. A busy database or authority pauses sending until the next
 check succeeds. A stream's own traffic does not extend its idle lifetime.
 
+On a commit, four sessions at a time normally start their checks so they
+can reuse warm database connections. After 100 ms a waiting session checks
+directly, even if earlier checks are still running. This wait holds no
+database connection and takes no foreground sign-in slot.
+
 A commit can also carry an optional hint about which views to read again.
 For example, a message in one readable topic can produce
 `"changed":{"from":32,"topic_ids":["t-1"],"outcome":false,"directory":false,"reader":false}`

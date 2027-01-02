@@ -29,6 +29,7 @@ class LiveChangesCase(unittest.TestCase):
         return receipt['result']
 
     def connect(self, session):
+        self.case.wait_for_setup()
         status, client = self.case.open(session)
         self.assertEqual(status, 101)
         frame = self.case.line(client)

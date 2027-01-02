@@ -113,6 +113,9 @@ class LiveFeed:
         self.slots = threading.BoundedSemaphore(max_streams)
         self.wakers = {}  # read end -> (write end, uses a page slot)
         self.session_reads = {}  # current commit only, one per already authenticated session
+        # Stagger distinct sessions on a commit so they can reuse the HTTP
+        # pool's warm handles. Keep this separate from foreground sign-ins.
+        self.commit_reads = threading.BoundedSemaphore(4)
         self.seq = None  # until the thread's first read
         self.light = None  # what is red at self.seq, or None when Core kept none for it
         self.actor = actor
@@ -371,7 +374,14 @@ class LiveFeed:
         if pending is None:
             shared = None
             try:
-                result = read()
+                # A stalled group must not block the rest of the sessions.
+                # A timeout skips only the wait, never authorization.
+                admitted = self.commit_reads.acquire(timeout=.1)
+                try:
+                    result = read()
+                finally:
+                    if admitted:
+                        self.commit_reads.release()
                 if result[0] == seq:
                     shared = result, reader.expires
                 return result

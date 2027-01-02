@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 import json
+import os
 import select
 import socket
 from contextlib import closing, contextmanager
 import sqlite3
 from threading import Event
+from time import monotonic
 import unittest
 from unittest.mock import patch
 
@@ -52,6 +54,20 @@ class PeopleLiveCase(unittest.TestCase):
         opcode, data = client.frame()
         self.assertEqual(opcode, 1, data)
         return json.loads(data)
+
+    def wait_for_setup(self):
+        """A signed socket can read ahead of the watcher. Start hint tests at a common commit."""
+        seq = int(self.sql("SELECT value FROM metadata WHERE key='commit_seq'")[0][0])
+        feed = self.local.live_feed
+        watch = feed.subscribe(page=False)
+        try:
+            deadline = monotonic() + 4
+            while feed.state()[0] != seq:
+                self.assertTrue(select.select([watch], [], [], max(0, deadline - monotonic()))[0],
+                                'Live did not reach the setup commit')
+                os.read(watch, 4096)
+        finally:
+            feed.unsubscribe(watch)
 
     def assert_closed(self, client):
         try:

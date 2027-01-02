@@ -216,6 +216,7 @@ class LivePagesTests(unittest.TestCase):
         from aim_next import server
 
         session = self.case.signed('alice', 10)
+        self.case.wait_for_setup()
         current, behind = [self.case.open(session)[1] for _ in range(2)]
         seq = self.case.line(current)['seq']
         self.assertEqual(self.case.line(behind)['seq'], seq)
@@ -243,6 +244,27 @@ class LivePagesTests(unittest.TestCase):
             self.assertEqual(fresh.pop('changed'), {'from': seq + 1, 'topic_ids': [topic],
                                                     'outcome': True, 'directory': False, 'reader': False})
             self.assertEqual(late, fresh)
+
+    def test_busy_commit_reads_still_check_each_session_and_release_after_failure(self):
+        from aim_next import live
+        from aim_next.people_http import PersonRequest
+        from unittest.mock import Mock
+
+        self.case.wait_for_setup()
+        seq, _ = self.feed.state()
+        reader = live.LiveAttention('alice')
+        gate = Mock()
+        gate.acquire.side_effect = [True, False]
+        read = Mock(side_effect=[OSError(), (seq, None, 100)])
+        with patch.object(self.feed, 'commit_reads', gate, create=True):
+            with self.assertRaises(OSError):
+                self.feed.session_snapshot(seq, PersonRequest('alice', 'first', 'a', 100), reader, read)
+            gate.release.assert_called_once_with()
+            second = self.feed.session_snapshot(seq, PersonRequest('alice', 'second', 'b', 100), reader, read)
+            self.assertEqual(second, (seq, None, 100))
+            gate.acquire.assert_called_with(timeout=.1)
+            self.assertEqual(read.call_count, 2)
+            gate.release.assert_called_once_with()
 
     def test_failed_superseded_or_expired_reads_cannot_authorize_a_follower(self):
         from aim_next import live
