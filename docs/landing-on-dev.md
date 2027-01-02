@@ -347,6 +347,16 @@ The disposable copy gets its own authority before it can serve. Copied sessions
 end, passkeys are suspended, and setup links and challenges are removed before
 the migration baseline is measured. Rehearsal evidence reports counts and
 fingerprints. The verified backup remains available for recovery.
+
+The rehearsal records `database_io` in `RESULT.progress.json` and `RESULT.json`.
+Match each step's `started_at_ms` and `ended_at_ms` (Unix wall-clock milliseconds)
+to the database residency samples. The backup is hashed once. Each rehearsal
+and readiness copy has a separate copy and hash step before rebinding.
+On macOS the hash reads use `F_NOCACHE` when available. On the same volume
+the kit tries an APFS clone. It copies bytes if cloning is unavailable or
+the volumes differ. Both paths check the copy against the manifest.
+SQLite's later reads can still affect the file cache.
+
 Use the landing kit version that includes the people fence when rehearsing a
 release with passkey records. The kit can fence the copy before either the
 predecessor or candidate starts.

@@ -12,12 +12,16 @@ and times a disposable deploy from requesting the server stop through candidate 
 A copy is bound to its own scratch authority and its people access is fenced before migration or serving. The fence
 reports counts. Read checks report shapes and fingerprints. Every copy and scratch authority is deleted at the end,
 and the deletion is read back. The migration runs in its own process with WORKTREE's code on its path."""
+from __future__ import annotations
+
 import argparse, fcntl, hashlib, json, os, shutil, subprocess, sys, tempfile, time
+from contextlib import contextmanager
 from pathlib import Path
 
 KIT_CHECKOUT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(Path(__file__).resolve().parent), str(KIT_CHECKOUT)]
 from aim_next.sqlite_runtime import BINARY, DIRECTORY, sqlite3  # noqa: E402
+from aim_next import backup_clone, recovery_io  # noqa: E402
 import config, rehearsal_checks  # noqa: E402
 
 parser = argparse.ArgumentParser(description=__doc__)
@@ -85,6 +89,40 @@ def save(final=False):
         exclusive(OUT / 'RESULT.json', raw, 0o644)
     else:
         (OUT / 'RESULT.progress.json').write_bytes(raw)
+
+
+@contextmanager
+def database_step(stage, operation):
+    # Use Unix milliseconds so the release team can align these steps with residency samples.
+    step = {'stage': stage, 'operation': operation, 'started_at_ms': time.time_ns() // 1_000_000}
+    RESULT.setdefault('database_io', []).append(step)
+    save()
+    try:
+        yield step
+    finally:
+        step['ended_at_ms'] = time.time_ns() // 1_000_000
+        save()
+
+
+def database_sha256(stage, path):
+    with database_step(stage, 'hash') as step:
+        if sys.platform == 'darwin' and hasattr(fcntl, 'F_NOCACHE'):
+            step['method'] = 'F_NOCACHE'
+            return backup_clone.scan(path)['sha256']
+        step['method'] = 'buffered'
+        return sha_file(path)
+
+
+def copy_database(stage, source, dest):
+    with database_step(stage, 'copy') as step, recovery_io.opened(source, code='BUNDLE_INVALID') as fd:
+        if os.fstat(fd).st_dev == dest.parent.stat().st_dev and recovery_io._clone_file(fd, dest):
+            step['method'] = 'clone'
+        else:
+            # A failed clone must never turn an occupied name into a write target.
+            step['method'] = 'copy'
+            with os.fdopen(fd, 'rb', closefd=False) as reader, dest.open('xb') as writer:
+                os.fchmod(writer.fileno(), 0o600)
+                shutil.copyfileobj(reader, writer, 1 << 20)
 
 
 def pyc_count(root):
@@ -321,10 +359,11 @@ def prepare(name, wt):
     for sub in ('home', 'tmp', 'pyc', 'authority'):
         (home / sub).mkdir(mode=0o700)
     copy = home / 'copy.sqlite3'
-    shutil.copyfile(BACKUP / 'data.sqlite3', copy)
-    os.chmod(copy, 0o600)
+    copy_database(name, BACKUP / 'data.sqlite3', copy)
+    # Verify the independent destination even if the filesystem cloned it.
     entry = {'worktree': str(wt), 'head': git(wt, 'rev-parse', 'HEAD'), 'tree': git(wt, 'rev-parse', 'HEAD^{tree}'),
-             'clean': git(wt, 'status', '--porcelain') == '', 'copy': str(copy), 'copy_sha256_before_rebind': sha_file(copy)}
+             'clean': git(wt, 'status', '--porcelain') == '', 'copy': str(copy),
+             'copy_sha256_before_rebind': database_sha256(name, copy)}
     assert entry['clean'], 'worktree is not clean: %s' % wt
     assert entry['copy_sha256_before_rebind'] == manifest['database']['sha256'], 'the copied database does not match the backup'
     instance = dict(sqlite3.connect('file:%s?mode=ro' % copy, uri=True).execute(
@@ -389,7 +428,8 @@ scratch_parent = Path(config.get('scratch'))
 free_before = shutil.disk_usage(scratch_parent).free
 manifest = json.loads((BACKUP / 'manifest.json').read_text())
 RESULT['backup_identity'] = {'manifest_sha256': sha_file(BACKUP / 'manifest.json'),
-                             'manifest_database': manifest['database'], 'database_sha256': sha_file(BACKUP / 'data.sqlite3')}
+                             'manifest_database': manifest['database'],
+                             'database_sha256': database_sha256('backup', BACKUP / 'data.sqlite3')}
 assert RESULT['backup_identity']['database_sha256'] == manifest['database']['sha256'], 'backup database differs from its manifest'
 SCRATCH = Path(tempfile.mkdtemp(prefix='realdata-', dir=scratch_parent))
 RESULT['scratch'] = str(SCRATCH)
