@@ -51,8 +51,12 @@ class OpeningPage:
                 size += extra
             else:
                 reply = None
-        if reply is not None and answer["editor"] is not None and size + _size({"reply_editor": reply}) - 1 <= limit:
-            answer["reply_editor"] = reply
+        if reply is not None and answer["editor"] is not None:
+            extra = _size({"reply_editor": reply}) - 1
+            if size + extra <= limit:
+                answer["reply_editor"] = reply
+                size += extra
+        self.remaining = limit - size
         return answer
 
     def _trim(self, answer, size, limit):

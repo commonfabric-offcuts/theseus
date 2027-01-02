@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readingPlace } from './src/reading-place.mjs';
+import { showPicture } from './src/picture.mjs';
 
 test('scrolling from a draft to the cover keeps the first line still through live replies', () => {
   const win = {
@@ -62,4 +63,118 @@ test('scrolling from a draft to the cover keeps the first line still through liv
   assert.equal(place.visible().top, initial.top + 44);
   visit.abort();
   assert.equal(offset(), 0);
+});
+
+function sparseVisit(top = 220) {
+  let resize, scroll, extra = 0;
+  const win = {
+    innerHeight: 800, scrollY: 0, location: { href: '/clew/' }, CSS: { escape: String },
+    history: { replaceState(next) { this.state = next; } },
+    scrollTo({ top }) { this.scrollY = top; },
+    scrollBy({ top }) { this.scrollY += top; },
+    ResizeObserver: class { constructor(fn) { resize = fn; } observe() {} disconnect() {} },
+    addEventListener(name, fn) { if (name === 'scroll') scroll = fn; },
+    requestAnimationFrame() { return 1; }, cancelAnimationFrame() {}, clearTimeout() {},
+  };
+  const words = y => ({
+    getClientRects: () => [1],
+    getBoundingClientRect() {
+      const top = y() - win.scrollY;
+      return { top, bottom: top + 120, height: 120 };
+    },
+  });
+  const earlier = words(() => 340), saved = words(() => 500 + extra);
+  const card = (id, node) => ({ dataset: { id }, querySelector: () => node });
+  const bottom = { style: {}, getBoundingClientRect: () => ({ top: doc.scrollingElement.scrollHeight - win.scrollY, height: 0 }) };
+  const elements = {
+    'reading-space': bottom, 'reading-adjust': { style: {} }, 'cover-home': { contains: () => false },
+    reply: { closest: () => null, contains: () => false },
+  };
+  const doc = { defaultView: win, getElementById: id => elements[id], querySelector() {}, addEventListener() {},
+    scrollingElement: { clientHeight: win.innerHeight, scrollHeight: 2000 },
+    createElement: () => ({ style: {} }), getSelection() {} };
+  bottom.ownerDocument = doc;
+  const visit = new AbortController();
+  const place = readingPlace({ ownerDocument: doc, isConnected: true, childElementCount: 2,
+    children: [card('earlier', earlier), card('saved', saved)],
+    querySelector: selector => selector.includes('"saved"') ? saved : earlier },
+  { instance_id: 'test', actor: 'reader' }, 'harbor', visit.signal, { id: 'saved', top });
+  const y = () => saved.getBoundingClientRect().top;
+  place.paint(() => {}, true);
+  assert.equal(y(), top);
+  return { win, doc, place, y, resize, scroll, visit, saved, grow: height => { extra += height; } };
+}
+
+test('a sparse refill keeps the saved line until the reader moves, even before the scroll event', () => {
+  const { win, place, y, resize, visit, grow } = sparseVisit();
+  place.paint(() => grow(222));
+  assert.equal(y(), 220);
+  grow(157);
+  resize();
+  assert.equal(y(), 220);
+  place.remember();
+  assert.equal(win.history.state.clew.id, 'saved');
+  win.scrollTo({ top: win.scrollY + 60 });
+  resize();
+  assert.equal(y(), 160);
+  place.paint(() => grow(31));
+  assert.equal(y(), 160);
+  visit.abort();
+});
+
+test('a shorter page can clamp the offset before the resize observer runs', () => {
+  const { win, doc, resize, scroll, y, visit } = sparseVisit();
+  doc.scrollingElement.scrollHeight = 1020;
+  win.scrollY = 220;
+  assert.equal(y(), 280);
+  scroll();
+  resize();
+  assert.equal(y(), 220);
+  assert.equal(doc.getElementById('reading-space').style.height, '61px');
+  visit.abort();
+});
+
+test('a one-pixel scroll up from the end releases the saved line', () => {
+  const { win, doc, scroll, resize, y, visit } = sparseVisit();
+  doc.scrollingElement.scrollHeight = win.innerHeight + win.scrollY;
+  win.scrollBy({ top: -1 });
+  scroll();
+  resize();
+  assert.equal(y(), 221);
+  visit.abort();
+});
+
+test('a picture above the saved line keeps that line through the next refill', () => {
+  const { doc, place, y, visit, grow, saved } = sparseVisit();
+  saved.contains = () => false;
+  let height = 40;
+  const frame = {
+    ownerDocument: doc, style: {}, closest: () => null,
+    getBoundingClientRect: () => ({ top: 60, height, bottom: 60 + height }),
+    replaceChildren() { height += 90; grow(90); },
+  };
+  showPicture(frame, { name: 'Pier' }, { url: 'blob:picture', width: 100, height: 130 }, place);
+  assert.equal(y(), 220);
+  place.paint(() => grow(222));
+  assert.equal(y(), 220);
+  visit.abort();
+});
+
+test('a picture inside the saved message holds the sentence below it', () => {
+  const { doc, place, y, resize, visit, grow, saved } = sparseVisit(-40);
+  let height = 40;
+  const sentence = () => y() + 112 + height;
+  const frame = {
+    ownerDocument: doc, style: {}, closest: () => null,
+    getBoundingClientRect: () => ({ top: y() + 112, height, bottom: sentence() }),
+    replaceChildren() { height += 90; },
+  };
+  saved.contains = node => node === frame;
+  showPicture(frame, { name: 'Pier' }, { url: 'blob:picture', width: 100, height: 130 }, place);
+  resize();
+  assert.equal(sentence(), 112);
+  place.paint(() => grow(222));
+  assert.equal(sentence(), 112);
+  assert.equal(place.handoff().top, -130);
+  visit.abort();
 });
