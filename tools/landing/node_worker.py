@@ -23,6 +23,9 @@ from tools.landing import node_worker_receipts as evidence
 # A future judged change must pin an isolated host and its approved execution
 # policy after operator trials and independent comparison of multiple releases.
 APPROVED_WORKER = None
+# Bump for any incompatible change to the request or reply format. The
+# approved profile pins the independently installed receiver's version.
+PROTOCOL = "node-worker-v1"
 HISTORICAL = "c1ac9d303d07e305ce421a503681127a9382a9e3"
 HISTORICAL_TREE = "1066edcc588668cb49993be3310144000b3ae96a"
 TIME_LIMIT = 120
@@ -76,7 +79,7 @@ def check_source(root, deadline, head, tree):
                              "--untracked-files=all"), "dirty Node source")
 
 
-def pack_source(root, deadline, head, tree):
+def pack_source(root, deadline, head, tree, out):
     # Explicit object IDs only. No reachability walk, index, config, remotes,
     # ignored files, notes, refs or other history go into this pack.
     check_source(root, deadline, head, tree)
@@ -89,13 +92,21 @@ def pack_source(root, deadline, head, tree):
             if not row:
                 continue
             mode, kind, oid = row.split(b"\t", 1)[0].split()
+            if mode == b"120000" and kind == b"blob":
+                raise evidence.Unavailable("symlink")
             evidence.require(kind in (b"tree", b"blob") and mode in (b"040000", b"100644", b"100755"),
                              "unsupported entry in Node source")
             ids.add(oid.decode())
-    pack = git(root, deadline, "pack-objects", "--stdout", "--no-reuse-delta", "--threads=1",
-               input=("\n".join(sorted(ids)) + "\n").encode())
-    evidence.require(0 < len(pack) <= MAX_PACK, "Node pack size")
-    return pack
+    # Check the size before loading the result into memory.
+    with tempfile.TemporaryFile(dir=out) as pack:
+        subprocess.run(["/usr/bin/git", "pack-objects", "--stdout", "--no-reuse-delta", "--threads=1"],
+                       input=("\n".join(sorted(ids)) + "\n").encode(), stdout=pack, check=True,
+                       cwd=root, env=BASIC, timeout=remaining(deadline))
+        evidence.require(pack.tell() > 0, "empty Node pack")
+        if pack.tell() > MAX_PACK:
+            raise evidence.Unavailable("size")
+        pack.seek(0)
+        return pack.read()
 
 
 def exchange(profile, request, output, deadline):
@@ -127,18 +138,20 @@ def compare_side(root, out, tag, head, tree, node, version, command, profile):
     if profile is None:
         raise evidence.Unavailable("disabled")
     with preflight():
-        if command != RELEASE_ARGS or version != profile.version or digest(node) != profile.node_sha256:
+        if (getattr(profile, "protocol", None) != PROTOCOL or command != RELEASE_ARGS
+                or version != profile.version or digest(node) != profile.node_sha256):
             raise evidence.Unavailable("tools")
         deadline = time.monotonic() + TIME_LIMIT
-        pack = pack_source(root, deadline, head, tree)
+        pack = pack_source(root, deadline, head, tree, out)
         paths = test_paths(root)
         evidence.require(paths, "empty Node suite")
-        binding = dict(job=secrets.token_hex(16), host="worker", head=head, tree=tree, suite=command,
-                       side=tag, node_sha256=profile.node_sha256, node_version=version,
+        binding = dict(job=secrets.token_hex(16), protocol=PROTOCOL, host="worker", head=head, tree=tree,
+                       suite=command, side=tag, node_sha256=profile.node_sha256, node_version=version,
                        policy=profile.policy_sha256, paths=paths, pack_sha256=sha256(pack).hexdigest(),
                        pack_size=len(pack))
         header = evidence.canonical(binding) + b"\n"
-        evidence.require(len(header) <= evidence.MAX_HEADER, "Node request is too large")
+        if len(header) > evidence.MAX_HEADER - 4096:  # Keep space for the receipt around the binding.
+            raise evidence.Unavailable("size")
         work = Path(tempfile.mkdtemp(dir=out, prefix=tag + "-worker-"))
         (work / "request.json").write_bytes(header)
         response = work / "reply"

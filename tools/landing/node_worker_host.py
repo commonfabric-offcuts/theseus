@@ -24,7 +24,7 @@ from tools.landing import backup_space, node_worker as client, node_worker_recei
 
 APPROVED_HOST = None
 RESERVATION = 2_000_000_000
-FIELDS = {"job", "side", "head", "tree", "host", "suite", "paths", "node_sha256", "node_version",
+FIELDS = {"protocol", "job", "side", "head", "tree", "host", "suite", "paths", "node_sha256", "node_version",
           "policy", "pack_size", "pack_sha256"}
 # The configured supervisor must check these boundaries for this job before
 # allowing its first test and maintain them through descendant teardown.
@@ -36,7 +36,7 @@ def request(stream):
     line = stream.readline(evidence.MAX_HEADER + 1)
     evidence.require(len(line) <= evidence.MAX_HEADER and line.endswith(b"\n"), "invalid Node request")
     job = evidence.parse(line)
-    evidence.require(isinstance(job, dict) and set(job) == FIELDS and job["host"] == "worker"
+    evidence.require(isinstance(job, dict) and FIELDS.issubset(job) and job["host"] == "worker"
                      and job["side"] in ("carry", "live") and isinstance(job["suite"], list)
                      and all(isinstance(arg, str) for arg in job["suite"]), "unknown Node job")
     for length, keys in ((32, ("job",)), (40, ("tree", "head")), (64, ("policy", "node_sha256", "pack_sha256"))):
@@ -109,7 +109,10 @@ def prepare(root, job, data, deadline):
 def run(profile, job, data, deadline):
     if profile is None or profile.policy_sha256 != job["policy"]:
         raise evidence.Unavailable("isolation")
-    if job["suite"] != client.RELEASE_ARGS:
+    # Validate the envelope and complete pack before replying. Unknown
+    # extensions must never authorize a launch or be echoed into a receipt.
+    if (set(job) != FIELDS or job["protocol"] != client.PROTOCOL
+            or getattr(profile, "protocol", None) != client.PROTOCOL or job["suite"] != client.RELEASE_ARGS):
         raise evidence.Unavailable("tools")
     with ExitStack() as resources, ExitStack() as execution:
         with client.preflight():

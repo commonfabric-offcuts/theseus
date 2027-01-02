@@ -153,7 +153,8 @@ class WorkerProtocol(unittest.TestCase):
         self.slot.touch()
         self.node = self.root / "pinned-node"
         self.node.write_text("stand-in")
-        self.profile = SimpleNamespace(node=self.node, node_sha256=node_worker.digest(self.node),
+        self.profile = SimpleNamespace(protocol=node_worker.PROTOCOL, node=self.node,
+                                       node_sha256=node_worker.digest(self.node),
                                        version="v22.test", policy_sha256="a" * 64, root=self.root,
                                        slot=self.slot, tool_pins={}, isolate=self.isolate)
         self.guards = stack.enter_context(patch.object(node_worker_host, "guard"))
@@ -220,6 +221,48 @@ class WorkerProtocol(unittest.TestCase):
                     self.request.replace(b'"suite":[', b'"suite":[1,')):
             with self.assertRaises(ValueError):
                 self.host.request(BytesIO(bad))
+
+    def test_incompatible_profile_falls_back_before_packing(self):
+        from unittest.mock import patch
+        with patch.object(self.client, "pack_source") as pack, patch.object(self.client, "exchange") as send:
+            self.profile.protocol = "different"
+            with self.assertRaisesRegex(receipts.Unavailable, "tools"):
+                self.run_side()
+            del self.profile.protocol
+            with self.assertRaisesRegex(receipts.Unavailable, "tools"):
+                self.run_side()
+            pack.assert_not_called()
+            send.assert_not_called()
+
+    def test_unsupported_clean_tree_or_large_pack_never_leaves_the_build_mac(self):
+        from unittest.mock import patch
+        with patch.object(self.client, "exchange") as send:
+            with patch.object(self.client, "MAX_PACK", 1):
+                with self.assertRaisesRegex(receipts.Unavailable, "size"):
+                    self.run_side()
+            (self.source / "link").symlink_to("fixture")
+            self.git("add", "link")
+            self.git("commit", "-qm", "add a symlink")
+            self.head, self.tree = self.git("rev-parse", "HEAD"), self.git("rev-parse", "HEAD^{tree}")
+            with self.assertRaisesRegex(receipts.Unavailable, "symlink"):
+                self.run_side()
+            send.assert_not_called()
+
+    def test_unknown_request_extension_or_version_refuses_the_bound_job_before_launch(self):
+        from unittest.mock import patch
+
+        def different_kit(profile, request, output, deadline):
+            line, pack = request.split(b"\n", 1)
+            header = json.loads(line)
+            header.update(change)
+            self.exchange(profile, receipts.canonical(header) + b"\n" + pack, output, deadline)
+
+        with patch.object(self.client, "exchange", different_kit):
+            for change in ({"new_field": "extension"}, {"protocol": "next-version"}):
+                with self.subTest(change=change), self.assertRaisesRegex(receipts.Unavailable, "tools"):
+                    self.run_side()
+        self.guards.assert_not_called()
+        self.assertFalse(self.starts)
 
     def test_changed_command_is_refused_before_start_and_bound_to_the_same_job(self):
         from unittest.mock import patch

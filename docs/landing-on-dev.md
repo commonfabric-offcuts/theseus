@@ -89,7 +89,12 @@ comparisons always run here. Worker output never enters the local cache.
 
 A busy or unreachable worker, owner activity, unreadable idle time, a hold,
 insufficient disk, a deadline without evidence or a failed preflight
-returns the job to the build Mac. The worker attempt has a 120-second
+returns the job to the build Mac. A clean tree with symlinks or a source
+pack over 256 MiB also runs locally. Pin the receiver protocol in both
+profiles and bump it for incompatible changes. A version mismatch or an
+unknown request extension prevents launch and selects the local run.
+
+The worker attempt has a 120-second
 deadline. SSH checks a silent connection every five seconds and gives up
 after three unanswered probes. Only a busy slot warrants trying the worker
 again for the second tree. A partial result, incorrect binding,
