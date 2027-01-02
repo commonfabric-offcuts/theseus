@@ -50,7 +50,8 @@ async function exercise(browser, width, scenario) {
   };
   const prepared = [], sent = [], checked = [], held = [], refused = [];
   const opening = Promise.withResolvers(), released = Promise.withResolvers(), checkedSource = Promise.withResolvers();
-  let checkSource = false;
+  let checkSource = false, peer = false;
+  const checks = [];
   const committed = Promise.withResolvers(), rereading = Promise.withResolvers();
   const receipt = Promise.withResolvers(), refresh = Promise.withResolvers(), refusal = Promise.withResolvers();
   let block = false, saved, start, elapsed;
@@ -59,6 +60,15 @@ async function exercise(browser, width, scenario) {
     await page.route(origin + '/api/view', async route => {
       const { name, args } = route.request().postDataJSON();
       if (name === 'operation') checked.push(args.operation_id);
+      if (peer && name === 'editor_state' && args.source_ref?.id === ask) {
+        const response = await route.fetch(), data = await response.json();
+        checkedSource.resolve();
+        await refresh.promise;
+        data.draft = { ...data.draft, body: 'Private picture', revision: data.draft.revision + 1,
+          attachments: [{ id: 'peer-picture' }] };
+        return route.fulfill({ response, json: data });
+      }
+      if (name === 'source' && args.source_ref?.id === ask) checks.push(name);
       if (checkSource && name === 'source' && args.source_ref?.id === ask) {
         checkedSource.resolve();
         await refresh.promise;
@@ -172,8 +182,27 @@ async function exercise(browser, width, scenario) {
       result.refused = [...new Set(refused)];
       return;
     }
-    if (scenario === 'for-you' || scenario.startsWith('reader-')) {
-      const panel = scenario === 'for-you';
+    if (scenario === 'local-copy') {
+      const saved = page.waitForResponse(r => r.url() === origin + '/api/command' &&
+        r.request().postDataJSON().kind === 'draft.save');
+      await box.fill(words);
+      assert.equal((await (await saved).json()).status, 'committed');
+      peer = true;
+      await press(send);
+      await until(checkedSource, 'Missing draft preflight');
+      await box.fill(next);
+      refresh.resolve();
+      await retry.waitFor();
+      assert.equal(await box.inputValue(), words);
+      assert.equal(prepared.length, 0);
+      assert(await root.locator('[data-show-other]').isVisible());
+      await press(root.locator('[data-show-other]'));
+      assert.equal(await root.locator('[data-other-text]').innerText(), next);
+      assert(!(await root.innerText()).includes('Private picture'));
+      return;
+    }
+    if (scenario.startsWith('for-you') || scenario.startsWith('reader-')) {
+      const panel = scenario.startsWith('for-you');
       const dialog = page.locator(panel ? '#for-you-dialog' : 'dialog.room[open]');
       if (panel) {
         await press(page.locator('#for-you'));
@@ -211,6 +240,20 @@ async function exercise(browser, width, scenario) {
       assert.equal(await field.inputValue(), next);
       receipt.resolve();
       await dialog.locator('.send-preview [aria-live]').filter({ hasText: 'Sending…' }).waitFor({ state: 'hidden' });
+      if (scenario === 'for-you-next') {
+        const previous = checks.length;
+        const second = page.waitForResponse(r => r.url() === origin + '/api/command' &&
+          r.request().postDataJSON().kind === 'message.send');
+        await press(submit);
+        const response = await second, result = await response.json();
+        assert.equal(result.status, 'committed');
+        assert(!result.result.answered_ask);
+        assert(checks.length > previous);
+        assert.equal(prepared[1].body, next);
+        assert.equal(new Set(sent).size, 2);
+        await dialog.locator('article[data-message="' + ask + '"]').waitFor({ state: 'detached' });
+        return;
+      }
       if (panel) {
         const edited = next + ' Bring gloves.';
         await field.fill(edited);
@@ -350,12 +393,14 @@ async function exercise(browser, width, scenario) {
     refresh.resolve();
     refusal.resolve();
     console.log(JSON.stringify({ ...result, sends: sent.length, preparations: prepared.length }));
+    const closing = performance.now();
     await context.close();
+    if (visit.failures().length) console.error(JSON.stringify({ closing, ...visit.trace() }));
     assert.deepEqual(visit.failures(), []);
   }
 }
 
-const scenarios = ['held', 'live-first', 'retry', 'new', 'blocked', 'for-you', 'reader-live', 'reader-receipt'];
+const scenarios = ['held', 'live-first', 'retry', 'new', 'blocked', 'for-you', 'for-you-next', 'local-copy', 'reader-live', 'reader-receipt'];
 const cases = CLEW_CASES?.split(',') ?? scenarios;
 try {
   assert(cases.every(name => scenarios.includes(name)));

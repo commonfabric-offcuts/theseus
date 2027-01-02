@@ -548,8 +548,9 @@ completion orders and a changed and restored name.
 The instant Send check inspects the first animation frame and holds a
 committed receipt for seven seconds. It delays the topic read separately,
 lets a live update arrive first, and exercises a refusal and lost receipt
-with a picture and more writing. It also opens New thread during refused
-and stalled reads. Set `CLEW_PICTURES` to capture both engines at 390 and
+with a picture and more writing. It checks sending a second reply from
+For you and recovering a local copy when another draft cannot be shown.
+It also opens New thread during refused and stalled reads. Set `CLEW_PICTURES` to capture both engines at 390 and
 1440 px on a disposable board.
 
 The picture recovery check uses a second page to hold the writer’s Web Lock

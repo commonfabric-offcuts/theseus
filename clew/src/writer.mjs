@@ -4,6 +4,22 @@ import { same } from '../../web/cleanup.mjs';
 import { EditorSession, RuntimeAuthority } from '../../web/session.mjs';
 import { Uploads } from '../../web/uploads.mjs';
 
+// A refused preflight can leave only a queued local copy, with no dirty
+// draft or submission. Keep the writer registered until that copy is durable.
+export async function flushReply(session, signal, localSave) {
+  const e = session.editor;
+  if (!localSave && !e.dirty && !e.journalError && !e.uploadState &&
+      !pendingReply(e) && !e.journalExtras?.clewFollowing) return;
+  let version, following, copies;
+  do {
+    version = e.localVersion;
+    following = e.journalExtras?.clewFollowing;
+    copies = e.journalExtras?.clewCopies;
+    await session.persist();
+  } while (!signal.aborted && (version !== e.localVersion || following !== e.journalExtras?.clewFollowing ||
+    copies !== e.journalExtras?.clewCopies));
+}
+
 export function replyContext(bootstrap, topicId, target) {
   if (target && (target.topic_id !== topicId || !target.id || !target.author_id || target.whisper || target.withheld || target.removal)) {
     throw Error('Choose an available public message to reply.');

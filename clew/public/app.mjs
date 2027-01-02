@@ -21113,6 +21113,22 @@ function settleFollowing(editor, item) {
   }
 }
 
+// A refused preflight can leave only a queued local copy, with no dirty
+// draft or submission. Keep the writer registered until that copy is durable.
+async function flushReply(session, signal, localSave) {
+  const e = session.editor;
+  if (!localSave && !e.dirty && !e.journalError && !e.uploadState &&
+      !pendingReply(e) && !e.journalExtras?.clewFollowing) return;
+  let version, following, copies;
+  do {
+    version = e.localVersion;
+    following = e.journalExtras?.clewFollowing;
+    copies = e.journalExtras?.clewCopies;
+    await session.persist();
+  } while (!signal.aborted && (version !== e.localVersion || following !== e.journalExtras?.clewFollowing ||
+    copies !== e.journalExtras?.clewCopies));
+}
+
 function replyContext(bootstrap, topicId, target) {
   if (target && (target.topic_id !== topicId || !target.id || !target.author_id || target.whisper || target.withheld || target.removal)) {
     throw Error('Choose an available public message to reply.');
@@ -21544,7 +21560,10 @@ function draftNotice(session, { signal, live }, find, changed, failed, schedule)
         panel.hidden && recover.hidden && own.hidden) return;
     const stored = e.journalExtras?.clewCopies ?? [];
     const other = issue?.reason === 'occupied';
-    const texts = other ? issue.body ? [issue.body, ...stored.filter(item => item !== issue.body)] : [] : stored;
+    // An unavailable peer draft must not hide the user's own next words.
+    const texts = other && issue.body ? [issue.body, ...stored.filter(item => item !== issue.body)] : stored;
+    const showText = other && !issue.body && stored.length ? 'Show local copy' : 'Show it';
+    if (show.textContent !== showText) show.textContent = showText;
     const message = {
       occupied: issue?.body ? 'You have another draft here.' : 'You have another draft here that can’t be shown.',
       limit: 'Too many messages to check. Copy your words into a new tab.',
@@ -21761,7 +21780,7 @@ async function mountReply(host, options) {
   }
   signal.throwIfAborted();
   let installed = !options.quoteSwitch;
-  let retryVersion, sendingItem, session, timer;
+  let retryVersion, sendingItem, answered, session, timer;
   let busy = false, waitingForTab = false, composing = false, notice = '';
   const cancelSave = () => clearTimeout(timer);
   function schedule() {
@@ -21813,18 +21832,20 @@ async function mountReply(host, options) {
     // within reach until the writer dismisses the card or leaves.
     const copied = editor.journalExtras?.clewCopies?.length;
     if ((copied || following?.body) && host.classList.contains('for-you-write')) {
+      // Done closes the original Ask even after a later ordinary reply.
+      if (item.receipt.result.answered_ask?.id === target?.id) answered = item.receipt.result;
       find('.reply-box').hidden = !following?.body;
       const done = find('[data-view-sent]');
       done.textContent = 'Done';
       done.hidden = false;
       done.onclick = async () => {
-        if (await keepReply()) options.confirmed(item.receipt.result);
+        if (await keepReply()) options.confirmed(answered ?? item.receipt.result);
       };
       if (!following?.body) done.focus();
       void refresh(item.receipt.result, timing);
       return;
     }
-    options.confirmed?.(item.receipt.result);
+    options.confirmed?.(answered ?? item.receipt.result);
     const follow = !host.closest('dialog') && host.hasAttribute('data-writing');
     if (!copied && !following?.body) host.dispatchEvent(new Event('clew-sent'));
     // A pointer send can move focus off the textarea. Follow this receipt
@@ -22092,7 +22113,7 @@ async function mountReply(host, options) {
       if (!prior && options.beforeSubmit) {
         if (options.api.peopleChecking && !await options.confirm()) return;
         signal.throwIfAborted();
-        await options.beforeSubmit(timing);
+        await options.beforeSubmit(timing, answered?.answered_ask);
         signal.throwIfAborted();
       }
       const item = await drafts.send(prior, waiting => { waitingForTab = waiting; changed(); }, timing);
@@ -22294,15 +22315,7 @@ async function mountReply(host, options) {
       if (keepingFile()) {
         throw Error('Wait for the file to save on this device or remove it before leaving.');
       }
-      if (editor.dirty || editor.journalError || editor.uploadState || pendingReply(editor) || editor.journalExtras?.clewFollowing) {
-        let version, following;
-        do {
-          version = editor.localVersion;
-          following = editor.journalExtras?.clewFollowing;
-          await session.persist();
-        } while (!signal.aborted && (version !== editor.localVersion ||
-          following !== editor.journalExtras?.clewFollowing));
-      }
+      await flushReply(session, signal, localSave);
       return !signal.aborted;
     } catch (error) {
       failed(error);

@@ -389,10 +389,17 @@ async function openForYou({ requested, parent, opener, session, workspace, visit
     entry.signal.throwIfAborted();
     if (closing) return;
     active?.retire();
-    async function checkSource(timing) {
+    async function checkSource(timing, answered) {
       const item = await source(row, entry.signal, timing);
-      if (item.revision !== row.revision || row.wait.ask_id && (item.question?.state !== 'waiting' ||
-          !item.question.waiting_on?.includes(bootstrap.actor) || item.question.can_answer_by_reply !== true)) {
+      const question = item.question;
+      // Only this writer's confirmed answer allows a follow-up. Recheck
+      // the same source and refuse a closed, edited or reopened question.
+      const available = answered?.id === row.id
+        ? ['answered', 'waiting'].includes(question?.state) && Array.isArray(question.waiting_on) &&
+          !question.waiting_on.includes(bootstrap.actor)
+        : question?.state === 'waiting' && question.waiting_on?.includes(bootstrap.actor) &&
+          question.can_answer_by_reply === true;
+      if (item.revision !== row.revision || row.wait.ask_id && !available) {
         entry.status.textContent = 'This message changed. Your draft is kept.';
         void load(true);
         throw Error('This message changed. Close the reply and read the new message before sending.');

@@ -10,7 +10,7 @@ import { timingCall } from '../../web/action-timing.mjs';
 import { timeSend } from './send-timing.mjs';
 import { sendPreview, keepFollowing, settleFollowing } from './send-preview.mjs';
 import { draftNotice } from './reply-notice.mjs';
-import { openWriter, pendingReply, visibleQuote } from './writer.mjs';
+import { flushReply, openWriter, pendingReply, visibleQuote } from './writer.mjs';
 
 // A selection keeps its picture while the upload status and buttons change.
 // Restored drafts may need a media read. Queue those with the other images
@@ -140,7 +140,7 @@ export async function mountReply(host, options) {
   }
   signal.throwIfAborted();
   let installed = !options.quoteSwitch;
-  let retryVersion, sendingItem, session, timer;
+  let retryVersion, sendingItem, answered, session, timer;
   let busy = false, waitingForTab = false, composing = false, notice = '';
   const cancelSave = () => clearTimeout(timer);
   function schedule() {
@@ -192,18 +192,20 @@ export async function mountReply(host, options) {
     // within reach until the writer dismisses the card or leaves.
     const copied = editor.journalExtras?.clewCopies?.length;
     if ((copied || following?.body) && host.classList.contains('for-you-write')) {
+      // Done closes the original Ask even after a later ordinary reply.
+      if (item.receipt.result.answered_ask?.id === target?.id) answered = item.receipt.result;
       find('.reply-box').hidden = !following?.body;
       const done = find('[data-view-sent]');
       done.textContent = 'Done';
       done.hidden = false;
       done.onclick = async () => {
-        if (await keepReply()) options.confirmed(item.receipt.result);
+        if (await keepReply()) options.confirmed(answered ?? item.receipt.result);
       };
       if (!following?.body) done.focus();
       void refresh(item.receipt.result, timing);
       return;
     }
-    options.confirmed?.(item.receipt.result);
+    options.confirmed?.(answered ?? item.receipt.result);
     const follow = !host.closest('dialog') && host.hasAttribute('data-writing');
     if (!copied && !following?.body) host.dispatchEvent(new Event('clew-sent'));
     // A pointer send can move focus off the textarea. Follow this receipt
@@ -471,7 +473,7 @@ export async function mountReply(host, options) {
       if (!prior && options.beforeSubmit) {
         if (options.api.peopleChecking && !await options.confirm()) return;
         signal.throwIfAborted();
-        await options.beforeSubmit(timing);
+        await options.beforeSubmit(timing, answered?.answered_ask);
         signal.throwIfAborted();
       }
       const item = await drafts.send(prior, waiting => { waitingForTab = waiting; changed(); }, timing);
@@ -673,15 +675,7 @@ export async function mountReply(host, options) {
       if (keepingFile()) {
         throw Error('Wait for the file to save on this device or remove it before leaving.');
       }
-      if (editor.dirty || editor.journalError || editor.uploadState || pendingReply(editor) || editor.journalExtras?.clewFollowing) {
-        let version, following;
-        do {
-          version = editor.localVersion;
-          following = editor.journalExtras?.clewFollowing;
-          await session.persist();
-        } while (!signal.aborted && (version !== editor.localVersion ||
-          following !== editor.journalExtras?.clewFollowing));
-      }
+      await flushReply(session, signal, localSave);
       return !signal.aborted;
     } catch (error) {
       failed(error);

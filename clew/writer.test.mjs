@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { keepFollowing, settleFollowing } from './src/send-preview.mjs';
-import { checkReply, openWriter, pendingReply, recoverTopicReply, replyContext, restoreReply } from './src/writer.mjs';
+import { checkReply, flushReply, openWriter, pendingReply, recoverTopicReply, replyContext, restoreReply } from './src/writer.mjs';
 import { RecoveryJournal } from '../web/journal.mjs';
 
 const bootstrap = { instance_id: 'board', actor: 'reader', actor_kind: 'human',
@@ -245,4 +245,26 @@ test('later typing stays separate from the original and only enters its own blan
       assert.equal(editor.draft.body, outcome === 'occupied' ? 'another draft' : '');
     }
   }
+});
+
+test('closing after a failed preflight keeps later typing behind a slow local write', async () => {
+  const { journal } = setup(), owner = new AbortController(), blocked = Promise.withResolvers();
+  const session = await openWriter({ bootstrap, journal, target, api: {}, topicId: 'trail',
+    signal: owner.signal, editor: { ...state, draft: { id: 'one', generation: 'g', revision: 1,
+      source_ref: context.sourceRef, body: 'Saved text' } } });
+  const { editor } = session;
+  const prior = journal.enqueue(editor.key, () => blocked.promise);
+  keepFollowing(editor, { body: 'Later writing' });
+  const typing = session.persist(undefined, true);
+  settleFollowing(editor);
+  const copying = session.persist(undefined, true);
+  assert(!editor.dirty && !pendingReply(editor) && !editor.journalExtras.clewFollowing);
+  const leaving = flushReply(session, owner.signal, copying).then(() => owner.abort());
+  await new Promise(resolve => setImmediate(resolve));
+  assert(!owner.signal.aborted);
+  blocked.resolve();
+  await Promise.all([prior, typing, copying, leaving]);
+  const row = await journal.own(editor.key);
+  assert.equal(row.snapshot.draft.body, 'Saved text');
+  assert.deepEqual(row.snapshot.clewCopies, ['Later writing']);
 });
