@@ -360,25 +360,25 @@ export async function openForYou({ requested, parent, opener, session, workspace
     const controller = new AbortController();
     const writerSignal = AbortSignal.any([controller.signal, entry.signal]);
     const actions = entry.node.querySelector('.clew-ask, .for-you-actions');
-    const retire = () => {
+    const retire = result => {
+      const focused = host.contains(doc.activeElement);
       actions.inert = false;
       controller.abort();
       host.remove();
       if (reply?.retire !== retire) return;
       reply = null;
-      // A written answer retires its card synchronously. On Close or
-      // switching writers, reveal the deferred row in the same slot.
-      if (!closing) queueMicrotask(() => {
-        if (entry.signal.aborted) return;
-        const next = successor(row);
-        if (next) paint(() => reconcile(entry.slot.parentElement, [next], entry.lane));
-      });
+      if (result) done?.(result);
+      if (closing || entry.signal.aborted) return;
+      // A confirmed answer already left a receipt. Otherwise the writer
+      // has finished its action and a known successor can appear now,
+      // without waiting for pointerup cleanup or a second network read.
+      const next = successor(row);
+      if (next) paint(() => replaceRow(entry, next, entry.lane, focused ? 0 : undefined));
     };
     try {
       const keep = await replyTo(host, item, writerSignal, result => {
         if (writerSignal.aborted) return;
-        retire();
-        done?.(result);
+        retire(result);
       }, async () => {
         const active = reply;
         if (active?.retire === retire && await active.keep()) { retire(); void load(true); }
@@ -545,6 +545,16 @@ export async function openForYou({ requested, parent, opener, session, workspace
     return [...entry.node.querySelectorAll('a, button:not([hidden])')];
   }
 
+  function replaceRow(entry, row, lane, focus = controls(entry).indexOf(doc.activeElement)) {
+    const fresh = mount(row, entry.slot.parentElement, lane);
+    entry.slot.before(fresh.slot);
+    entry.life.abort();
+    entry.slot.remove();
+    if (expanded === entry) expand(fresh);
+    if (focus >= 0) (controls(fresh)[focus] ?? dismiss).focus({ preventScroll: true });
+    return fresh;
+  }
+
   // Insert only new lines. In particular, appending the global results must
   // never detach the local editor or the button under a finger.
   function reconcile(list, items, lane) {
@@ -568,14 +578,7 @@ export async function openForYou({ requested, parent, opener, session, workspace
         if (reply?.entry === entry) {
           if (entry.row.id === row.id) entry.status.textContent = 'This message changed. Your draft is kept.';
         } else if (!working(entry)) {
-          const fresh = mount(row, list, lane);
-          const focus = controls(entry).indexOf(doc.activeElement);
-          entry.slot.before(fresh.slot);
-          entry.life.abort();
-          entry.slot.remove();
-          if (expanded === entry) expand(fresh);
-          if (focus >= 0) (controls(fresh)[focus] ?? dismiss).focus({ preventScroll: true });
-          entry = fresh;
+          entry = replaceRow(entry, row, lane);
         }
       }
       previous = entry.slot;
@@ -671,8 +674,15 @@ export async function openForYou({ requested, parent, opener, session, workspace
     publish(updateWaitCount);
   }
 
+  function coveredMessages() {
+    const covered = new Set([...pendingRows.map(row => row.id), ...schedule.map(row => row.message)]);
+    // A retained preview can still have its own addressed delivery.
+    for (const entry of rows.values()) if (entry.line) covered.add(entry.row.id);
+    return covered;
+  }
+
   function paintBelow(lane, replace) {
-    const visible = new Set([...pendingRows.map(row => row.id), ...schedule.map(row => row.message)]);
+    const visible = coveredMessages();
     // A failed delivery read must never uncover an old hidden excerpt.
     news = news.filter(row => !visible.has(row.id) && !seenDuringRead.has(key(row))).sort((a, b) => b.seq - a.seq);
     const paging = doc.activeElement === more;
@@ -737,7 +747,7 @@ export async function openForYou({ requested, parent, opener, session, workspace
     // Bound the work for a press, and replay the same depth next time.
     let depth = 0;
     if (!replace) {
-      const hidden = new Set([...pendingRows.map(row => row.id), ...schedule.map(row => row.message)]);
+      const hidden = coveredMessages();
       while (next != null && depth < 3) {
         const part = await page('deliveries', { limit: limits, cursor: next });
         depth++;

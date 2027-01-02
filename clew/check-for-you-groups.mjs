@@ -36,6 +36,7 @@ async function duringDraft(browser, width, { origin, instance, ask }, action) {
   page.setDefaultTimeout(9000);
   const press = control => phone ? control.tap() : control.click();
   const errors = [], writes = [];
+  const refresh = Promise.withResolvers();
   page.on('pageerror', error => errors.push(error.message));
   page.on('request', request => {
     if (request.url() !== origin + '/api/command') return;
@@ -82,9 +83,21 @@ async function duringDraft(browser, width, { origin, instance, ask }, action) {
     assert.equal(await initial.locator('.for-you-feedback').textContent(), '');
     if (CLEW_PICTURES && action === 'answer')
       await page.screenshot({ path: join(CLEW_PICTURES, engine + '-' + width + '-draft.png') });
-    await press(initial.locator(action === 'answer' ? '[data-send]' : '[data-close]'));
+    // The drawer already knows about B. Its next read must not be
+    // needed to show it, even while the mouseup guard is still active.
+    await page.route(origin + '/api/view', async route => {
+      if (route.request().postDataJSON().name === 'for_you') await refresh.promise;
+      return route.continue();
+    });
+    const control = initial.locator(action === 'answer' ? '[data-send]' : '[data-close]');
+    if (action === 'keyboard') await control.press('Enter');
+    else await press(control);
     const next = thread.locator('article[data-message="' + arrival + '"]');
     await next.waitFor({ state: 'attached' });
+    if (action === 'keyboard')
+      assert(await next.locator('.for-you-meta a').evaluate(el => el === document.activeElement));
+    await checkCount();
+    refresh.resolve();
     await idle();
     await checkCount();
     assert.equal(await initial.count(), 0);
@@ -92,7 +105,7 @@ async function duringDraft(browser, width, { origin, instance, ask }, action) {
     assert.deepEqual(writes.map(item => [item.source_ref.id, item.body]), action === 'answer' ? [[ask, body]] : []);
     if (CLEW_PICTURES)
       await page.screenshot({ path: join(CLEW_PICTURES, engine + '-' + width + '-' + action + '-next.png') });
-    if (action === 'close') {
+    if (action !== 'answer') {
       await press(dialog.locator('.for-you-close'));
       await dialog.waitFor({ state: 'detached' });
       await page.locator('#reply[data-journal=ready] textarea').waitFor();
@@ -103,7 +116,10 @@ async function duringDraft(browser, width, { origin, instance, ask }, action) {
   } catch (error) {
     console.error({ engine, width, action, errors, writes, text: await thread.allInnerTexts() });
     throw error;
-  } finally { await page.close(); }
+  } finally {
+    refresh.resolve();
+    await page.close();
+  }
 }
 
 // Use the original screen coordinates for the entire gesture. The card's
@@ -343,9 +359,10 @@ async function check(browser, width, { origin, instance, ask, second: original, 
         for (const row of result.items) if (row.id === 'w') row.title = 'Garden';
         return route.fulfill({ response, json: result });
       }
-      if (mode === 'ready' && name === 'coming_up' || mode === 'revoked' && name === 'deliveries')
+      const ready = mode === 'ready' || mode === 'writing';
+      if (ready && name === 'coming_up' || mode === 'revoked' && name === 'deliveries')
         return send({ error: { code: 'FORBIDDEN' } });
-      if (mode === 'ready' && name === 'deliveries') return send({ items: [{
+      if (ready && name === 'deliveries') return send({ items: [{
         id: 'old-delivery', state: 'pending', reasons: ['addressed'], recipient_id: 'reader',
         topic: { id: 'old-topic', title: 'Old delivery' },
         message: { id: preview, topic_id: 'old-topic', body: 'Do not reveal this old delivery.' },
@@ -373,8 +390,13 @@ async function check(browser, width, { origin, instance, ask, second: original, 
         return send({ count: args.workspace_id ? 0 : 2, elsewhere: args.workspace_id ? 2 : 0,
           items: args.workspace_id ? [] : [all.find(row => row.wait.message_id === preview), reef] });
       }
-      if (mode === 'ready') return send({ count: args.workspace_id ? 0 : 1,
-        elsewhere: args.workspace_id ? 1 : 0, items: args.workspace_id ? [] : all.filter(r => r.wait.message_id === preview) });
+      if (ready) {
+        const card = all.find(r => r.wait.message_id === preview);
+        const ask = all.find(r => r.workspace_id === card.workspace_id && r.wait.kind === 'ask');
+        const row = mode === 'writing' ? { ...ask, root_id: card.root_id } : card;
+        return send({ count: args.workspace_id ? 0 : 1, elsewhere: args.workspace_id ? 1 : 0,
+          items: args.workspace_id ? [] : [row] });
+      }
       if (args.workspace_id) return route.continue();
       if (args.cursor == null) globals++;
       const response = await route.fetch(), result = await response.json();
@@ -463,6 +485,23 @@ async function check(browser, width, { origin, instance, ask, second: original, 
     await idle();
     await card(preview).waitFor();
     await counts(1);
+    // A retained Ready card still covers its addressed Tell while a newer
+    // question represents the thread in the waiting list.
+    await press(card(preview).getByRole('button', { name: 'Reply', exact: true }));
+    const previewDraft = card(preview).locator('textarea');
+    await previewDraft.fill('Keep the labels.');
+    mode = 'writing';
+    await press(retry);
+    await idle();
+    assert.equal(await previewDraft.inputValue(), 'Keep the labels.');
+    assert.equal(await dialog.locator('.for-you-new-row').count(), 0);
+    assert.equal(await dialog.locator('.for-you-line-button').count(), 1);
+    mode = 'ready';
+    await press(retry);
+    await idle();
+    await press(card(preview).locator('[data-close]'));
+    await previewDraft.waitFor({ state: 'detached' });
+    await idle();
     // The hidden duplicate must not reappear if Ready goes away while
     // the permissions check on its old delivery fails.
     await retry.waitFor();
@@ -598,7 +637,7 @@ try {
     const browser = await engine.launch(engine === chromium ? { executablePath: AIM_CHROME } : {});
     try {
       for (const width of [390, 1280]) {
-        for (const action of ['answer', 'close']) {
+        for (const action of ['answer', 'close', 'keyboard']) {
           if (!first) host.stdin.write('fresh\n');
           first = false;
           await duringDraft(browser, width, JSON.parse((await lines.next()).value), action);
