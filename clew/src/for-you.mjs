@@ -1,3 +1,4 @@
+import { waitPages, groupWaits } from './for-you-list.mjs';
 import { visibleDetails } from './for-you-details.mjs';
 import { passiveRead } from './passive-read.mjs';
 import { askWords, laterMenu, mountAsk } from './ask.mjs';
@@ -5,6 +6,7 @@ import { inlineWords, listLineParts, quoteLinePrefix } from '../../web/message-f
 
 const clock = new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit' });
 const day = new Intl.DateTimeFormat('en-US', { weekday: 'short' });
+const monthDay = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric' });
 
 function style(name) {
   const href = new URL(name, import.meta.url).href;
@@ -35,11 +37,17 @@ function action(parent, label, click, className = '') {
   return button;
 }
 
-function time(parent, ms) {
+function time(parent, ms, compact = false) {
   if (!Number.isSafeInteger(ms) || ms < 0 || ms > 8.64e15) return;
   const date = new Date(ms);
-  const when = date.toDateString() === new Date().toDateString() ? '' : day.format(date) + ' ';
-  const node = element(parent, 'time', '', when + clock.format(date));
+  const today = new Date();
+  let text = clock.format(date);
+  if (date.toDateString() !== today.toDateString()) {
+    // Count local dates even when a daylight saving change shifts midnight.
+    const earliest = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 6);
+    text = compact ? (date < earliest ? monthDay : day).format(date) : day.format(date) + ' ' + text;
+  }
+  const node = element(parent, 'time', '', text);
   node.dateTime = date.toISOString();
 }
 
@@ -49,7 +57,7 @@ export function waitRow(item) {
   const kind = wait.kind === 'preview' ? 'ready' : ['ask', 'go-ahead', 'message'].includes(wait.kind) ? 'ask' : null;
   if (!kind || kind === 'ask' && wait.kind !== 'message' && wait.ask_id !== id) return;
   const revision = wait.ask_id ? wait.revision ?? wait.ask_context?.revision : wait.message_revision;
-  return { kind, id, revision, topic: item.topic_id, outcome: item.workspace_id, title: item.topic_title,
+  return { kind, id, root: item.root_id ?? id, revision, topic: item.topic_id, outcome: item.workspace_id, title: item.topic_title,
     when: wait.sent_ms, headline: item.title, words: wait.text, wait };
 }
 
@@ -79,7 +87,7 @@ function excerptWords(words = '') {
   }).filter(Boolean).slice(0, 3).join(' ');
 }
 
-export async function openForYou({ parent, opener, session, workspace, visit, navigate, replyTo, usable, panelRead, answered, loaded, snoozed }) {
+export async function openForYou({ parent, opener, session, workspace, waitingRail, showWaits, visit, navigate, replyTo, usable, panelRead, answered, loaded, snoozed }) {
   await Promise.all([style('./for-you.css'), style('./ask.css')]);
   visit.throwIfAborted();
   if (!usable()) return;
@@ -104,38 +112,34 @@ export async function openForYou({ parent, opener, session, workspace, visit, na
   title.id = 'for-you-title';
   title.tabIndex = -1;
   title.autofocus = true;
-  const filters = element(head, 'div', 'for-you-scope');
-  filters.setAttribute('role', 'group');
-  filters.setAttribute('aria-label', 'Scope');
-  const all = action(filters, 'Everywhere', () => select(false));
-  const here = action(filters, 'This outcome', () => select(true));
-  here.hidden = !workspace;
+  const total = element(title, 'span', 'for-you-total');
   const dismiss = action(head, '×', () => void close(), 'for-you-close');
   dismiss.setAttribute('aria-label', 'Close For you');
   const panel = element(overlay, 'div', 'for-you-content');
-  const asks = group(panel, 'Asks you');
-  const ready = group(panel, 'Ready for you');
+  const waiting = element(panel, 'div', 'for-you-waiting');
+  const empty = element(panel, 'p', 'for-you-empty', 'Nothing waiting for you');
+  empty.hidden = true;
   const arrivals = group(panel, 'New for you');
   const upcoming = group(panel, 'Coming up');
-  const more = action(panel, 'Show more', () => void load(false));
+  const more = action(panel, 'Show older messages', () => void load(false));
+  upcoming.section.before(more);
   const notice = element(panel, 'p', 'for-you-line');
   notice.setAttribute('role', 'status');
   const retry = action(panel, 'Retry', () => void load(true));
+  arrivals.section.before(notice, retry);
   retry.hidden = more.hidden = true;
-  const groups = new Map([['ask', asks], ['ready', ready], ['new', arrivals], ['upcoming', upcoming]]);
+  const groups = new Map([['new', arrivals], ['upcoming', upcoming]]);
+  const outcomes = new Map();
   const details = visibleDetails({ overlay, signal, loaded, session, read, usable });
-  const rows = new Map(), removed = new Map();
-  let displayedScope = false, scope = false, reading, cursors, pages = 1, busy = 0, writing = false, closing = false;
-  let reply, concealedFocus, refreshPending = false, pageFailed = false;
-  // A panel already on its way when the row leaves can carry an older
-  // version with a different title. Only a later request can restore it.
-  const removedDuringRead = new Set();
-  all.setAttribute('aria-pressed', 'true');
-  here.setAttribute('aria-pressed', 'false');
+  const rows = new Map(), seenDuringRead = new Set();
+  let reading, cursor, pages = 1, writing = false, closing = false;
+  let pressedSlot, reply, concealedFocus, expanded, placeOnLift;
+  let recheckOnLift = false, fallbackPending = false;
+  let refreshPending = false, pageFailed = false, loadedWaits = false;
+  let count, counts = new Map(), pendingRows = [], schedule = [], news = [];
   const key = row => row.kind + ':' + (row.delivery ?? row.id);
   const stamp = row => JSON.stringify(row);
   const working = entry => entry.pending || entry.check || entry.node.querySelector('[aria-busy=true], .clew-ask-pressed');
-  const waitArgs = () => ({ window: true, ...(scope && { workspace_id: workspace }) });
   const limits = Math.min(20, bootstrap.limits.page_max);
 
   async function close() {
@@ -153,25 +157,134 @@ export async function openForYou({ parent, opener, session, workspace, visit, na
   }
 
   function updateGroups() {
-    for (const { section, list } of groups.values()) {
-      section.hidden = !list.childElementCount;
-      section.inert = displayedScope !== scope;
-    }
+    for (const { section, list } of groups.values()) section.hidden = !list.childElementCount;
     markAll.hidden = arrivals.section.hidden;
-    more.hidden = displayedScope !== scope || !cursors || cursors.wait == null && cursors.delivery == null;
-    markAll.textContent = cursors?.delivery != null ? 'Mark shown seen' : 'Mark all seen';
+    more.hidden = cursor == null;
+    markAll.textContent = cursor != null ? 'Mark shown seen' : 'Mark all seen';
   }
 
-  function remove(row, entry) {
+  function publish(updateWaitCount) {
+    total.textContent = count ? ' ' + count : '';
+    empty.hidden = count !== 0;
+    updateWaitCount(count);
+    showWaits(counts, pendingRows.length === count);
+    for (const [id, group] of outcomes) group.count.textContent = String(counts.get(id) ?? 0);
+  }
+
+  // Opening replaces a button under the pointer. Do not let the rest of
+  // the gesture navigate, choose an answer or open a different line.
+  let openingPress, heldReturn = false;
+  overlay.addEventListener('click', event => {
+    const prior = openingPress;
+    if (!prior) return;
+    // Touch clicks can both report detail 1. Keep quick taps at the same
+    // position together without delaying a press on another control.
+    if (!event.detail || (event.detail === 1 && event.timeStamp - prior.at > 500) ||
+        Math.hypot(event.clientX - prior.x, event.clientY - prior.y) > 16) {
+      openingPress = null;
+      return;
+    }
+    prior.at = event.timeStamp;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }, { capture: true, signal });
+  overlay.addEventListener('keydown', event => {
+    if (event.key !== 'Enter') return;
+    if (!event.repeat) heldReturn = Boolean(event.target.closest('.for-you-line-button'));
+    else if (heldReturn) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    }
+  }, { capture: true, signal });
+  overlay.addEventListener('keyup', event => {
+    if (event.key === 'Enter') heldReturn = false;
+  }, { signal });
+
+  // Keep the line in place unless the actions would be below the edge.
+  // A card too tall to fit starts just below the sticky header.
+  function placeCard(node, top) {
+    const card = node.getBoundingClientRect();
+    const header = head.getBoundingClientRect().bottom;
+    // Match the space at the end of the list, including the phone safe area.
+    const gap = parseFloat(getComputedStyle(panel).paddingBottom);
+    const bottom = overlay.getBoundingClientRect().top + overlay.clientTop + overlay.clientHeight - gap;
+    overlay.scrollTop += card.top - Math.max(header, Math.min(top, bottom - card.height));
+  }
+
+  function expand(entry, press) {
+    if (expanded === entry || writing || closing || entry.signal.aborted) return;
+    const top = press && entry.line.getBoundingClientRect().top;
+    if (expanded) {
+      expanded.line.hidden = false;
+      expanded.node.hidden = true;
+      expanded.retireDetails?.();
+    }
+    expanded = entry;
+    entry.line.hidden = true;
+    entry.node.hidden = false;
+    if (!entry.status) fill(entry.row, entry);
+    details.observe(entry.row, entry, entry.lane);
+    if (press) {
+      if (press.detail) openingPress = { at: press.timeStamp, x: press.clientX, y: press.clientY };
+      const field = reply?.entry === entry && reply.keep.field;
+      (field || entry.node.querySelector('button:not([hidden]), a[href]') || entry.node).focus({ preventScroll: true });
+      placeCard(entry.node, top);
+      // Files can arrive after the card opens. Don't undo a reader's scroll.
+      const position = overlay.scrollTop;
+      const fit = () => {
+        if (overlay.scrollTop === position && entry.node.contains(doc.activeElement))
+          placeCard(entry.node, top);
+      };
+      entry.afterDetails = () => {
+        if (pressedSlot) placeOnLift = fit;
+        else fit();
+      };
+    }
+  }
+
+  function remove(row, entry, result) {
     const focused = entry.node.contains(doc.activeElement);
     const next = entry.node.nextElementSibling || entry.node.previousElementSibling;
-    removed.set(key(row), stamp(row));
-    if (reading) removedDuringRead.add(key(row));
+    if (entry.seen) {
+      seenDuringRead.add(key(row));
+      news = news.filter(item => key(item) !== key(row));
+    }
     rows.delete(key(row));
     entry.life.abort();
     entry.node.remove();
-    updateGroups();
-    if (focused) (next?.querySelector('button, a') ?? dismiss).focus({ preventScroll: true });
+    if (entry.line) {
+      const lines = [...waiting.querySelectorAll('.for-you-line-button')];
+      const index = lines.indexOf(entry.line);
+      const target = lines[index + 1] ?? lines[index - 1] ?? dismiss;
+      const status = result?.until_ms != null ? 'Later' : row.kind === 'ready' ? 'Accepted' : 'Answered';
+      const receipt = element(entry.slot, 'div', 'for-you-done');
+      receipt.setAttribute('role', 'status');
+      receipt.append(entry.line.firstChild);
+      element(receipt, 'strong', '', status);
+      entry.line.remove();
+      if (expanded === entry) {
+        expanded = null;
+        target.focus({ preventScroll: true });
+        target.scrollIntoView({ block: 'nearest' });
+      }
+      // A live read can see this save before its receipt arrives. Never
+      // subtract again or take a second Ask in the same thread with it.
+      const indexInRead = pendingRows.findIndex(item => key(item) === key(row));
+      if (indexInRead >= 0) {
+        pendingRows.splice(indexInRead, 1);
+        counts = new Map(counts);
+        counts.set(row.outcome, counts.get(row.outcome) - 1);
+        count--;
+        publish(panelRead());
+      }
+      // Another question may now be first in this very same thread.
+      // Cancel reads from before the save, but let the foreground badge
+      // refresh run first. The panel can reconcile in the background.
+      void load(true, { quiet: true, supersede: true });
+    } else {
+      updateGroups();
+      if (focused) (next?.querySelector('button, a') ?? dismiss).focus({ preventScroll: true });
+    }
   }
 
   function link(parent, row) {
@@ -259,13 +372,12 @@ export async function openForYou({ parent, opener, session, workspace, visit, na
 
   function mutation(row, entry, command, matches) {
     return async function save() {
-      if (entry.pending || entry.signal.aborted || displayedScope !== scope || entry.check && entry.check !== save) return;
+      if (entry.pending || entry.signal.aborted || entry.check && entry.check !== save) return;
       if (reply?.entry === entry) {
         if (!await reply.keep()) return;
         reply.retire();
       }
       entry.pending = true;
-      busy++;
       const buttons = [...entry.node.querySelectorAll('button')];
       for (const button of buttons) button.disabled = true;
       entry.status.textContent = '';
@@ -292,13 +404,12 @@ export async function openForYou({ parent, opener, session, workspace, visit, na
         }
         if (receipt.status !== 'committed' || receipt.error || !matches(receipt.result))
           throw Error('Couldn’t confirm this update. Try again to check it.');
-        remove(row, entry);
+        remove(row, entry, receipt.result);
         if (request.kind === 'ask.snooze') snoozed();
       } catch (error) {
         if (!entry.signal.aborted) entry.status.textContent = error.message || 'Couldn’t save this update.';
       } finally {
         entry.pending = false;
-        busy--;
         for (const button of buttons) button.disabled = Boolean(entry.check);
         entry.retry.hidden = !entry.check;
         entry.retry.disabled = false;
@@ -312,12 +423,34 @@ export async function openForYou({ parent, opener, session, workspace, visit, na
       expected: { ...expected, authority: { authority_id, authority_epoch } } };
   }
 
-  function mount(row, lane) {
-    const list = groups.get(row.kind).list;
-    const node = element(list, 'article', 'for-you-' + (row.kind === 'new' ? 'new-row' : row.kind));
+  function mount(row, list, lane) {
+    const isWait = row.kind === 'ask' || row.kind === 'ready';
+    const slot = isWait ? element(list, 'div', 'for-you-slot') : list;
+    const node = element(slot, 'article', 'for-you-' + (row.kind === 'new' ? 'new-row' : row.kind));
     node.dataset.message = row.id;
     const controller = new AbortController();
-    const entry = { node, stamp: stamp(row), life: controller, signal: AbortSignal.any([signal, controller.signal]) };
+    const entry = { row, node, slot: isWait ? slot : node, lane, stamp: stamp(row),
+      life: controller, signal: AbortSignal.any([signal, controller.signal]) };
+    rows.set(key(row), entry);
+    if (isWait) {
+      slot.dataset.root = row.root;
+      node.hidden = true;
+      const line = entry.line = element(slot, 'button', 'for-you-line-button');
+      const ask = row.kind === 'ask';
+      const words = ask ? askWords(row.wait.ask_context?.body, row.words, bootstrap.actor).question : row.headline;
+      element(line, 'span', 'for-you-words', excerptWords(words) || row.words || row.title);
+      element(line, 'span', ask ? 'for-you-label ask' : 'for-you-label', ask ? 'Ask' : 'Ready');
+      time(line, row.when, true);
+      line.onclick = event => expand(entry, event);
+    } else {
+      fill(row, entry);
+      details.observe(row, entry, lane);
+    }
+    return entry;
+  }
+
+  function fill(row, entry) {
+    const { node } = entry;
     const meta = element(node, 'div', 'for-you-meta');
     link(meta, row);
     if (row.kind === 'ask') {
@@ -332,7 +465,7 @@ export async function openForYou({ parent, opener, session, workspace, visit, na
       mountAsk(body, { ask, api, instanceId: bootstrap.instance_id, authority: () => bootstrap.authority,
         signal: entry.signal, openReply: (_, done) => write(row, entry, done),
         settled(result) {
-          remove(row, entry);
+          remove(row, entry, result);
           // The writer owns the refresh for written answers, including
           // the case where a saved copy stays open until Done.
           if (result.until_ms !== undefined) snoozed();
@@ -373,9 +506,6 @@ export async function openForYou({ parent, opener, session, workspace, visit, na
     entry.status.setAttribute('role', 'status');
     entry.retry = action(node, 'Check and retry', () => void entry.check?.());
     entry.retry.hidden = true;
-    rows.set(key(row), entry);
-    details.observe(row, entry, lane);
-    return entry;
   }
 
   const markAll = action(arrivals.heading, 'Mark all seen', async () => {
@@ -387,187 +517,222 @@ export async function openForYou({ parent, opener, session, workspace, visit, na
     } finally { markAll.disabled = false; }
   });
 
-  function reconcile(items, replace, lane) {
-    let firstNew;
-    const keep = new Set(), previous = new Map();
+  // Insert only new lines. In particular, appending the global results must
+  // never detach the local editor or the button under a finger.
+  function reconcile(list, items, lane) {
+    let previous, firstNew;
     for (const row of items) {
       const id = key(row);
-      keep.add(id);
-      if (removedDuringRead.has(id) || removed.get(id) === stamp(row)) continue;
-      const entry = rows.get(id);
-      if (entry && entry.stamp !== stamp(row)) entry.retireDetails?.();
+      let entry = rows.get(id);
       if (!entry) {
-        const fresh = mount(row, lane);
-        firstNew ??= fresh.node;
-        if (replace) {
-          // Insert arrivals in server order without moving a surviving
-          // node. Moving a focused link or an open editor blurs it.
-          const prior = previous.get(row.kind);
-          if (prior) prior.after(fresh.node);
-          else groups.get(row.kind).list.prepend(fresh.node);
-        }
+        entry = mount(row, list, lane);
+        firstNew ??= entry.node;
+        if (previous) previous.after(entry.slot);
+        else if (entry.line) list.querySelector('.for-you-line-button')?.parentElement.before(entry.slot);
+        else list.prepend(entry.slot);
       } else if (entry.stamp === stamp(row)) {
-        if (replace || !entry.retireDetails) details.observe(row, entry, lane);
-      } else if (reply?.entry === entry) {
-        entry.status.textContent = 'This message changed. Your draft is kept.';
-      } else if (!working(entry)) {
-        const fresh = mount(row, lane);
-        const controls = [...entry.node.querySelectorAll('a, button:not([hidden])')];
-        const focus = controls.indexOf(doc.activeElement);
-        entry.node.before(fresh.node);
-        entry.life.abort();
-        entry.node.remove();
-        if (focus >= 0) (fresh.node.querySelectorAll('a, button:not([hidden])')[focus] ?? dismiss)
-          .focus({ preventScroll: true });
-      }
-      if (replace) previous.set(row.kind, rows.get(id).node);
-    }
-    if (replace) {
-      for (const [id, entry] of rows) {
-        if (keep.has(id)) continue;
+        entry.lane = lane;
+        if (!entry.node.hidden) details.observe(row, entry, lane);
+      } else if (entry.slot === pressedSlot) {
+        recheckOnLift = true;
+      } else {
         entry.retireDetails?.();
-        if (working(entry) || reply?.entry === entry) continue;
-        if (entry.node.contains(doc.activeElement)) dismiss.focus({ preventScroll: true });
-        entry.life.abort();
-        entry.node.remove();
-        rows.delete(id);
+        if (reply?.entry === entry) {
+          entry.status.textContent = 'This message changed. Your draft is kept.';
+        } else if (!working(entry)) {
+          const fresh = mount(row, list, lane);
+          const controls = [...entry.slot.querySelectorAll('a, button:not([hidden])')];
+          const focus = controls.indexOf(doc.activeElement);
+          entry.slot.before(fresh.slot);
+          entry.life.abort();
+          entry.slot.remove();
+          if (expanded === entry) expand(fresh);
+          if (focus >= 0) (fresh.slot.querySelectorAll('a, button:not([hidden])')[focus] ?? dismiss)
+            .focus({ preventScroll: true });
+          entry = fresh;
+        }
       }
-      for (const id of removed.keys()) if (!keep.has(id)) removed.delete(id);
+      previous = entry.slot;
     }
+    return firstNew;
+  }
+
+  function prune(items, include) {
+    const keep = new Set(items.map(key));
+    for (const [id, entry] of rows) {
+      if (!include(entry) || keep.has(id)) continue;
+      if (entry.slot === pressedSlot) {
+        recheckOnLift = true;
+        continue;
+      }
+      entry.retireDetails?.();
+      if (working(entry) || reply?.entry === entry) continue;
+      if (entry.slot.contains(doc.activeElement)) dismiss.focus({ preventScroll: true });
+      if (expanded === entry) expanded = null;
+      entry.life.abort();
+      entry.slot.remove();
+      rows.delete(id);
+    }
+  }
+
+  // Directory names and order can arrive after the panel opens. Move
+  // siblings around the reader's active section without detaching it.
+  function alignRail(rail) {
+    const fixed = (pressedSlot ?? doc.activeElement)?.closest('[data-outcome-id]');
+    const ordered = [];
+    for (const id of new Set([workspace, ...rail.keys(), ...outcomes.keys()])) {
+      const group = outcomes.get(id);
+      if (!group) continue;
+      group.heading.firstChild.textContent = rail.get(id) ?? id;
+      ordered.push(group.section);
+    }
+    let next = null;
+    for (const section of ordered.reverse()) {
+      if (section !== fixed && section.nextSibling !== next) waiting.insertBefore(section, next);
+      next = section;
+    }
+  }
+  waitingRail(() => paint(() => {
+    const rail = waitingRail();
+    alignRail(rail);
+    // Global rows may have painted before the sidebar chose the first
+    // outcome. Correct only the untouched automatic choice.
+    if (!fallbackPending || !rail.size) return;
+    fallbackPending = false;
+    const { first } = groupWaits(pendingRows, workspace, rail.keys());
+    if (first && !reply && !writing && doc.activeElement === title) expand(rows.get(key(first)));
+  }), signal);
+  panel.addEventListener('focusin', () => { fallbackPending = false; }, { signal });
+
+  function paintWaits(result, local, lane, updateWaitCount) {
+    const items = result.items.map(waitRow);
+    if (items.some(row => !row)) throw Error('Unknown waiting item.');
+    const rail = waitingRail();
+    const { groups, first } = groupWaits(items, workspace, rail.keys());
+    pendingRows = items;
+    count = result.total;
+    counts = new Map();
+    if (local) counts.set(workspace, 0);
+    let previous;
+    for (const [id, rows] of groups) {
+      let section = outcomes.get(id);
+      if (!section) {
+        section = group(waiting, rail.get(id) ?? id);
+        outcomes.set(id, section);
+        section.section.dataset.outcomeId = id;
+        section.count = element(section.heading, 'span', 'for-you-count');
+        if (previous) previous.after(section.section);
+        else waiting.prepend(section.section);
+      }
+      section.heading.firstChild.textContent = rail.get(id) ?? id;
+      previous = section.section;
+      reconcile(section.list, rows, lane);
+      counts.set(id, rows.length);
+    }
+    prune(items, entry => entry.line && (!local || entry.row.outcome === workspace));
+    for (const [id, section] of outcomes) {
+      if (!section.list.childElementCount) {
+        section.section.remove();
+        outcomes.delete(id);
+      }
+    }
+    alignRail(rail);
+    if (!loadedWaits && first) {
+      fallbackPending = !rail.size && !groups.has(workspace);
+      expand(rows.get(key(first)));
+      loadedWaits = true;
+    }
+    publish(updateWaitCount);
+  }
+
+  function paintBelow(lane) {
+    const visible = new Set([...pendingRows.map(row => row.id), ...schedule.map(row => row.message)]);
+    // A failed delivery read must never uncover an old hidden excerpt.
+    news = news.filter(row => !visible.has(row.id) && !seenDuringRead.has(key(row))).sort((a, b) => b.seq - a.seq);
     const paging = doc.activeElement === more;
+    const first = reconcile(arrivals.list, news, lane);
+    reconcile(upcoming.list, schedule, lane);
+    prune([...news, ...schedule], entry => !entry.line);
     updateGroups();
-    if (paging && (!replace && firstNew || more.hidden)) {
-      (firstNew?.querySelector('a[href], button:not([hidden], :disabled)') ?? dismiss).focus();
-    }
+    if (paging && (first || more.hidden)) (first?.querySelector('a, button') ?? dismiss).focus();
   }
 
-  let displayedWaitCount;
-
-  // A refresh replays the raw pages already fetched, including any that
-  // disappeared after filtering. A null cursor on either stream means done.
-  async function batch(page, start, depth) {
-    async function walk(name, args, cursor) {
-      const items = [];
-      let count;
-      if (start && cursor == null) return { items, next_cursor: null };
-      // A burst of arrivals can push the page just opened past its old
-      // boundary. Follow only this stream until the displayed rows have
-      // been rechecked. Never splice saved content into a fresh result.
-      const pending = new Set();
-      if (!start && scope === displayedScope) {
-        const sections = name === 'for_you' ? [asks, ready] : [arrivals];
-        for (const { list } of sections) {
-          for (const node of list.children) pending.add(node.dataset.message);
-        }
-      }
-      // Allow for known growth ahead of us, then stop after three
-      // unmatched extra pages. A withdrawn row may never recur. Don't
-      // commit a speculative page unless it reaches a previously seen row.
-      let accepted = 0, next = null, misses = 0, growth = 0;
-      for (let index = 0; index < depth || (pending.size && misses < 3); index++) {
-        const part = await page(name, { ...args, ...(cursor != null && { cursor }) });
-        const before = pending.size;
-        for (const item of part.items) pending.delete(item.wait?.message_id ?? item.message?.id);
-        items.push(...part.items);
-        count = part.count;
-        if (index === 0 && name === 'for_you' && count > displayedWaitCount) {
-          growth = count - displayedWaitCount;
-        }
-        cursor = part.next_cursor ?? null;
-        if (index < depth || pending.size < before) {
-          accepted = items.length;
-          next = cursor;
-          misses = 0;
-        } else if (!part.items.length || items.length > growth) misses++;
-        if (cursor == null) break;
-      }
-      items.length = accepted;
-      return { items, next_cursor: next, count };
-    }
-    const [waiting, news, schedule] = await Promise.all([
-      walk('for_you', waitArgs(), start?.wait),
-      walk('deliveries', { limit: limits }, start?.delivery),
-      !start ? page('coming_up', { scope: scope ? { kind: 'workspace', id: workspace } : 'reader', limit: limits }) : null,
-    ]);
-    const immediate = waiting.items.map(waitRow).filter(Boolean);
-    const pending = news.items.map(deliveryRow).filter(Boolean);
-    const timerIds = new Set((schedule?.items ?? []).map(item => item.target?.message_id));
-    const waits = new Set([...immediate.map(row => row.id), ...timerIds,
-      ...[...rows.values()].filter(entry => entry.node.matches('.for-you-ask,.for-you-ready')).map(entry => entry.node.dataset.message)]);
-    let fresh = pending.filter(row => !waits.has(row.id)).sort((a, b) => b.seq - a.seq);
-    if (scope) {
-      const local = new Set();
-      for (const id of new Set(fresh.map(row => row.topic))) {
-        try {
-          const { topic } = await page('topic', { topic_id: id });
-          if (topic?.id !== id || typeof topic.workspace_id !== 'string') throw Error('Couldn’t confirm this topic.');
-          if (topic.workspace_id === workspace) local.add(id);
-        } catch (error) {
-          if (error.details?.error?.code !== 'FORBIDDEN') throw error;
-        }
-      }
-      fresh = fresh.filter(row => local.has(row.topic));
-    }
-    const later = (schedule?.items ?? []).filter(item => item.topic_id && item.target).map(item => ({
-      kind: 'upcoming', id: JSON.stringify(item.target), message: item.target.message_id ?? item.target.root_id,
-      title: item.topic_title, topic: item.topic_id, words: item.what, when: item.next_ms,
-    }));
-    return { items: [...immediate, ...fresh, ...later], count: waiting.count,
-      next: { wait: waiting.next_cursor, delivery: news.next_cursor } };
-  }
-
-  // Don't advance either cursor until every read for this press succeeds.
-  // Count empty raw pages too, so a live replay covers the same window.
-  async function readWindow(page, start, depth) {
-    const result = await batch(page, start, depth);
-    while (depth < 3 &&
-        (result.next.wait != null || result.next.delivery != null) &&
-        !result.items.some(row => (!start || !rows.has(key(row))) && removed.get(key(row)) !== stamp(row))) {
-      const next = await batch(page, result.next, 1);
-      result.items.push(...next.items);
-      result.next = next.next;
-      depth++;
-    }
-    return { ...result, depth };
-  }
-
-  function paint(items, replace, lane) {
-    // Keep the visible focused row still, even if an earlier group
-    // didn't move. Fall back to the first visible row that survives.
+  function paint(task) {
+    const top = head.getBoundingClientRect().bottom, bottom = overlay.getBoundingClientRect().bottom;
+    const focused = doc.activeElement?.closest('.for-you-slot, article[data-message]');
     let anchor, before;
-    if (replace && (overlay.scrollTop > 0 || pages > 1 || panel.contains(doc.activeElement))) {
-      const top = head.getBoundingClientRect().bottom, bottom = overlay.getBoundingClientRect().bottom;
-      const focused = doc.activeElement?.closest('article[data-message]');
-      for (const row of items) {
-        const node = rows.get(key(row))?.node;
-        if (!node || (anchor && node !== focused)) continue;
+    if (overlay.scrollTop > 0 || pages > 1 || panel.contains(doc.activeElement)) {
+      for (const entry of rows.values()) {
+        const node = entry.slot;
+        if (anchor && node !== focused && entry.node !== focused) continue;
         const rect = node.getBoundingClientRect();
         if (rect.bottom > top && rect.top < bottom) {
-          anchor = key(row);
+          anchor = node;
           before = rect.top;
-          if (!focused || node === focused) break;
+          if (!focused || node === focused || entry.node === focused) break;
         }
       }
     }
-    details.hold(() => reconcile(items, replace, lane));
-    const after = anchor && rows.get(anchor);
-    if (after) overlay.scrollTop += after.node.getBoundingClientRect().top - before;
-    notice.textContent = rows.size || !more.hidden ? '' : 'You’re caught up.';
+    details.hold(task);
+    if (anchor?.isConnected) overlay.scrollTop += anchor.getBoundingClientRect().top - before;
   }
 
-  async function load(replace, quiet = false) {
-    if (quiet && reading) {
+  async function readNews(page, replace) {
+    // Retry an older page from fresh cursors. A burst of new arrivals
+    // may have displaced a displayed row past the previous boundary.
+    const replay = replace || pageFailed;
+    const pending = new Set(replay ? news.map(row => row.id) : []);
+    const items = [];
+    let next = replay ? null : cursor, accepted = 0, misses = 0, resume = next;
+    if (replay) {
+      for (let i = 0; i < pages || pending.size && misses < 3; i++) {
+        const part = await page('deliveries', { limit: limits, ...(next != null && { cursor: next }) });
+        const before = pending.size;
+        for (const item of part.items) pending.delete(item.message?.id);
+        items.push(...part.items);
+        next = part.next_cursor ?? null;
+        if (i < pages || pending.size < before) {
+          accepted = items.length;
+          resume = next;
+          misses = 0;
+        } else misses++;
+        if (next == null) break;
+      }
+      items.length = accepted;
+      next = resume;
+    }
+    const found = new Map(replay ? [] : news.map(row => [key(row), row]));
+    const add = item => {
+      const row = deliveryRow(item);
+      if (row) found.set(key(row), row);
+    };
+    items.forEach(add);
+    // An older page can contain only duplicates or withdrawn messages.
+    // Bound the work for a press, and replay the same depth next time.
+    let depth = 0;
+    if (!replace) {
+      const hidden = new Set([...pendingRows.map(row => row.id), ...schedule.map(row => row.message)]);
+      while (next != null && depth < 3) {
+        const part = await page('deliveries', { limit: limits, cursor: next });
+        depth++;
+        part.items.forEach(add);
+        next = part.next_cursor ?? null;
+        if ([...found].some(([id, row]) => !rows.has(id) && !hidden.has(row.id))) break;
+      }
+    }
+    return { items: [...found.values()], next, depth };
+  }
+
+  async function load(replace, { quiet = false, supersede = false } = {}) {
+    if (quiet && reading && !supersede) {
       refreshPending = true;
       return;
     }
-    // A second press must not cancel paging or interrupt a permission check.
     if (!replace && (more.hidden || more.hasAttribute('aria-disabled'))) return;
     more.setAttribute('aria-disabled', 'true');
-    let rechecking = replace || pageFailed;
-    if (rechecking) details.pause();
+    if (replace || pageFailed) details.pause();
+    seenDuringRead.clear();
     refreshPending = false;
-    removedDuringRead.clear();
-    const updateWaitCount = panelRead();
     reading?.abort();
     const request = reading = new AbortController();
     const requestSignal = AbortSignal.any([signal, request.signal]);
@@ -576,68 +741,69 @@ export async function openForYou({ parent, opener, session, workspace, visit, na
     panel.setAttribute('aria-busy', 'true');
     if (!replace) more.textContent = 'Loading…';
     else if (!quiet) notice.textContent = 'Loading…';
-    if (!quiet) retry.hidden = true;
-    try {
-      // Retry from fresh cursors. A stale page may have lost permission
-      // to display one of the existing rows while the request was out.
-      if (rechecking) {
-        const result = await readWindow(page, null, pages);
+    if (replace && !quiet) retry.hidden = true;
+
+    async function waits() {
+      if (!replace) return;
+      if (!loadedWaits && workspace) {
+        // A failed local read must not hide the results of a successful global walk.
+        const publishLocal = panelRead();
+        const local = await waitPages(page, workspace).catch(() => null);
         requestSignal.throwIfAborted();
-        displayedWaitCount = result.count;
-        if (!scope) updateWaitCount(result.count);
-        cursors = result.next;
-        pages = result.depth;
-        displayedScope = scope;
-        all.setAttribute('aria-pressed', String(!scope));
-        here.setAttribute('aria-pressed', String(scope));
-        retry.hidden = true;
-        paint(result.items, true, lane);
-        rechecking = false;
+        if (local) {
+          const complete = local.total === local.items.length;
+          paint(() => paintWaits(local, !complete, lane, publishLocal));
+          if (complete) return;
+        }
       }
-      if (!replace && !more.hidden) {
-        const result = await readWindow(page, cursors, 1);
-        requestSignal.throwIfAborted();
-        cursors = result.next;
-        pages += result.depth;
-        paint(result.items, false, lane);
+      const publishAll = panelRead();
+      const full = await waitPages(page);
+      requestSignal.throwIfAborted();
+      paint(() => paintWaits(full, false, lane, publishAll));
+    }
+
+    try {
+      const [waitingResult, deliveries, timers] = await Promise.allSettled([
+        waits(), readNews(page, replace),
+        replace ? page('coming_up', { scope: 'reader', limit: limits }) : null,
+      ]);
+      requestSignal.throwIfAborted();
+      if (timers.value) schedule = timers.value.items.filter(item => item.topic_id && item.target).map(item => ({
+        kind: 'upcoming', id: JSON.stringify(item.target), message: item.target.message_id ?? item.target.root_id,
+        title: item.topic_title, topic: item.topic_id, words: item.what, when: item.next_ms,
+      }));
+      if (deliveries.value) {
+        news = deliveries.value.items;
+        cursor = deliveries.value.next;
+        pages += deliveries.value.depth;
+      }
+      paint(() => paintBelow(lane));
+      if ([waitingResult, deliveries, timers].some(value => value.status === 'rejected'))
+        throw Error('Incomplete For you read.');
+      if (replace) {
+        retry.hidden = true;
+        notice.textContent = '';
       }
       if (!replace || more.hidden) pageFailed = false;
     } catch {
       if (!requestSignal.aborted) {
-        if (rechecking) details.invalidate();
-        if (!replace) pageFailed = true;
-        else if (!quiet) {
+        if (replace || pageFailed) details.invalidate();
+        if (replace) {
           notice.textContent = 'Couldn’t refresh For you.';
           retry.hidden = false;
-        }
+        } else pageFailed = true;
       }
     } finally {
       if (reading === request) {
         const replay = refreshPending && !requestSignal.aborted;
         reading = null;
-        // A failed page can leave its siblings in busy backoff.
         request.abort();
-        more.textContent = pageFailed ? 'Couldn’t load more. Try again' : 'Show more';
+        more.textContent = pageFailed ? 'Couldn’t load older messages. Retry' : 'Show older messages';
         more.removeAttribute('aria-disabled');
         panel.removeAttribute('aria-busy');
-        if (replay) void load(true, true);
+        if (replay) void load(true, { quiet: true });
       }
     }
-  }
-
-  async function select(local) {
-    if (scope === local || busy || writing || closing || [...rows.values()].some(working)) return;
-    if (reply) {
-      if (!await reply.keep()) return;
-      reply.retire();
-    }
-    scope = local;
-    pageFailed = false;
-    cursors = null;
-    pages = 1;
-    updateGroups();
-    overlay.scrollTop = 0;
-    await load(true);
   }
 
   const outside = event => {
@@ -645,8 +811,30 @@ export async function openForYou({ parent, opener, session, workspace, visit, na
     const { left, right, top, bottom } = overlay.getBoundingClientRect();
     return event.clientX < left || event.clientX >= right || event.clientY < top || event.clientY >= bottom;
   };
+  // A refresh arriving between pointerdown and click must leave the
+  // pressed control mounted through the browser's activation event.
+  const lift = () => {
+    const slot = pressedSlot;
+    if (!slot) return;
+    setTimeout(() => {
+      if (slot === pressedSlot) pressedSlot = null;
+      if (!pressedSlot && placeOnLift) {
+        placeOnLift();
+        placeOnLift = null;
+      }
+      if (!recheckOnLift || pressedSlot || signal.aborted || !overlay.open) return;
+      recheckOnLift = false;
+      void load(true, { quiet: true });
+    }, 0);
+  };
+  doc.addEventListener('pointerup', lift, { signal });
+  doc.addEventListener('pointercancel', lift, { signal });
   let pointerBeganOutside = false;
-  overlay.addEventListener('pointerdown', event => { pointerBeganOutside = outside(event); }, { signal });
+  overlay.addEventListener('pointerdown', event => {
+    fallbackPending = false;
+    pressedSlot = event.target.closest('.for-you-slot');
+    pointerBeganOutside = outside(event);
+  }, { signal });
   overlay.addEventListener('click', event => {
     if (pointerBeganOutside && outside(event)) void close();
     pointerBeganOutside = false;
@@ -661,16 +849,13 @@ export async function openForYou({ parent, opener, session, workspace, visit, na
   overlay.showModal();
   title.focus({ preventScroll: true });
   updateGroups();
-  if (workspace) void read('workspace', { workspace_id: workspace }).then(({ workspace: value }) => {
-    if (value?.id === workspace && value.title) here.textContent = value.title;
-  }).catch(() => {});
   void load(true);
   return {
     keep: () => !signal.aborted && reply ? reply.keep() : Promise.resolve(true),
     refresh: () => {
       if (!overlay.open || signal.aborted) return false;
-      void load(true, true);
-      return !scope;
+      void load(true, { quiet: true });
+      return true;
     },
     conceal: () => {
       if (!overlay.open || signal.aborted) return;

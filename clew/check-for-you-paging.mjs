@@ -31,10 +31,9 @@ async function check(browser, width, { origin, instance, ask }) {
   const press = button => phone ? button.tap() : button.click();
   const overlay = page.locator('#for-you-dialog');
   const rows = overlay.locator('.for-you-new-row');
-  const more = overlay.locator('.for-you-content > button').first();
+  const more = overlay.locator('.for-you-content > button').last();
   const idle = () => overlay.locator('.for-you-content:not([aria-busy])').waitFor();
   const focus = node => node.evaluate(el => el === document.activeElement);
-  const scope = overlay.locator('.for-you-scope button').last();
   const picture = async state => {
     if (CLEW_PICTURES) await page.screenshot({ path: join(CLEW_PICTURES, [engine, width, state].join('-') + '.png') });
   };
@@ -95,7 +94,7 @@ async function check(browser, width, { origin, instance, ask }) {
         if (failure && offset === 40) value = { error: { code: 'STALE_CURSOR' } };
         else if (empty && offset >= 20 && offset < 80) {
           const other = { ...deliveries[20], topic: { id: 'elsewhere', title: 'Another outcome' },
-            message: { ...deliveries[20].message, topic_id: 'elsewhere' } };
+            message: { ...deliveries[20].message, topic_id: 'elsewhere', withheld: true } };
           value = { items: [deliveries[0], other], next_cursor: String(offset + 20) };
         } else {
           const from = empty && offset === 80 ? 20 : offset;
@@ -113,7 +112,9 @@ async function check(browser, width, { origin, instance, ask }) {
       if (!page.isClosed()) await route.fulfill({ json: { instance_id: instance, ...value } });
     });
     await page.goto(origin + '/clew/?topic=orchard&message=' + ask);
-    await page.waitForFunction(() => typeof window.changeCount === 'function');
+    await page.locator('#reply[data-journal=ready]').waitFor({ state: 'attached' });
+    for (let i = 0; i < 100 && !await page.evaluate(() => !!window.changeCount); i++) await wait(50);
+    assert(await page.evaluate(() => !!window.changeCount));
     const trigger = page.locator('#for-you');
     await trigger.waitFor();
     panel = true;
@@ -122,20 +123,20 @@ async function check(browser, width, { origin, instance, ask }) {
         sent_ms: 1700000000000 - n * 60000, text: 'Water plot ' + n + '?', revision: 1,
         can_choose: true, options: ['Yes', 'No'] } });
     const asks = overlay.locator('article.for-you-ask');
-    // At the title, allow the newest Ask to appear at the top.
+    // At the title, leave the scroll position alone as a new Ask arrives.
     questions = Array.from({ length: 6 }, (_, n) => question(n + 1));
     await press(trigger);
-    await asks.nth(5).waitFor();
+    await asks.nth(5).waitFor({ state: 'attached' });
     await idle();
     const title = overlay.locator('#for-you-title');
     assert(await focus(title));
     questions.unshift(question(0));
     await page.evaluate(() => window.changeCount());
-    await overlay.locator('[data-message="ask-0"]').waitFor();
+    await overlay.locator('[data-message="ask-0"]').waitFor({ state: 'attached' });
     await idle();
     assert(await focus(title));
     assert.equal(await overlay.evaluate(el => el.scrollTop), 0);
-    assert.equal(await asks.first().getAttribute('data-message'), 'ask-0');
+    assert.equal(await asks.last().getAttribute('data-message'), 'ask-0');
     await press(overlay.locator('.for-you-close'));
 
     // Keep the focused delivery still even when an unchanged Ask is
@@ -161,21 +162,17 @@ async function check(browser, width, { origin, instance, ask }) {
     await press(overlay.locator('.for-you-close'));
     mixedStart = undefined;
 
-    // A live arrival can displace the focused last Ask even before the
-    // first press of Show more. Cover both sides of that boundary.
-    for (const local of [false, true]) for (const depth of [1, 2]) {
+    // Preserve the oldest Ask across a page boundary, both as an
+    // expanded card and as a focused compact line.
+    for (const compact of [false, true]) for (const depth of [1, 2]) {
       const last = 6 * depth;
       questions = Array.from({ length: last }, (_, n) => question(n + 1));
       await press(trigger);
-      await asks.nth(5).waitFor();
+      await asks.nth(5).waitFor({ state: 'attached' });
       await idle();
-      if (local) {
-        await press(scope);
-        await idle();
-        assert.equal(await scope.getAttribute('aria-pressed'), 'true');
-      }
-      if (depth === 2) await press(more);
-      const link = overlay.locator('[data-message="ask-' + last + '"] a').first();
+      if (compact) await press(asks.nth(1).locator('..').locator('.for-you-line-button'));
+      const link = compact ? asks.first().locator('..').locator('.for-you-line-button') :
+        overlay.locator('[data-message="ask-' + last + '"] a').first();
       await link.waitFor();
       await idle();
       await link.focus();
@@ -183,7 +180,7 @@ async function check(browser, width, { origin, instance, ask }) {
       askReads.length = 0;
       questions.unshift(question(0));
       await page.evaluate(() => window.changeCount());
-      await overlay.locator('[data-message="ask-0"]').waitFor();
+      await overlay.locator('[data-message="ask-0"]').waitFor({ state: 'attached' });
       await idle();
       assert.equal(await link.count(), 1, 'Live refresh dropped the focused last Ask');
       assert(await focus(link), 'Live refresh moved focus off the last Ask');
@@ -192,13 +189,12 @@ async function check(browser, width, { origin, instance, ask }) {
       assert.deepEqual(askReads, depth === 1 ? [0, 6] : [0, 6, 12]);
       assert.equal(await asks.count(), last + 1);
       assert(await more.isHidden());
-      console.log(JSON.stringify({ engine, width, local, depth, focused: 'ask-' + last, shift, askReads }));
+      console.log(JSON.stringify({ engine, width, compact, depth, focused: 'ask-' + last, shift, askReads }));
       await press(overlay.locator('.for-you-close'));
     }
     questions = undefined;
-    for (const local of [false, true]) {
-      if (!local) await press(trigger);
-      else await press(scope);
+    for (const moved of [false, true]) {
+      await press(trigger);
       await rows.nth(19).waitFor();
       await idle();
       requests.length = 0;
@@ -214,19 +210,19 @@ async function check(browser, width, { origin, instance, ask }) {
         }, 500);
       });
       const loading = await more.innerText();
-      if (!local) await picture('loading');
-      if (local) await scope.focus();
+      if (!moved) await picture('loading');
+      if (moved) await title.focus();
       await wait(1650);
-      assert.deepEqual(requests, [20], 'A live update interrupted Show more');
+      assert.deepEqual(requests, [20], 'A live update interrupted Show older messages');
       assert.equal(loading, 'Loading…');
       assert(await more.isDisabled());
       assert.equal(await overlay.locator('.for-you-content > [role=status]').innerText(), '');
       await more.evaluate(button => button.click());
       await rows.nth(39).waitFor();
       const first = rows.nth(20).locator('a').first();
-      if (local) assert(await focus(scope));
+      if (moved) assert(await focus(title));
       else if (!phone) assert(await focus(first));
-      assert.equal(await more.innerText(), 'Show more');
+      assert.equal(await more.innerText(), 'Show older messages');
       const before = await rows.nth(20).boundingBox();
       const originalHeight = (await rows.first().boundingBox()).height;
       await idle();
@@ -239,22 +235,21 @@ async function check(browser, width, { origin, instance, ask }) {
       failure = true;
       await press(more);
       await idle();
-      assert.equal(await more.innerText(), 'Couldn’t load more. Try again');
+      assert.equal(await more.innerText(), 'Couldn’t load older messages. Retry');
       assert.equal(await rows.count(), 40);
-      if (!local) await picture('failed');
+      if (!moved) await picture('failed');
       failure = false;
       await press(more);
       await rows.nth(59).waitFor();
       await idle();
       assert.equal(await rows.count(), 60);
       assert(await more.isHidden());
-      console.log(JSON.stringify({ engine, width, local, phone, requests, count: 60 }));
+      console.log(JSON.stringify({ engine, width, moved, phone, requests, count: 60 }));
+      await press(overlay.locator('.for-you-close'));
     }
-    await press(overlay.locator('.for-you-close'));
     empty = true;
     await press(trigger);
     await rows.nth(19).waitFor();
-    await press(scope);
     await idle();
     requests.length = 0;
     await press(more);
@@ -269,19 +264,19 @@ async function check(browser, width, { origin, instance, ask }) {
     // refresh must confirm the displaced page and leave its first link focused.
     await press(overlay.locator('.for-you-close'));
     questions = Array.from({ length: 12 }, (_, n) => question(n + 1));
-    const seventh = overlay.locator('[data-message="ask-7"] a').first();
+    const seventh = overlay.locator('[data-message="ask-7"]').locator('..').locator('.for-you-line-button');
     await press(trigger);
-    await asks.nth(5).waitFor();
+    await asks.nth(5).waitFor({ state: 'attached' });
     await idle();
     const gate = () => ({ started: Promise.withResolvers(), release: Promise.withResolvers() });
+    await seventh.focus();
     heldPage = gate();
-    heldRefresh = gate();
     const started = gate => Promise.race([gate.started.promise,
       wait(5000, null, { ref: false }).then(() => { throw Error('Expected a panel read'); })]);
     try {
-      await more.focus();
-      await page.keyboard.press('Enter');
+      await page.evaluate(() => window.changeCount());
       await started(heldPage);
+      heldRefresh = gate();
       questions.unshift(...Array.from({ length: 6 }, (_, n) => question(n - 5)));
       await page.evaluate(() => window.changeCount());
       heldPage.release.resolve();
@@ -292,7 +287,7 @@ async function check(browser, width, { origin, instance, ask }) {
       await idle();
       assert.equal(await asks.count(), 18, 'A refresh dropped the just-opened page');
       assert.deepEqual(await asks.evaluateAll(nodes => nodes.map(node => node.dataset.message)),
-        questions.map(item => item.wait.message_id));
+        questions.map(item => item.wait.message_id).reverse());
       assert(await focus(seventh));
       assert(Math.abs((await seventh.boundingBox()).y - top) <= 1, 'Newer Asks moved the focused link');
       assert(await more.isHidden());
@@ -309,40 +304,34 @@ async function check(browser, width, { origin, instance, ask }) {
       await asks.nth(52).waitFor({ state: 'attached' });
       await idle();
       assert.deepEqual(await asks.evaluateAll(nodes => nodes.map(node => node.dataset.message)),
-        questions.map(item => item.wait.message_id));
+        questions.map(item => item.wait.message_id).reverse());
       assert(await focus(seventh));
       console.log(JSON.stringify({ engine, width, inserted: [6, 36], removed: 1, focused: 'ask-7' }));
     } finally {
       heldPage.release.resolve();
-      heldRefresh.release.resolve();
+      heldRefresh?.release.resolve();
     }
-    // Withdrawals can mask a burst. Stop after three unmatched pages,
-    // discard unverified rows and let the reader page forward again.
+    // Thirty withdrawals mask a burst of 31. A new walk now covers
+    // the entire set without requiring any further reader presses.
     await press(overlay.locator('.for-you-close'));
     questions = Array.from({ length: 42 }, (_, n) => question(n + 1));
-    askReads.length = 0;
     await press(trigger);
-    await asks.nth(5).waitFor();
+    await asks.nth(41).waitFor({ state: 'attached' });
     await idle();
+    askReads.length = 0;
     heldPage = gate();
     try {
-      await more.focus();
-      await page.keyboard.press('Enter');
+      await page.evaluate(() => window.changeCount());
       await started(heldPage);
       questions.splice(12);
       questions.unshift(...Array.from({ length: 31 }, (_, n) => question(n - 30)));
       await page.evaluate(() => window.changeCount());
     } finally { heldPage.release.resolve(); }
+    await asks.nth(42).waitFor({ state: 'attached' });
     await idle();
-    assert.deepEqual(askReads, [0, 6, 0, 6, 12, 18, 24]);
-    const identifiers = () => asks.evaluateAll(nodes => nodes.map(node => node.dataset.message));
-    assert.deepEqual(await identifiers(), questions.slice(0, 12).map(item => item.wait.message_id));
-    for (let offset = 12; offset < questions.length; offset += 6) {
-      await more.focus();
-      await page.keyboard.press('Enter');
-      await idle();
-    }
-    assert.deepEqual(await identifiers(), questions.map(item => item.wait.message_id));
+    assert.deepEqual(askReads.slice(-8), [0, 6, 12, 18, 24, 30, 36, 42]);
+    assert.deepEqual(await asks.evaluateAll(nodes => nodes.map(node => node.dataset.message)),
+      questions.map(item => item.wait.message_id).reverse());
     assert(await more.isHidden());
     console.log(JSON.stringify({ engine, width, withdrawn: 30, inserted: 31, recovered: 43, askReads }));
     assert.deepEqual(errors, []);

@@ -3416,6 +3416,7 @@ function mountOutcomes({ api, bootstrap, live }, signal, choose, moved, expired)
   const retry = get$2('retry-outcomes'), name = get$2('outcome-name');
   const buttons = new Map();
   const limit = Math.min(50, bootstrap.limits.page_max);
+  let panelCounts, railChanged, countVersion = 0;
   let rows, selected, stamp, controller, version = 0;
   let needList = false, needCounts = false, needPeople = false, members;
   const begin = () => {
@@ -3441,7 +3442,8 @@ function mountOutcomes({ api, bootstrap, live }, signal, choose, moved, expired)
         button.append(document.createElement('span'), document.createElement('small'));
         buttons.set(row.id, button);
       }
-      const number = waiting$1(row);
+      // A complete snapshot also covers outcomes whose names arrived late.
+      const number = panelCounts?.counts.get(row.id) ?? (panelCounts?.complete ? 0 : waiting$1(row));
       text$4(button.firstChild, initials$1(row.title));
       text$4(button.lastChild, number > 0 ? String(number) : '');
       button.title = row.title;
@@ -3488,7 +3490,7 @@ function mountOutcomes({ api, bootstrap, live }, signal, choose, moved, expired)
     if (focused?.dataset.person) entries.find(link => link.dataset.person === focused.dataset.person)?.focus({ preventScroll: true });
   }
   const load = reloader(async () => {
-    const current = version;
+    const current = version, prior = countVersion;
     const full = !rows || needList;
     const badges = needCounts;
     needList = needCounts = false;
@@ -3511,9 +3513,11 @@ function mountOutcomes({ api, bootstrap, live }, signal, choose, moved, expired)
           cursor = next;
         } while (cursor);
         if (current !== version) return;
+        if (prior === countVersion) panelCounts = null;
         rows = arrangeItems(items, order);
         stamp = observed;
         paint();
+        railChanged?.();
       } else if (badges) {
         const updates = new Map();
         for (let i = 0; i < rows.length; i += limit) {
@@ -3525,6 +3529,7 @@ function mountOutcomes({ api, bootstrap, live }, signal, choose, moved, expired)
         }
         if (current !== version) return;
         // Following again removes the field from the next counts response.
+        if (prior === countVersion) panelCounts = null;
         rows = rows.map(({ uncovered_waiting, ...row }) => ({ ...row, ...updates.get(row.id) }));
         paint();
       }
@@ -3564,6 +3569,7 @@ function mountOutcomes({ api, bootstrap, live }, signal, choose, moved, expired)
   }, { signal });
   retry.addEventListener('click', load, { signal });
   function clear() {
+    panelCounts = null;
     version++;
     controller?.abort();
     controller = rows = members = selected = stamp = null;
@@ -3576,6 +3582,22 @@ function mountOutcomes({ api, bootstrap, live }, signal, choose, moved, expired)
   signal.addEventListener('abort', clear, { once: true });
   return {
     clear, select,
+    waitingRail(changed, lifetime) {
+      if (changed) {
+        railChanged = changed;
+        lifetime.addEventListener('abort', () => {
+          if (railChanged === changed) railChanged = null;
+        }, { once: true });
+      }
+      return new Map(rows?.map(row => [row.id, row.title]));
+    },
+    showWaits(counts, complete) {
+      // An older directory read can still provide names and order, but
+      // must not put back a badge the reader just cleared in For you.
+      countVersion++;
+      panelCounts = { counts, complete };
+      paint();
+    },
     async first() { await load(); return rows?.[0]; },
     async lookup(id, fromFirst) {
       if (!rows || needList) await load();
@@ -4593,6 +4615,7 @@ function mountOutline(session, signal, openTopic, expired, listFailed) {
   more.addEventListener('click', () => loadMore(more), { signal });
   return {
     get workspace() { return list.id; },
+    waitingRail: directory.waitingRail, showWaits: directory.showWaits,
     summaryCounts(id, collect) {
       summary = collect ? { id, collect } : null;
       paintCounts();
@@ -22089,6 +22112,7 @@ async function openForYou() {
     forYou = await module.openForYou({
       parent: page, opener: forYouButton, session, workspace: forYouWorkspace, visit: signal,
       navigate: href => navigate(new URL(href, location.href).href), replyTo: writeForYouReply,
+      waitingRail: outline.waitingRail, showWaits: outline.showWaits,
       usable: () => !session.api.peopleChecking && !page.hidden,
       panelRead: waiting.panelRead, answered: answeredForYou, loaded: id => forYouMessages?.get(id),
       snoozed: () => readWaitingCount('foreground'),
@@ -22808,4 +22832,4 @@ else connect({ timing: cold, token: document.querySelector('meta[name="aim-next-
   navigate(undefined, { transfer: session.windowView?.ticket });
 }).catch(expired);
 
-export { threadId as $, pinUpdateButton as A, glyph as B, tableSourceSpan as C, drawnText as D, drawnRevision as E, passageSpans as F, drawnDisplayRules as G, rangeOf as H, listItemSourceSpan as I, sourcePosition as J, copyDrawnPassage as K, attemptOf as L, mayReact as M, reactionChips as N, label as O, rails as P, reactionsOf as Q, thumbed as R, orderOf as S, arrangeItems as T, moved as U, toSave as V, same$1 as W, rememberReturn as X, openWindow as Y, pendingReturn as Z, hasMessageActions as _, askWords as a, pagedThreads as a0, readFailure as a1, menuRouteHash as a2, dossierMenuRoute as a3, dayStart as a4, nextDayStart as a5, spokenTime as a6, imageTypes as a7, fileAttachmentType as a8, fileDigest as a9, paintEdges as aA, inheritSourceSpan as aB, markSourceDecoration as aC, caretPosition as aD, rejectedPaste as aE, WRITING_FIELDS as aF, RecoveryJournal as aG, imageBarrier as aH, editorKey as aI, restoreEditor as aJ, Editor as aK, EditorSession as aL, Uploads as aM, WaitingWrites as aN, isBusy as aO, SharedReadTiming as aP, unconfirmed as aQ, timingCall as aR, pngPicture as aS, shownSize as aT, fileSize as aU, fileGlyph as aV, afterPaint as aW, RuntimeAuthority as aX, actorId as aY, nameForId as aZ, shownTime as aa, writtenLink as ab, actorName as ac, mountMentions as ad, messagePreview as ae, watchDays as af, initials as ag, faceTone as ah, actorChoice as ai, drawWords as aj, quoteText as ak, mountReply as al, fenceOpen as am, fenceEnd as an, opaquePersonId as ao, paintActorChoice as ap, appendOutside as aq, markSeatEnded as ar, sourceSpan as as, atomicLinkSpan as at, inlineSpanAt as au, listIndentColumns as av, hasBlockMarker as aw, parseBlocks as ax, caretRangeOf as ay, cells as az, mountAsk as b, listLineParts as c, checkedView as d, editMark as e, formatWords as f, routeHref as g, linkNode as h, inlineWords as i, literalTextAt as j, mayAskForUpdate as k, laterMenu as l, messageDetails as m, editCaption as n, markTableCells as o, handOffLinks as p, quoteLinePrefix as q, reloader as r, formatNodes as s, timeNode as t, literalHTMLNodes as u, sliceFormattedText as v, pinKey as w, syncPins as x, pinAttempt as y, pinHeading as z };
+export { threadId as $, pinUpdateButton as A, glyph as B, tableSourceSpan as C, drawnText as D, drawnRevision as E, passageSpans as F, drawnDisplayRules as G, rangeOf as H, listItemSourceSpan as I, sourcePosition as J, copyDrawnPassage as K, attemptOf as L, mayReact as M, reactionChips as N, label as O, rails as P, reactionsOf as Q, thumbed as R, orderOf as S, arrangeItems as T, moved as U, toSave as V, same$1 as W, rememberReturn as X, openWindow as Y, pendingReturn as Z, hasMessageActions as _, askWords as a, pagedThreads as a0, readFailure as a1, menuRouteHash as a2, dossierMenuRoute as a3, dayStart as a4, nextDayStart as a5, spokenTime as a6, imageTypes as a7, fileAttachmentType as a8, fileDigest as a9, paintEdges as aA, inheritSourceSpan as aB, markSourceDecoration as aC, caretPosition as aD, rejectedPaste as aE, WRITING_FIELDS as aF, RecoveryJournal as aG, imageBarrier as aH, editorKey as aI, restoreEditor as aJ, Editor as aK, EditorSession as aL, Uploads as aM, WaitingWrites as aN, isBusy as aO, SharedReadTiming as aP, unconfirmed as aQ, timingCall as aR, pngPicture as aS, shownSize as aT, fileSize as aU, fileGlyph as aV, afterPaint as aW, RuntimeAuthority as aX, actorId as aY, nameForId as aZ, shownTime as aa, writtenLink as ab, actorName as ac, mountMentions as ad, messagePreview as ae, watchDays as af, initials as ag, faceTone as ah, actorChoice as ai, drawWords as aj, quoteText as ak, mountReply as al, fenceOpen as am, fenceEnd as an, opaquePersonId as ao, paintActorChoice as ap, appendOutside as aq, markSeatEnded as ar, sourceSpan as as, atomicLinkSpan as at, inlineSpanAt as au, listIndentColumns as av, hasBlockMarker as aw, parseBlocks as ax, caretRangeOf as ay, cells as az, mountAsk as b, laterMenu as c, checkedView as d, editMark as e, formatWords as f, routeHref as g, linkNode as h, inlineWords as i, literalTextAt as j, mayAskForUpdate as k, listLineParts as l, messageDetails as m, editCaption as n, markTableCells as o, handOffLinks as p, quoteLinePrefix as q, reloader as r, formatNodes as s, timeNode as t, literalHTMLNodes as u, sliceFormattedText as v, pinKey as w, syncPins as x, pinAttempt as y, pinHeading as z };
