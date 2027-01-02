@@ -184,9 +184,8 @@ if (attempt / 'viewport.exit').exists():
     try:
         viewport = require_receipt(attempt, spec['source'], spec['tree'])
         phone = len(viewport['checks']['phone-pan']['surfaces'])
-        desktop = len(viewport['checks']['window-fit']['surfaces'])
-        line += (' Viewport checks passed on %d phone surfaces and %d desktop window cases in %.2f seconds.'
-                 % (phone, desktop, viewport['seconds']))
+        line += (' Viewport checks passed on %d original phone surfaces and the Clew topic and thread'
+                 ' at 390 and 1280 px in %.2f seconds.' % (phone, viewport['seconds']))
     except (KeyError, TypeError, ValueError) as error:
         refuse(str(error))
 lines = dossier.read_text().split('\n')

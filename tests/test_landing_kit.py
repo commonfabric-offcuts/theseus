@@ -42,10 +42,18 @@ class ViewportReceipts(unittest.TestCase):
                 {'name': name, 'passed': True, 'unguarded': {'guard': False}}
                 for name in sorted(viewport_checks.PHONE_SURFACES)
             ]}
-            desktop = [
-                {'kind': kind, 'target': width, 'theme': 'light', 'passed': True}
-                for kind in ('cover', 'message') for width in (288, 400, 900)
-            ]
+            self.assertTrue({'Notebook', 'Pipeline & pages', 'Health', 'Team page'} <= viewport_checks.PHONE_SURFACES)
+            self.assertFalse({'Today', 'feed', 'dossier cover'} & viewport_checks.PHONE_SURFACES)
+            clew = {'fixtureExit': {'code': 0}, 'results': []}
+            for engine, width in [('webkit', 390), ('chromium', 1280)]:
+                for screen, names in [('topic', ['row']), ('thread', ['card', 'reply', 'field'])]:
+                    boxes = {}
+                    for name in names:
+                        top = 100 if name in ('reply', 'field') else 50
+                        boxes[name] = dict(left=10, right=width - 10, top=top, bottom=top + 50, overflow=0)
+                    clew['results'].append(dict(engine=engine, width=width, screen=screen, boxes=boxes,
+                                                innerHeight=844 if width == 390 else 800,
+                                                documentWidth=width, innerWidth=width, visualWidth=width, scale=1))
             receipt = {'source': CARRY, 'tree': BASE, 'passed': True, 'checks': {}}
 
             def record(name, result, surfaces):
@@ -61,10 +69,39 @@ class ViewportReceipts(unittest.TestCase):
             record('phone-pan', phone, [row['name'] for row in phone['results']])
             with self.assertRaisesRegex(ValueError, 'both native checks are required'):
                 viewport_checks.require_receipt(attempt, CARRY, BASE)
-            record('window-fit', desktop, viewport_checks.window_surfaces(desktop))
+            surfaces = viewport_checks.clew_surfaces(clew)
+            record('clew', clew, surfaces)
             self.assertEqual(viewport_checks.require_receipt(attempt, CARRY, BASE), receipt)
             with self.assertRaisesRegex(ValueError, 'does not name this exact carry'):
                 viewport_checks.require_receipt(attempt, CARRY, A)
+            for row in clew['results']:
+                for key, bad in [('documentWidth', row['width'] + 5), ('scale', 0.9), ('boxes', {}),
+                                 ('visualWidth', row['width'] - 4), ('engine', 'wrong')]:
+                    with self.subTest(screen=row['screen'], width=row['width'], key=key), patch.dict(row, {key: bad}):
+                        record('clew', clew, surfaces)
+                        with self.assertRaisesRegex(ValueError, 'Clew'):
+                            viewport_checks.require_receipt(attempt, CARRY, BASE)
+                if row['screen'] == 'thread':
+                    with patch.dict(row['boxes']['card'], bottom=125):
+                        record('clew', clew, surfaces)
+                        with self.assertRaisesRegex(ValueError, 'overlap'):
+                            viewport_checks.require_receipt(attempt, CARRY, BASE)
+                    with patch.dict(row['boxes']['field'], left=5):
+                        record('clew', clew, surfaces)
+                        with self.assertRaisesRegex(ValueError, 'outside the reply box'):
+                            viewport_checks.require_receipt(attempt, CARRY, BASE)
+                for name, box in row['boxes'].items():
+                    for bad in [dict(right=row['width'] + 3), dict(left=-2), dict(bottom=0),
+                                dict(bottom=900), dict(overflow=8)]:
+                        with self.subTest(name=name, bad=bad), patch.dict(box, bad):
+                            record('clew', clew, surfaces)
+                            with self.assertRaisesRegex(ValueError, 'Clew'):
+                                viewport_checks.require_receipt(attempt, CARRY, BASE)
+            for rows in (clew['results'][:-1], clew['results'] + clew['results'][:1]):
+                record('clew', dict(clew, results=rows), surfaces)
+                with self.assertRaisesRegex(ValueError, 'Clew'):
+                    viewport_checks.require_receipt(attempt, CARRY, BASE)
+            record('clew', clew, surfaces)
             phone['results'].pop()
             record('phone-pan', phone, [row['name'] for row in phone['results']])
             with self.assertRaisesRegex(ValueError, 'every required surface with the guard off'):

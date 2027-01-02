@@ -25,14 +25,18 @@
    landing lock and waits for existing test runs to end. It checks the
    inputs, checks the whole Node comparison with live, and runs the required
    viewport checks on the exact clean carry before the final preflight. The
-   viewport phase runs the complete 390 × 844 WebKit phone-pan check with
-   the guard disabled for measurement and the desktop Chrome for Testing
-   window-fit check. The attempt keeps both native reports and logs, the
+   viewport phase opens a Clew topic and follows a row into a thread in
+   WebKit at 390 × 844 and Chrome for Testing at 1280 × 800. It measures
+   the page, topic row, message card, reply box and text field. The reply
+   box must sit below the last card and contain its text field. The
+   original page keeps its unguarded 390 × 844 phone-pan checks for
+   Agents, Agent Day, Person, Team, Pipeline, Health, Notebook and the
+   team sheet. The attempt keeps both native reports and logs, the
    measured surfaces and elapsed time, and a receipt bound to the carry
    commit and tree. If a browser is unavailable, any required surface is
    missing, or either check fails, the landing stops before merge. A
-   diagnostic `--only` run cannot satisfy the phase. When adding a main
-   page or sheet, include it in the native phone-pan surface list. The
+   partial run cannot satisfy the phase. Add any new directly opened
+   original page or sheet to the phone-pan runner and `PHONE_SURFACES`. The
    required checks target two minutes and thirty seconds together.
    Set optional `viewport_chrome`, `viewport_playwright`, and
    `viewport_webkit_browsers` paths in the landing configuration when
@@ -178,8 +182,12 @@ after that marker resumes verification and cleanup without rerunning the hook.
 The publication attempt saves `RELEASE-VERIFICATION.json` with the bound release,
 the actual Git tree, and the approved ancestors. It reconstructs an ordinary
 group's tree from both approved sources. On current Live it checks the release
-ref, clean checkout, runner Health, the served page's build stamp, and every
-versioned asset including startup modules. It records the static schedule
+ref, clean checkout, runner Health, and both pages' build stamps and assets,
+including startup modules. The released checkout must supply a Clew build.
+The verifier compares `/clew/` before and after fetching the stamped files,
+allowing only the listener’s session value to vary. It records a hash of
+the index template and each served asset without saving that value.
+It records the static schedule
 activation findings from the released source. A later retry of an older
 publication uses the original deployment health receipt and identifies it as
 historical evidence.
