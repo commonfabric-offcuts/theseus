@@ -1,0 +1,108 @@
+// The writer still owns the only submission. These rows are display copies,
+// never inputs to a read cursor, quote, menu or publication.
+export function sendPreview(host, { signal, messages, bootstrap }, files) {
+  const doc = host.ownerDocument, thread = doc.getElementById('messages');
+  let active, observer;
+  const saved = new Map();
+
+  function reconcile() {
+    for (const [id, row] of saved) {
+      if (thread.querySelector('.message-card[data-id="' + CSS.escape(id) + '"]')) {
+        row.remove();
+        saved.delete(id);
+      }
+    }
+    // A live projection can beat the HTTP receipt. Collapse only the
+    // repeating words and pictures, keeping Sending visible. A matching
+    // body is never a receipt and cannot authorize a retry or clear a draft.
+    if (active && !active.row.closest('dialog') && host.id === 'reply') {
+      const { previous, body, attachments, target } = active;
+      const arrived = [...messages().values()].some(item => !previous.has(item.id) &&
+        item.author_id === bootstrap.actor && item.reply_to === target && item.body === body &&
+        item.attachments?.length === attachments.length &&
+        attachments.every((ref, i) => ref.id === item.attachments[i].id) &&
+        thread.querySelector('.message-card[data-id="' + CSS.escape(item.id) + '"]'));
+      active.content.hidden = arrived;
+    }
+    if (!saved.size && !active) {
+      observer?.disconnect();
+      observer = null;
+    }
+  }
+  signal.addEventListener('abort', () => observer?.disconnect(), { once: true });
+
+  function begin(draft, target) {
+    const row = doc.createElement('article'), content = doc.createElement('div');
+    row.className = 'send-preview';
+    const words = doc.createElement('div'), label = doc.createElement('span');
+    words.className = 'send-words';
+    words.dir = 'auto';
+    words.textContent = draft.body;
+    label.setAttribute('aria-live', 'polite');
+    label.textContent = 'Sending…';
+    content.append(words);
+    // Keep the existing preview URLs alive while preparation transfers
+    // ownership of the selections to the submission.
+    if (files.childElementCount) {
+      files.inert = true;
+      content.append(files);
+    }
+    row.append(content, label);
+    host.querySelector('.reply-to').before(row);
+    active = { row, label, content, body: draft.body, attachments: draft.attachments,
+      target, previous: new Set(messages().keys()) };
+    if (!observer) {
+      observer = new MutationObserver(reconcile);
+      observer.observe(thread, { childList: true });
+    }
+  }
+  function finish(id) {
+    if (!active) return;
+    const { row, label, content } = active;
+    active = null;
+    if (content.contains(files)) {
+      if (id) {
+        const pictures = doc.createElement('div');
+        pictures.className = 'sent-pictures';
+        pictures.append(...files.childNodes);
+        pictures.querySelectorAll('button, .reply-file-status').forEach(button => button.remove());
+        content.append(pictures);
+      }
+      files.inert = false;
+      host.querySelector('.reply-actions').before(files);
+    }
+    if (!id) row.remove();
+    else {
+      content.hidden = false;
+      label.textContent = 'Sent';
+      row.dataset.sentId = id;
+      saved.set(id, row);
+    }
+    reconcile();
+  }
+  return { begin, finish, get sending() { return Boolean(active); } };
+}
+
+// The original draft must stay untouched while the cross-tab lock and the
+// draft comparison run. Keep later typing in the *same* journal transaction
+// as the operation, without giving it a second publication identity.
+export function keepFollowing(editor, patch, submission) {
+  editor.journalExtras ??= {};
+  editor.journalExtras.clewFollowing = { ...patch, submission: submission?.id };
+}
+
+// A failed send owns the editor again. Retain the next thought in the
+// existing local copies panel, including after a reload between receipts.
+export function settleFollowing(editor, item) {
+  const next = editor.journalExtras?.clewFollowing;
+  if (!next) return;
+  delete editor.journalExtras.clewFollowing;
+  if (!next.body) return;
+  if (item?.status === 'confirmed' && item.id === next.submission && !item.detached &&
+      !editor.holdsReplyWriting && !editor.sendConflict && !editor.authorityRecovery) {
+    editor.edit({ body: next.body, caret: next.caret });
+  } else {
+    const prior = editor.journalExtras.clewCopies ?? [];
+    editor.journalExtras.clewCopies = [next.body, ...prior.filter(body => body !== next.body)];
+  }
+}

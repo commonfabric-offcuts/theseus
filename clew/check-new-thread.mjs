@@ -50,7 +50,7 @@ async function exercise(page, origin, engine) {
   await openThreads();
   await start.tap();
   await box.waitFor();
-  assert.deepEqual(reads.filter(r => r.name === 'editor_state').map(r => r.args.source_ref), [{ kind: 'topic', id: 'orchard' }]);
+  assert.deepEqual(reads.filter(r => r.name === 'editor_state'), []);
   assert.deepEqual(reads.filter(r => ['topic_opening', 'topic_messages'].includes(r.name)), []);
   assert.equal(await box.inputValue(), '');
   assert(await send.isDisabled());
@@ -182,7 +182,11 @@ async function exercise(page, origin, engine) {
   await page.getByText('Sending…').waitFor();
   await waitingForReceipt();
   try {
-    await restored('Attached');
+    assert.equal(await box.inputValue(), '');
+    assert(await box.isEditable());
+    const preview = page.locator('#reply .send-preview');
+    assert.equal(await preview.locator('.send-words').textContent(), body);
+    await preview.locator('.reply-picture img[src]').evaluate(img => img.decode());
     assert(await send.isDisabled());
     await box.press('Meta+Enter');
     assert.equal(page.url(), topic);

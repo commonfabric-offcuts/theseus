@@ -119,7 +119,7 @@ export async function writingJournal({ bootstrap, windows, windowView, transfer 
 export function mountWriting(host, { editor, ...options }, { write, published, resume, remember, closePanels }) {
   const { signal, selection, messages, bootstrap, topicId } = options;
   const page = document.getElementById('clew'), start = document.getElementById('new-thread');
-  let target = selection.id, confirmAnswer;
+  let target = selection.id, confirmAnswer, openingReply, switchToNew;
   const canStart = !start.hidden;
   const leases = new Map();
   let journal, owner, keep, leaving = false, switching = false, creating = false, offset;
@@ -154,7 +154,17 @@ export function mountWriting(host, { editor, ...options }, { write, published, r
   }
 
   async function show(create, { initial, openingEditor, requested = target, retrying, recipient } = {}) {
-    if (signal.aborted || switching || leaving || create && !canStart) return;
+    if (signal.aborted || leaving || create && !canStart) return;
+    // No writing is mounted yet. A slow initial reply read must not
+    // prevent opening a topic draft which already has a local source.
+    if (switching) {
+      if (create && openingReply && !switchToNew) {
+        switchToNew = { recipient };
+        start.disabled = true;
+        owner.abort();
+      }
+      return;
+    }
     // Close the full list through its own history entry before opening
     // the editor, so Back still returns to the original reading position.
     const list = document.getElementById('all-threads');
@@ -216,13 +226,16 @@ export function mountWriting(host, { editor, ...options }, { write, published, r
         if (!signal.aborted) leases.set(root, journal);
       }
       if (signal.aborted) return;
+      openingReply = initial && !create && target;
+      if (openingReply) start.disabled = false;
       keep = await mountReply(host, {
         ...options, journal, shortcut, retrying, signal: owner.signal,
         confirmed(result) {
           if (result?.answered_ask?.id === target && !creating) confirmAnswer?.(result);
         },
-        // The opening's topic draft predates any edits made in this visit.
-        editor: openingEditor,
+        // The journal owns later edits. The topic opening is already
+        // scoped to this reader, so opening the box needs no network.
+        editor: create ? editor : openingEditor,
         selection: create ? { remember() {} } : selection,
         newThread: create ? {
           recipient,
@@ -236,12 +249,18 @@ export function mountWriting(host, { editor, ...options }, { write, published, r
         keep.field.setSelectionRange(...transfer.caret);
       }
     } catch (error) {
-      if (signal.aborted) return;
+      if (signal.aborted || switchToNew) return;
       unavailable(error, create, retrying, recipient);
       if (initial) throw error;
     } finally {
+      openingReply = false;
       switching = false;
       if (!signal.aborted) start.disabled = false;
+      if (switchToNew) {
+        const request = switchToNew;
+        switchToNew = null;
+        return show(true, request);
+      }
     }
   }
   start.addEventListener('click', () => show(true), { signal });

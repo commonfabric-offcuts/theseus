@@ -86,7 +86,7 @@ function selectedWords(body, source, selection) {
 
 function quoteText(writer, item, excerpt) {
   const { field, editor } = writer;
-  if (field.readOnly || !excerpt.trim() || writer.target.id !== item.id ||
+  if (field.readOnly || field.hasAttribute('data-following') || !excerpt.trim() || writer.target.id !== item.id ||
       !Number.isSafeInteger(item.revision) || item.revision < 1) return;
   const source = { kind: 'message', id: item.id, revision: item.revision };
   const prefix = !field.value || field.value.endsWith('\n\n') ? '' : field.value.endsWith('\n') ? '\n' : '\n\n';
@@ -191,7 +191,7 @@ async function showReader(dialog, room, host, first, signal, track) {
   function choose(value) {
     passage = value;
     cite.textContent = value ? 'Quote selection' : 'Quote';
-    cite.disabled = Boolean(edit) || !writer || item.preview || writer.field.readOnly;
+    cite.disabled = Boolean(edit) || !writer || item.preview || writer.field.readOnly || writer.field.hasAttribute('data-following');
   }
   cite.onclick = () => {
     if (!passage) choose(item.body);

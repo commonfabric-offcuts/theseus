@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { keepFollowing, settleFollowing } from './src/send-preview.mjs';
 import { checkReply, openWriter, pendingReply, recoverTopicReply, replyContext, restoreReply } from './src/writer.mjs';
 import { RecoveryJournal } from '../web/journal.mjs';
 
@@ -173,4 +174,67 @@ test('an interrupted public send checks its original operation and never issues 
   assert.equal(item.status, 'confirmed');
   assert.equal(pendingReply(second.editor), undefined);
   assert.deepEqual(commands, ['submission.prepare', 'message.send']);
+});
+
+test('New thread uses its scoped opening and newer saved writing, with an authoritative Retry', async () => {
+  const { journal } = setup();
+  const source = replyContext(bootstrap, 'trail').sourceRef;
+  const draft = { id: 'slot', revision: 1, generation: 'g', source_ref: source, body: 'before' };
+  const opening = { ...state, source_ref: source, draft };
+  const reads = [];
+  const api = { async view(name, args) { reads.push([name, args.source_ref]); return opening; } };
+  const open = patch => openWriter({ bootstrap, journal, api, topicId: 'trail', newThread: {},
+    signal: new AbortController().signal, editor: opening, ...patch });
+  const first = await open();
+  assert.equal(first.editor.draft.body, 'before');
+  const latest = first.editor.snapshot();
+  latest.draft.body = 'after';
+  latest.draft.revision++;
+  await journal.save(latest);
+  const again = await open();
+  assert.equal(again.editor.draft.body, 'after');
+  assert.equal(again.editor.draft.revision, 2);
+  await assert.rejects(open({ editor: { ...opening, source_available: false } }), /destination/);
+  await assert.rejects(open({ editor: { ...opening, source_ref: context.sourceRef } }), /destination/);
+  await assert.rejects(restoreReply(context, null, journal, undefined, true), /destination/);
+  assert.deepEqual(reads, []);
+  await open({ retrying: true });
+  assert.deepEqual(reads, [['editor_state', source]]);
+});
+
+test('later typing stays separate from the original and only enters its own blank successor', async () => {
+  const later = { body: 'next thought', caret: { start: 2, end: 5 } };
+  for (const outcome of ['confirmed', 'refused', 'unrelated', 'detached', 'occupied', 'reload']) {
+    const { journal } = setup();
+    const { editor } = await restoreReply(context, state, journal);
+    editor.edit({ body: 'first thought' });
+    const version = editor.localVersion;
+    keepFollowing(editor, later);
+    assert.equal(editor.localVersion, version);
+    assert.equal(editor.draft.body, 'first thought');
+    const item = editor.beginPrepare({ prepareOperationId: 'prep', sendOperationId: 'send', submissionId: 'submission' });
+    keepFollowing(editor, later, item);
+    assert.equal(item.snapshot.body, 'first thought');
+    assert.equal(editor.draft.body, '');
+    if (outcome === 'reload') {
+      await journal.save(editor.snapshot());
+      const reopened = (await restoreReply(context, state, journal)).editor;
+      assert.equal(pendingReply(reopened).sendOperationId, 'send');
+      assert.equal(pendingReply(reopened).snapshot.body, 'first thought');
+      assert.deepEqual(reopened.journalExtras.clewCopies, [later.body]);
+      continue;
+    }
+    item.status = outcome === 'refused' ? 'refused' : 'confirmed';
+    if (outcome === 'detached') item.detached = true;
+    if (outcome === 'occupied') editor.edit({ body: 'another draft' });
+    settleFollowing(editor, outcome === 'unrelated' ? { ...item, id: 'other' } : item);
+    assert.equal(editor.journalExtras.clewFollowing, undefined);
+    if (outcome === 'confirmed') {
+      assert.equal(editor.draft.body, later.body);
+      assert.deepEqual(editor.draft.caret, later.caret);
+    } else {
+      assert.deepEqual(editor.journalExtras.clewCopies, [later.body]);
+      assert.equal(editor.draft.body, outcome === 'occupied' ? 'another draft' : '');
+    }
+  }
 });

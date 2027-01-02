@@ -134,9 +134,13 @@ export function replyDraft(session, signal, report, confirmLoss, locks = navigat
       }
       state = await read('editor_state', { ...args, unsent: true });
       const page = state?.submissions, remote = state?.draft;
+      // No topic draft fitted in the opening. Only this authoritative
+      // scoped read can anchor the first local save to a send cycle.
+      const unbound = !pending && e.sourceRef.kind === 'topic' && local.revision === 0 &&
+        local.reply_through === undefined;
       if (state?.error || !session.validPrivateState(state) || !same(state.destination, { topic_id: args.topic_id }) ||
           page?.instance_id !== e.context.instanceId || !Array.isArray(page.items) ||
-          !Number.isSafeInteger(page.reply_through) || !(page.reply_through >= local.reply_through) ||
+          !Number.isSafeInteger(page.reply_through) || !(page.reply_through >= (unbound ? 0 : local.reply_through)) ||
           remote !== null && (!remote?.id || !remote.generation || !Number.isSafeInteger(remote.revision))) return stop('read');
       // Unsent is oldest first, including rejected attempts. Only a complete
       // list from this same draft read can rule out a later interrupted send.
@@ -160,6 +164,10 @@ export function replyDraft(session, signal, report, confirmLoss, locks = navigat
       }
       // Typing during a later lookup can match an earlier snapshot.
       if (unresolved.some(sent => sameWriting(local, sent))) return stop('sending');
+      if (unbound) {
+        if (!emptyReply(remote)) return stop('occupied', publicText(remote, e.sourceRef));
+        local.reply_through = page.reply_through;
+      }
       if (page.reply_through !== local.reply_through) {
         if (pending) return stop('sending');
         prior = await interveningSends(read, session, remote, local.reply_through, page.reply_through, args);

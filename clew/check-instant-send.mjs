@@ -1,0 +1,268 @@
+// Delay the real public receipt and the topic read independently on a
+// disposable board. No clocks are mocked and no system clipboard is used.
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { createRequire } from 'node:module';
+import { createInterface } from 'node:readline';
+import { setTimeout as delay } from 'node:timers/promises';
+import { fileURLToPath } from 'node:url';
+import { watchPage } from './check-page-errors.mjs';
+import { paste } from './check-paste.mjs';
+
+const [fixture, scratch, checkout = fileURLToPath(new URL('../', import.meta.url))] = process.argv.slice(2);
+const { AIM_CHROME, AIM_PLAYWRIGHT_CORE, CLEW_PICTURES, CLEW_CASES } = process.env;
+assert(AIM_CHROME.endsWith('/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing'));
+const { chromium, webkit } = createRequire(import.meta.url)(AIM_PLAYWRIGHT_CORE);
+const host = spawn('/usr/bin/python3', ['-IB', fileURLToPath(new URL('check-for-you.py', import.meta.url)),
+  fixture, scratch, '--checkout', checkout], { stdio: ['pipe', 'pipe', 'inherit'] });
+const lines = createInterface({ input: host.stdout })[Symbol.asyncIterator]();
+const exit = once(host, 'exit');
+let fresh = false;
+
+async function until(event, message) {
+  const timeout = AbortSignal.timeout(12000);
+  await Promise.race([event.promise, new Promise((_, reject) => {
+    timeout.onabort = () => reject(Error(message));
+  })]);
+}
+
+async function exercise(browser, width, scenario) {
+  if (fresh) host.stdin.write('fresh\n');
+  fresh = true;
+  const { origin, instance, ask } = JSON.parse((await lines.next()).value);
+  assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/);
+  assert.match(instance, /^synthetic-/);
+  const phone = width === 390, engine = browser.browserType().name();
+  const context = await browser.newContext({ viewport: { width, height: phone ? 844 : 900 },
+    hasTouch: phone, isMobile: phone });
+  const page = await context.newPage(), visit = watchPage(page);
+  page.setDefaultTimeout(12000);
+  const press = control => phone ? control.tap() : control.click();
+  const root = page.locator('#reply'), box = root.locator('textarea'), send = root.locator('[data-send]');
+  const retry = root.getByRole('button', { name: 'Try again', exact: true });
+  const preview = root.locator('.send-preview'), waiting = root.getByText('Sending…', { exact: true });
+  const ready = () => page.locator('#reply[data-journal=ready] textarea').waitFor();
+  const words = 'These pears are ready for picking.', next = 'We can bring the ladder tomorrow.';
+  const cards = page.locator('#messages .message-card').filter({ hasText: words });
+  const shot = async name => {
+    if (CLEW_PICTURES) await page.screenshot({ path: CLEW_PICTURES + '/' + [engine, width, name].join('-') + '.png' });
+  };
+  const prepared = [], sent = [], checked = [], held = [], refused = [];
+  const opening = Promise.withResolvers();
+  const committed = Promise.withResolvers(), rereading = Promise.withResolvers();
+  const receipt = Promise.withResolvers(), refresh = Promise.withResolvers(), refusal = Promise.withResolvers();
+  let block = false, saved, start, elapsed;
+  const result = { engine, width, scenario };
+  try {
+    await page.route(origin + '/api/view', async route => {
+      const { name, args } = route.request().postDataJSON();
+      if (name === 'operation') checked.push(args.operation_id);
+      if (scenario === 'blocked' && name === 'editor_state' && args.source_ref.kind === 'message') {
+        opening.resolve();
+        await refresh.promise;
+        return route.fulfill({ status: 503, json: { error: { code: 'DATABASE_BUSY', retryable: true } } });
+      }
+      if (scenario === 'new' && block) {
+        refused.push(name === 'editor_state' && args.source_ref.kind === 'topic' ? 'topic editor' : name);
+        return route.fulfill({ status: 503, json: { error: { code: 'DATABASE_BUSY', retryable: true } } });
+      }
+      if (block && ['topic_opening', 'topic_messages'].includes(name)) {
+        held.push(name);
+        if (name === 'topic_opening') rereading.resolve();
+        await refresh.promise;
+      }
+      return route.continue();
+    });
+    await page.route(origin + '/api/command', async route => {
+      const { kind, args, operation_id, instance_id } = route.request().postDataJSON();
+      if (kind === 'submission.prepare') {
+        prepared.push(args.visible_reply);
+        if (scenario === 'retry' && prepared.length === 1) {
+          await refusal.promise;
+          return route.fulfill({ json: { instance_id, operation_id, kind, recorded: true, status: 'rejected',
+            error: { code: 'INVALID_ARGUMENT', message: 'Synthetic refusal' } } });
+        }
+      }
+      if (kind !== 'message.send') return route.continue();
+      sent.push(operation_id);
+      if (sent.length !== 1) return route.continue();
+      block = scenario === 'held';
+      const response = await route.fetch(), data = await response.json();
+      assert.equal(data.status, 'committed', JSON.stringify(data.error));
+      saved = data.result.message_id;
+      if (scenario === 'retry') return route.abort('failed');
+      start = performance.now();
+      committed.resolve();
+      await receipt.promise;
+      elapsed = performance.now() - start;
+      return route.fulfill({ response });
+    });
+    await visit.goto(origin + '/clew/?topic=orchard&message=' + ask);
+    if (scenario === 'blocked') await until(opening, 'The reply read did not start');
+    else await ready();
+    if (scenario === 'new' || scenario === 'blocked') {
+      block = true;
+      if (scenario === 'new') {
+        // Trigger real reads of both classes before the tap. The fixture
+        // delivery wakes the live reader, typing starts a scoped draft save.
+        const failed = kind => page.waitForResponse(r => r.url() === origin + '/api/view' && r.status() === 503 &&
+          (r.request().headers()['x-aim-read-class'] || 'foreground') === kind);
+        const background = failed('background'), foreground = failed('foreground');
+        host.stdin.write('tell\n');
+        assert(JSON.parse((await lines.next()).value).arrival);
+        await box.fill('A separate reply that must stay here.');
+        await Promise.all([foreground, background]);
+        refused.length = 0;
+      }
+      if (phone) await press(page.locator('#phone-nav [aria-controls=all-threads]'));
+      const start = page.getByRole('button', { name: 'New thread', exact: true });
+      await start.evaluate(button => button.addEventListener('click', () => {
+        window.pressedAt = performance.now();
+      }, { capture: true, once: true }));
+      await press(start);
+      const field = page.getByRole('textbox', { name: 'Write a new thread' });
+      await field.waitFor({ timeout: 1500 });
+      result.openMs = await field.evaluate(() => performance.now() - window.pressedAt);
+      assert(result.openMs < 1500);
+      assert(!refused.includes('topic editor'));
+      assert(await field.isEditable());
+      await field.fill(next);
+      await shot(scenario + '-reads');
+      if (scenario === 'blocked') {
+        refresh.resolve();
+        assert.equal(await field.inputValue(), next);
+        return;
+      }
+      // The instant opening must not relax the authoritative write check.
+      const refusedRead = page.waitForResponse(r => r.url() === origin + '/api/view' &&
+        r.status() === 503 && r.request().postDataJSON().name === 'editor_state' &&
+        r.request().postDataJSON().args.source_ref.kind === 'topic');
+      await press(send);
+      await refusedRead;
+      await retry.waitFor({ timeout: 19000 });
+      assert.equal(await field.inputValue(), next);
+      assert.equal(prepared.length, 0);
+      assert.equal(sent.length, 0);
+      result.refused = [...new Set(refused)];
+      return;
+    }
+    await box.fill(words);
+    await paste(box);
+    await root.locator('.reply-picture').filter({ hasText: 'orchard.png · Ready' }).waitFor();
+    await root.locator('.reply-picture img[src]').evaluate(img => img.decode());
+    // Inspect the very first frame from the real click, before Playwright
+    // can retry a locator assertion or observe a later render.
+    await send.evaluate(button => button.addEventListener('click', () => {
+      const start = performance.now();
+      requestAnimationFrame(() => {
+        const root = document.querySelector('#reply'), field = root.querySelector('textarea');
+        const row = root.querySelector('.send-preview'), rect = row?.getBoundingClientRect();
+        window.first = { ms: performance.now() - start, body: row?.querySelector('.send-words')?.innerText,
+          status: row?.querySelector('[aria-live]')?.innerText, value: field.value,
+          editable: !field.disabled && !field.readOnly, pictures: row?.querySelectorAll('img[src]').length,
+          visible: rect?.height > 0 && rect.top < innerHeight && rect.bottom > 0 };
+      });
+    }, { once: true, capture: true }));
+    await press(send);
+    await page.waitForFunction(() => window.first);
+    const { ms, ...first } = await page.evaluate(() => window.first);
+    result.firstFrameMs = ms;
+    assert.deepEqual(first, { body: words, status: 'Sending…', value: '', editable: true, pictures: 1, visible: true });
+    await shot('sending');
+    await box.fill(next);
+    await box.press('Meta+Enter');
+    assert(await send.isDisabled());
+    if (scenario === 'retry') {
+      refusal.resolve();
+      await retry.waitFor();
+      assert.equal(await box.inputValue(), words);
+      assert.deepEqual(sent, []);
+      await root.locator('.reply-picture img[src]').evaluate(img => img.decode());
+      await press(root.locator('[data-show-other]'));
+      assert.equal(await root.locator('[data-other-text]').innerText(), next);
+      await shot('refusal');
+      await press(root.locator('[data-close-other]'));
+      const lost = page.waitForEvent('requestfailed', r => r.url() === origin + '/api/command' &&
+        r.postDataJSON().kind === 'message.send');
+      await press(retry);
+      await lost;
+      await retry.waitFor();
+      assert.equal(await box.inputValue(), words);
+      assert.equal(prepared.length, 2);
+      assert.equal(prepared[0].attachments.length, 1);
+      assert.deepEqual(prepared[1].attachments, prepared[0].attachments);
+      await visit.reload();
+      await ready();
+      await retry.waitFor();
+      assert.equal(await box.inputValue(), words);
+      await root.locator('.reply-picture img[src]').evaluate(img => img.decode());
+      await press(retry);
+      await retry.waitFor({ state: 'hidden' });
+      await page.waitForFunction(() => document.querySelector('#reply textarea').value === '');
+      assert(checked.includes(sent[0]));
+    } else {
+      // Start the seven seconds only once the server has committed.
+      await until(committed, 'Missing public commitment');
+      assert(saved);
+      while (performance.now() - start < 7000) await delay(Math.ceil(7000 - (performance.now() - start)));
+      assert(await waiting.isVisible());
+      assert.equal(await box.inputValue(), next);
+      if (scenario === 'live-first') {
+        await cards.waitFor();
+        assert(await preview.locator('.send-words').isHidden());
+      }
+      receipt.resolve();
+      await waiting.waitFor({ state: 'hidden' });
+      result.heldMs = elapsed;
+      assert(elapsed >= 7000);
+      if (scenario === 'held') {
+        assert.equal(await preview.getAttribute('data-sent-id'), saved);
+        assert.equal(await cards.count(), 0);
+        assert.equal(await box.inputValue(), next);
+        await shot('confirmed-before-reread');
+        await until(rereading, 'Missing topic reread');
+        assert(held.includes('topic_opening'));
+        block = false;
+        refresh.resolve();
+      }
+    }
+    await page.locator('#messages .message-card[data-id="' + saved + '"]').waitFor();
+    await preview.waitFor({ state: 'detached' });
+    assert.equal(await cards.count(), 1);
+    assert.equal(sent.length, 1);
+    assert.equal(prepared.at(-1).body, words);
+    await shot('published');
+    if (scenario !== 'retry') {
+      assert.equal(await box.inputValue(), next);
+      await press(send);
+      await page.locator('#messages .message-card').filter({ hasText: next }).waitFor();
+      assert.equal(new Set(sent).size, 2);
+      assert.equal(prepared[1].body, next);
+      assert.deepEqual(prepared[1].attachments, []);
+    }
+  } finally {
+    receipt.resolve();
+    refresh.resolve();
+    refusal.resolve();
+    console.log(JSON.stringify({ ...result, sends: sent.length, preparations: prepared.length }));
+    await context.close();
+    assert.deepEqual(visit.failures(), []);
+  }
+}
+
+try {
+  for (const type of [chromium, webkit]) {
+    const browser = await type.launch(type === chromium ? { executablePath: AIM_CHROME } : {});
+    try {
+      for (const width of [390, 1440]) {
+        for (const scenario of CLEW_CASES?.split(',') ?? ['held', 'live-first', 'retry', 'new', 'blocked']) {
+          await exercise(browser, width, scenario);
+        }
+      }
+    } finally { await browser.close(); }
+  }
+} finally {
+  host.stdin.end();
+  assert.equal((await exit)[0], 0);
+}

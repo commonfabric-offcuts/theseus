@@ -293,3 +293,38 @@ test('every pending reply must be distinct, including after a rejection and edit
     if (body !== 'distinct') assert.equal(log.notice.reason, 'sending');
   }
 });
+
+test('an omitted topic editor opens offline but can only send on a confirmed empty slot', async () => {
+  for (const condition of ['empty', 'occupied', 'busy', 'foreign', 'pending', 'partial', 'unavailable']) {
+    const abort = new AbortController(), source = { kind: 'topic', id: 'garden' };
+    const journal = new RecoveryJournal({ get: () => undefined }, 'writer');
+    journal.resumeUnsaved = async () => null;
+    const current = { ...state(null), source_ref: source };
+    current.submissions.reply_through = 7;
+    if (condition === 'occupied') current.draft = { ...base, source_ref: source, body: 'another writer' };
+    if (condition === 'foreign') current.instance_id = 'elsewhere';
+    if (condition === 'pending') current.submissions.items.push({ send_status: 'unknown' });
+    if (condition === 'partial') current.submissions.next_cursor = 1;
+    if (condition === 'unavailable') current.destination_available = false;
+    let calls = 0, notice;
+    const api = { async view(name, args) {
+      calls++;
+      assert.equal(name, 'editor_state');
+      assert.deepEqual(args, { topic_id: 'garden', source_ref: source, limit: 20, unsent: true });
+      if (condition === 'busy') throw Error('503');
+      return current;
+    } };
+    const session = await openWriter({ bootstrap, api, journal, topicId: 'garden', signal: abort.signal,
+      editor: null, newThread: {}, commit: 10 });
+    assert.equal(calls, 0);
+    session.editor.edit({ body: 'fresh' });
+    session.send = async () => 'prepared';
+    const guard = replyDraft(session, abort.signal, event => { notice = event; }, () => false, locks);
+    const answer = await guard.send();
+    assert.equal(calls, 1);
+    assert.equal(answer, condition === 'empty' ? 'prepared' : undefined);
+    assert.equal(session.editor.draft.reply_through, condition === 'empty' ? 7 : undefined);
+    assert.equal(session.editor.draft.body, 'fresh');
+    if (condition !== 'empty') assert(notice.notSent);
+  }
+});
