@@ -16,6 +16,7 @@ export function mountOutcomes({ api, bootstrap, live }, signal, choose, moved, e
   const retry = get('retry-outcomes'), name = get('outcome-name');
   const buttons = new Map();
   const limit = Math.min(50, bootstrap.limits.page_max);
+  let panelCounts, railChanged, countVersion = 0;
   let rows, selected, stamp, controller, version = 0;
   let needList = false, needCounts = false, needPeople = false, members;
   const begin = () => {
@@ -41,7 +42,8 @@ export function mountOutcomes({ api, bootstrap, live }, signal, choose, moved, e
         button.append(document.createElement('span'), document.createElement('small'));
         buttons.set(row.id, button);
       }
-      const number = waiting(row);
+      // A complete snapshot also covers outcomes whose names arrived late.
+      const number = panelCounts?.counts.get(row.id) ?? (panelCounts?.complete ? 0 : waiting(row));
       text(button.firstChild, initials(row.title));
       text(button.lastChild, number > 0 ? String(number) : '');
       button.title = row.title;
@@ -88,7 +90,7 @@ export function mountOutcomes({ api, bootstrap, live }, signal, choose, moved, e
     if (focused?.dataset.person) entries.find(link => link.dataset.person === focused.dataset.person)?.focus({ preventScroll: true });
   }
   const load = reloader(async () => {
-    const current = version;
+    const current = version, prior = countVersion;
     const full = !rows || needList;
     const badges = needCounts;
     needList = needCounts = false;
@@ -111,9 +113,11 @@ export function mountOutcomes({ api, bootstrap, live }, signal, choose, moved, e
           cursor = next;
         } while (cursor);
         if (current !== version) return;
+        if (prior === countVersion) panelCounts = null;
         rows = arrangeItems(items, order);
         stamp = observed;
         paint();
+        railChanged?.();
       } else if (badges) {
         const updates = new Map();
         for (let i = 0; i < rows.length; i += limit) {
@@ -125,6 +129,7 @@ export function mountOutcomes({ api, bootstrap, live }, signal, choose, moved, e
         }
         if (current !== version) return;
         // Following again removes the field from the next counts response.
+        if (prior === countVersion) panelCounts = null;
         rows = rows.map(({ uncovered_waiting, ...row }) => ({ ...row, ...updates.get(row.id) }));
         paint();
       }
@@ -164,6 +169,7 @@ export function mountOutcomes({ api, bootstrap, live }, signal, choose, moved, e
   }, { signal });
   retry.addEventListener('click', load, { signal });
   function clear() {
+    panelCounts = null;
     version++;
     controller?.abort();
     controller = rows = members = selected = stamp = null;
@@ -176,6 +182,22 @@ export function mountOutcomes({ api, bootstrap, live }, signal, choose, moved, e
   signal.addEventListener('abort', clear, { once: true });
   return {
     clear, select,
+    waitingRail(changed, lifetime) {
+      if (changed) {
+        railChanged = changed;
+        lifetime.addEventListener('abort', () => {
+          if (railChanged === changed) railChanged = null;
+        }, { once: true });
+      }
+      return new Map(rows?.map(row => [row.id, row.title]));
+    },
+    showWaits(counts, complete) {
+      // An older directory read can still provide names and order, but
+      // must not put back a badge the reader just cleared in For you.
+      countVersion++;
+      panelCounts = { counts, complete };
+      paint();
+    },
     async first() { await load(); return rows?.[0]; },
     async lookup(id, fromFirst) {
       if (!rows || needList) await load();
