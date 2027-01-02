@@ -1,4 +1,5 @@
 import { build } from './opening.mjs';
+import { warmRelease } from './pieces.mjs';
 import { Api, follow } from '../../web/api.mjs';
 import { POSITION_FORMAT, expandPositions } from '../../web/dossier-positions.mjs';
 import { Live, liveOffered, refreshesContent, refreshesReading } from '../../web/live.mjs';
@@ -57,12 +58,19 @@ export async function connect({ token, signal, refresh, reading, expired, cover,
   }
   // A people session can confirm the same token on a different build.
   // Only use a stamp after the shared identity check succeeds.
-  let live, generation = 0, confirmed = bootstrap.clew_build;
+  let live, generation = 0, confirmed;
+  function confirmBuild(stamp) {
+    if (confirmed === stamp) return;
+    confirmed = stamp;
+    if (!build || stamp === build || signal.aborted) return;
+    try { warmRelease(document, stamp, signal); } catch { /* Cache hints cannot block session recovery. */ }
+  }
+  confirmBuild(bootstrap.clew_build);
   class ClewRenewal extends SessionRenewal {
     confirm(answer, token, change) {
       const result = super.confirm(answer, token, change);
       if (result === 'current') api.adoptReadFormats(answer);
-      if (result) confirmed = answer.clew_build;
+      if (result) confirmBuild(answer.clew_build);
       return result;
     }
   }
