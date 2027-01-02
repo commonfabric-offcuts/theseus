@@ -39,13 +39,14 @@ export function sentenceLight(page, signal, room, current) {
   root.addEventListener('readingchoice', clear, { signal });
   doc.addEventListener('close', clear, { capture: true, signal });
   doc.addEventListener('focusin', clear, { signal });
-  doc.addEventListener('pointermove', event => {
+  function point(event) {
     if (event.buttons || event.pointerType === 'touch') return;
     const words = entry(event.target);
     if (!words) return clear();
     light.follow(words);
     light.point(event, words);
-  }, { signal });
+  }
+  doc.addEventListener('pointermove', point, { signal });
   doc.addEventListener('pointerdown', event => {
     if (event.pointerType === 'touch' || !event.shiftKey) clear();
   }, { signal, capture: true });
@@ -79,5 +80,5 @@ export function sentenceLight(page, signal, room, current) {
     if (reader) reader.quote(excerpt);
     else view.quote(item, excerpt);
   }, { signal, capture: true });
-  return clear;
+  return { clear, point };
 }

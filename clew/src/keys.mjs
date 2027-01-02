@@ -1,12 +1,13 @@
-import { keyAction } from '../../web/pane-keys.mjs';
+import { keyAction, writing } from '../../web/pane-keys.mjs';
 
 // Use the rendered rows. No topic opening, history read or write is tied to
 // focus. Links keep their native Return and the page's guarded click path.
 const topics = '#outline a[data-topic-id]';
+const outline = topics + ', #outline button[data-folder], #outline button[data-more], #more-topics';
 const card = '#messages > .message-card[data-id]';
-const messages = card + ', #messages > button.history-gap, #messages > button.stack-run, #summary > a';
+const messages = card + ', #messages > button.history-gap, #messages > button.stack-run, #summary > a, #topic-list a, #topic-list button';
 const threads = '#threads a[data-thread-id], #day-list a[data-thread-id], #latest a';
-const columns = [topics, messages, threads];
+const columns = [outline, messages, threads];
 
 function shown(node) {
   return node && !node.closest('[hidden], [inert], [aria-hidden="true"], :disabled') &&
@@ -71,8 +72,12 @@ export function mountKeys(page, signal, actions) {
   function enter(selector) {
     actions?.reveal?.(page.querySelector(selector));
     const rows = Array.from(page.querySelectorAll(selector));
-    if (selector === topics) {
-      return rows.find(row => row.getAttribute('aria-current') === 'page' && shown(row)) ?? rows.find(shown);
+    if (selector === outline) {
+      const from = doc.activeElement;
+      return rows.find(row => row.getAttribute('aria-current') === 'page' && shown(row)) ??
+        actions?.topicFolder?.(() => {
+          if (!signal.aborted && doc.activeElement === from && move(enter(outline))) remember(from);
+        }) ?? rows.find(shown);
     }
     if (selector === threads) {
       return rows.find(row => row.dataset.threadId === lastThread && shown(row)) ?? rows.find(shown);
@@ -89,7 +94,11 @@ export function mountKeys(page, signal, actions) {
 
   doc.addEventListener('keydown', event => {
     const action = keyAction(event);
-    if (!action || event.keyCode === 229 || page.hidden || event.getModifierState?.('AltGraph')) return;
+    // A held Return must not load another page or open the link that
+    // replaces More topics. The initial press still activates it natively.
+    const repeatReturn = event.repeat && event.key === 'Enter' && !event.isComposing && !event.defaultPrevented &&
+      !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey && !writing(event.target);
+    if ((!action && !repeatReturn) || event.keyCode === 229 || page.hidden || event.getModifierState?.('AltGraph')) return;
     const at = doc.activeElement;
     if (!at || at !== event.target || at.isContentEditable ||
         at.closest('[role="textbox"], [contenteditable], #reply') ||
@@ -99,6 +108,10 @@ export function mountKeys(page, signal, actions) {
     if (!onPage && (!page.contains(row) || !shown(row))) return;
     const column = onPage ? 1 : columns.findIndex(selector => row.matches(selector));
     if (column < 0) return;
+    if (repeatReturn) {
+      if (column === 0) event.preventDefault();
+      return;
+    }
     if (action === 'write' || action === 'open-all' || action === 'fold-all') {
       const run = paneCommand(action, at, page, actions);
       if (run) {
@@ -109,6 +122,19 @@ export function mountKeys(page, signal, actions) {
     }
     let next;
     if (action === 'left' || action === 'right') {
+      if (column === 0 && (action === 'left' || !row.matches(topics))) {
+        event.preventDefault();
+        const { folder, parentFolder } = row.dataset;
+        const left = action === 'left';
+        const expanded = row.getAttribute('aria-expanded') === 'true';
+        if (folder && (left ? expanded : !expanded)) row.click();
+        else if (left ? parentFolder : folder) {
+          const rows = Array.from(page.querySelectorAll(outline));
+          move(rows.find(child => (left ? child.dataset.folder === parentFolder :
+            child.dataset.parentFolder === folder) && shown(child)));
+        }
+        return;
+      }
       const list = row.closest('#all-threads');
       if (list && action === 'left') {
         event.preventDefault();
@@ -132,8 +158,9 @@ export function mountKeys(page, signal, actions) {
         const lit = page.querySelector(card + '.lit');
         next = shown(lit) ? step(Array.from(page.querySelectorAll(selector)), lit, action) ?? lit : enter(selector);
       } else next = step(Array.from(page.querySelectorAll(selector)), row, action);
-      if (onPage && !next) next = enter(topics);
+      if (onPage && !next) next = enter(outline);
     }
+    if (next === false) return event.preventDefault(); // waiting for the selected home
     if (!next || !move(next)) return;
     event.preventDefault();
     remember(row);

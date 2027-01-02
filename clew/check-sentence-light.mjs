@@ -1,3 +1,4 @@
+import { expandPositions } from '../web/dossier-positions.mjs';
 // Functional checks on a disposable loopback board. No timings or speed verdict.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -33,6 +34,7 @@ async function peerLight(page, origin, engine) {
   await page.route(origin + '/api/view', async route => {
     if (route.request().postDataJSON().name !== 'topic_opening') return route.continue();
     const response = await route.fetch(), json = await response.json();
+    json.feed = expandPositions(json.feed);
     const items = [...json.feed.items].sort((a, b) => a.seq - b.seq).slice(0, lines.length);
     lines.forEach(([author_id, body], i) => Object.assign(items[i], {
       author_id, body, author_kind: 'agent', unread: i === 2, reply_to: i ? items[0].id : null,
@@ -57,7 +59,17 @@ async function peerLight(page, origin, engine) {
     const card = cards.nth(i), words = card.locator('.message-words');
     assert.equal(await card.evaluate(el => el.classList.contains('own')), false);
     assert.equal(await card.evaluate(el => el.classList.contains('unread')), state === 'unread');
-    await words.locator(':scope > [data-start]').first().hover();
+    // No focus, second move or synthetic event to compensate for a cold import.
+    const sentence = words.locator(':scope > [data-start]').first();
+    await sentence.scrollIntoViewIfNeeded();
+    await frames(page);
+    const [x, y] = await sentence.evaluate(node => {
+      const rect = node.getClientRects()[0];
+      return [rect.x + rect.width / 2, rect.y + rect.height / 2];
+    });
+    await page.mouse.move(x, y);
+    await page.waitForFunction(expected =>
+      String([...(CSS.highlights.get('lit-passage') ?? [])][0]) === expected, lines[i][1]);
     await frames(page);
     assert.equal(await page.evaluate(() => String([...CSS.highlights.get('lit-passage')][0])), lines[i][1]);
     assert.match(await words.evaluate(el => getComputedStyle(el).backgroundImage), /rgb\(80, 84, 85\)/);
@@ -86,9 +98,18 @@ async function checkLight(page, origin, width, engine) {
   const card = page.locator('.message-card:visible').filter({ hasText: title }).last();
   await card.waitFor();
   const id = await card.getAttribute('data-id');
-  await page.evaluate(() => {
-    document.addEventListener('copy', event => { window.lastCopy = event.clipboardData.getData('text/plain'); });
-  });
+  async function checkCopy(expected) {
+    // The lazy document handler may install after this test starts.
+    // Observe each event once, after it has passed through the document.
+    await page.evaluate(() => {
+      window.lastCopy = null;
+      window.addEventListener('copy', event => {
+        window.lastCopy = { text: event.clipboardData.getData('text/plain'), prevented: event.defaultPrevented };
+      }, { once: true });
+    });
+    await page.keyboard.press('Meta+c');
+    assert.deepEqual(await page.evaluate(() => window.lastCopy), { text: expected, prevented: true });
+  }
   await page.evaluate(() => document.fonts.ready);
   const room = page.locator('dialog.room[open]');
   const capture = async name => {
@@ -160,12 +181,10 @@ async function checkLight(page, origin, width, engine) {
     await page.keyboard.up('Shift');
     assert.equal(await lit(), prose);
     assert(await page.evaluate(() => getSelection().isCollapsed));
-    await page.keyboard.press('Meta+c');
-    assert.equal(await page.evaluate(() => window.lastCopy), prose);
+    await checkCopy(prose);
     await row.hover();
     assert.equal(await row.evaluate(el => getComputedStyle(el.cells[0]).backgroundColor), 'rgb(80, 84, 85)');
-    await page.keyboard.press('Meta+c');
-    assert.equal(await page.evaluate(() => window.lastCopy), 'Apples\t12');
+    await checkCopy('Apples\t12');
     await page.mouse.move(x, y);
     assert.equal(await lit(), first);
     await page.keyboard.down('Shift');
@@ -225,7 +244,7 @@ async function checkSwitch(page, origin) {
           source_available: source_ref.id !== 'B' || change !== 'refuse', destination_available: true,
           submissions: { instance_id: bootstrap.instance_id, items: [] } };
       } };
-      const writer = mountWriting(host, { bootstrap, topicId, selection, api, signal: life.signal,
+      const writer = mountWriting(host, { bootstrap, topicId, threadId: 'A', selection, api, signal: life.signal,
         messages: () => messages }, {});
       function type(text) {
         field.focus();
