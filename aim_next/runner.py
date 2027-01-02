@@ -13,7 +13,7 @@ from . import journal, request_trace
 from .database_contention import WriteHold, read_refusals
 from . import work
 from .wake_health import ANSWERING
-from .health import REASON
+from .health import DUE_KEY, REASON
 from .hosted_notice import MAX_LISTED
 from .hosted_recovery import IDLE_REFRESH, MCP_RETRYABLE_STATES
 from . import builder_wake, checks_watch
@@ -185,6 +185,10 @@ def _usage(value):
     return counts
 
 
+# An idle renewal still commits the lease and moves the Health deadline.
+_IDLE_RENEWAL = object()
+
+
 class Runner:
     def _effect(self, guard, action, *, content_unchanged=False, prepare=None):
         from .store import _connect
@@ -213,7 +217,7 @@ class Runner:
             result, changed = action(db, now, prepared) if prepare is not None else action(db, now)
             if changed:
                 # What is red may have changed with this act (health.py).
-                self._health_commit(db, now, content_unchanged=content_unchanged)
+                self._health_commit(db, now, content_unchanged=content_unchanged or changed is _IDLE_RENEWAL)
                 guard.verify()
                 commit_started = True
                 journal.commit(db, self.path)
@@ -313,14 +317,20 @@ class Runner:
             claim = db.execute("SELECT claim_until_ms FROM recipient_schedule INDEXED BY active_claim_end WHERE claim_token IS NOT NULL ORDER BY claim_until_ms DESC LIMIT 1").fetchone()
             if claim and claim[0] > until:
                 raise RunnerError("LEASE_TOO_SHORT", "The singleton must outlast every outstanding claim", retryable=True)
+            before = db.total_changes
             day_cover_history.prune(self, db, prune_plan)
-            db.execute("UPDATE runner_state SET lease_until_ms=? WHERE id=1", (until,))
+            lease = db.execute("UPDATE runner_state SET lease_until_ms=? WHERE id=1", (until,))
             self._tick_audit_handoffs(db, now)
             wiki_cadence.tick(self, db, now)
             action_schedules.tick(self, db, now)
             pulse_cadence.tick(self, db, now)
             self._tick_day_cover(db, now, refused, runner=state)
-            return {"status": "renewed", "lease_until_ms": until}, True
+            # Count pruning and every tick. A due Health deadline can also
+            # change the open Health page without posting a notice.
+            idle = (lease.rowcount == 1 and db.total_changes == before + 1 and
+                    db.execute("SELECT 1 FROM metadata WHERE key=? AND CAST(value AS INTEGER)>?",
+                               (DUE_KEY, now)).fetchone() is not None)
+            return {"status": "renewed", "lease_until_ms": until}, _IDLE_RENEWAL if idle else True
         if getattr(self, "_day_cover_pruning", False):
             return self._effect(guard, action, prepare=lambda: day_cover_history.prepare(self, guard, runner_token))
         return self._effect(guard, action)
