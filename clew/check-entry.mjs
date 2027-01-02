@@ -128,6 +128,8 @@ async function visit(browser, origin, build, clew) {
     if (meta !== undefined) assert.equal(meta, stamp);
     const content = !clew && meta !== undefined;
     const app = content ? imports['/app.mjs'] : imports['/'] + 'app.mjs';
+    const shared = clew && imports[imports['/'] + 'clew-shared.mjs'];
+    if (clew) assert.match(shared, /^\/c\/clew-shared\.[a-f0-9]{12}\.mjs$/);
     const startup = content ? imports['/startup-app.mjs'] : imports['/'] + 'startup-app.mjs';
     if (content) {
       assert.match(app, /^\/c\/app\.[a-f0-9]{12}\.mjs$/);
@@ -147,7 +149,7 @@ async function visit(browser, origin, build, clew) {
       const result = totals[pathname.endsWith('.css') ? 'css' : 'script'];
       const body = await asset.body();
       const bytes = body.length;
-      if (content && result === totals.script) {
+      if ((content && result === totals.script) || pathname === shared) {
         const [, name, digest, extension] = pathname.match(/^\/c\/(.+)\.([a-f0-9]{12})\.(m?js)$/) || [];
         assert.equal(digest, createHash('sha256').update(body).digest('hex').slice(0, 12), pathname);
         assert.equal(imports['/' + name + '.' + extension], pathname);
@@ -161,6 +163,7 @@ async function visit(browser, origin, build, clew) {
     }
     const paths = assets.map(asset => asset.pathname);
     assert(paths.includes(app));
+    if (clew) assert.equal(paths.filter(path => path === shared).length, 1);
     if (clew) assert(!paths.some(path => /\/startup-app(?:\.[a-f0-9]{12})?\.mjs$/.test(path)));
     else assert(paths.includes(startup));
     assert(totals.css.requests && totals.script.requests);

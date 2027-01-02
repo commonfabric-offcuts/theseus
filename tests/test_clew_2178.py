@@ -84,7 +84,7 @@ class ClewPages(unittest.TestCase):
             self.assertEqual(self.local_page(path)[0], 404, path)
         self.assertEqual(old, self.local_page('/')[2])
 
-    def test_clew_entry_preloads_and_lazy_assets_use_its_stamp(self):
+    def test_clew_shared_import_and_preload_use_the_same_immutable_bytes(self):
         clew = self.local.clew_build
         self.assertIsNotNone(clew.index)
         page = self.check_page(self.local_page('/clew/'), b'fixture-session')
@@ -95,18 +95,73 @@ class ClewPages(unittest.TestCase):
         self.assertEqual(entry, prefix + 'app.mjs')
         self.assertEqual(body, clew.files['app.mjs'])
         text, = re.findall(rb'<script type="importmap">(.*?)</script>', page, re.S)
-        self.assertEqual(json.loads(text)['imports'], {'/': prefix, '/b/': '/b/'})
+        shared = 'clew-shared.mjs'
+        source = clew.files[shared]
+        url = f'/c/clew-shared.{hashlib.sha256(source).hexdigest()[:12]}.mjs'
+        self.assertEqual(clew.content_modules, {url: shared})
+        self.assertIn('./' + shared, list(web_build.module_specifiers(body)))
+        self.assertEqual(list(web_build.module_specifiers(source)), [])
+        imports = json.loads(text)['imports']
+        self.assertEqual(imports['/'], prefix)
+        self.assertEqual(imports['/b/'], '/b/')
+        self.assertEqual(imports[prefix + shared], url)
         hints = re.findall(rb'<link rel="modulepreload" href="([^"]+)"', page)
+        self.assertEqual(hints, [url.encode()])
+        for request in (self.local_page, self.call):
+            status, headers, body = request(url)
+            self.assertEqual(status, 200)
+            self.assertIn('immutable', headers['Cache-Control'])
+            self.assertEqual(body, source)
+            self.assertEqual(request(prefix + shared)[2], source)
+            self.assertEqual(request(url.replace('shared.', 'shared.bad'))[0], 404)
+        self.assertEqual(self.local_page('/' + shared)[0], 404)
+        self.assertNotIn(url, self.local.build.content_modules)
         # Knowledge and Search load stylesheets relative to their modules.
         lazy = ('knowledge.mjs', 'knowledge.css', 'search.mjs', 'search.css')
-        for url in [hint.decode() for hint in hints] + [prefix + name for name in lazy]:
-            self.assertTrue(url.startswith(prefix), url)
-            status, _, body = self.local_page(url)
-            self.assertEqual(status, 200, url)
-            self.assertEqual(body, clew.files[url[len(prefix):]], url)
+        for name in lazy:
+            self.assertNotIn(prefix + name, imports)
+            status, _, body = self.local_page(prefix + name)
+            self.assertEqual(status, 200, name)
+            self.assertEqual(body, clew.files[name], name)
+
+    def test_clew_only_changes_reuse_the_shared_url_until_its_bytes_change(self):
+        checkout = self.path.parent
+        site = checkout / 'clew/public'
+        site.mkdir(parents=True)
+        for name in ('index.html', 'boot.js'):
+            (site / name).write_bytes(self.local.clew_build.files[name])
+        entry = site / 'app.mjs'
+        shared = site / 'clew-shared.mjs'
+
+        def snapshot():
+            with patch.object(web_build, '__file__', str(checkout / 'aim_next/web_build.py')):
+                return web_build.load_clew(checkout / 'web')
+
+        entry.write_text('export {};')
+        self.assertEqual(snapshot().content_modules, {})
+        entry.write_text('import "./clew-shared.mjs";')
+        with self.assertRaisesRegex(ValueError, 'missing clew-shared'):
+            snapshot()
+        shared.write_bytes(b'export const value = 1;')
+        first = snapshot()
+        url, = first.content_modules
+        entry.write_text('import "./clew-shared.mjs"; console.log("new Clew");')
+        second = snapshot()
+        self.assertNotEqual(first.stamp, second.stamp)
+        self.assertEqual(first.content_modules, second.content_modules)
+        self.assertEqual(second.asset(url), shared.read_bytes())
+        self.assertIsNone(second.asset(f'/b/{first.stamp}/app.mjs'))
+        shared.write_bytes(b'export const value = 2;')
+        third = snapshot()
+        updated, = third.content_modules
+        self.assertNotEqual(url, updated)
+        self.assertIsNone(third.asset(url))
+        self.assertEqual(third.asset(updated), shared.read_bytes())
+        self.assertIn(updated.encode(), third.index)
+        self.assertNotIn(url.encode(), third.index)
 
     def test_stamped_preloads_follow_static_imports(self):
-        # The bundled Clew entry currently has no static imports.
+        # Ordinary imports without a dedicated content URL retain the build stamp.
         site = self.path.parent / 'companion'
         site.mkdir()
         for name in ('index.html', 'boot.js'):

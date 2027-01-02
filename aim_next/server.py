@@ -1323,13 +1323,13 @@ class Handler(BaseHTTPRequestHandler):
         self._public_file(unquote(path), page_bearer=self.server.session_token)
 
     def _public_build(self, path):
-        # The short address is only for the document. Every Clew asset
-        # must name that build explicitly, including the sign-in bundle.
+        # The short address is only for the document. Assets must match
+        # Clew's stamp or an exact content address in this snapshot.
         clew = self.server.clew_build
         if clew is not None:
             if path in ('/clew', '/clew/'):
                 return clew, '/'
-            if path.startswith(web_build.PREFIX + clew.stamp + '/'):
+            if clew.immutable(path):
                 return clew, path
         return self.server.build, path
 
