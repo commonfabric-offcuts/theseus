@@ -129,7 +129,9 @@ async function exercise(browser, origin, width, post) {
         range.selectNodeContents(head.firstElementChild);
         const parts = [...range.getClientRects()];
         const first = parts.filter(rect => rect.top < parts[0].bottom);
-        const start = thread.getPointAtLength(0), end = thread.getPointAtLength(thread.getTotalLength());
+        const arm = document.querySelector('#thread-arm') ?? thread;
+        const start = arm.getPointAtLength(0).matrixTransform(arm.getScreenCTM());
+        const end = thread.getPointAtLength(thread.getTotalLength());
         const turn = document.querySelector('#thread-panel').getBoundingClientRect().left + 15;
         const lines = head.firstElementChild.offsetHeight / 25;
         const edge = lines === 1 ? head.getBoundingClientRect().right : Math.max(...first.map(rect => rect.right));

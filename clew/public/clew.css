@@ -212,6 +212,39 @@ button:enabled, a[href] { cursor: pointer; }
 #held-close-thread { flex: none; }
 #thread-title { scroll-margin-top: var(--held-top, 0px); }
 #held-connector { display: none; }
+/* The title end moves with its sticky row. Clip the upward and downward
+   strokes from the fixed rail at the row's bend. Only the length between
+   bends is visible, even while the browser scrolls ahead of script. */
+.title-arm, .title-arm svg, .title-arm span {
+  position: absolute;
+  inset: 0 auto auto 0;
+  width: 1px;
+  height: 1px;
+  overflow: visible;
+  pointer-events: none;
+}
+#clew > .title-arm {
+  position: sticky;
+  height: 0;
+  margin-inline-start: calc(-1 * var(--start));
+  z-index: 5;
+}
+.show-settings #clew > .title-arm,
+#clew[data-thread-renaming] #thread-head .title-arm { visibility: hidden; }
+.title-arm svg { stroke: var(--way); stroke-width: 1.5; stroke-linecap: round; fill: none; }
+.title-arm span { top: var(--joint); clip-path: inset(0 -100vw -100vh); }
+.title-arm span:last-child { clip-path: inset(-100vh -100vw 1px); }
+.title-arm span::before {
+  content: '';
+  position: fixed;
+  left: calc(var(--turn) - 1px);
+  width: 2px;
+  top: 0;
+  height: var(--rail);
+  background: var(--way);
+  opacity: .75;
+}
+.title-arm span:last-child::before { top: var(--rail); bottom: 0; height: auto; }
 @media (min-width: 1200px) and (min-height: 640px) {
   #clew > .held-header {
     position: sticky;
@@ -223,8 +256,14 @@ button:enabled, a[href] { cursor: pointer; }
     padding-inline-start: var(--start);
   }
   #held .held-topic, #held .held-back { display: none; }
-  /* Keep the original row in flow for measurement, but retire both of
-     its controls when the desktop header takes over. */
+  /* Clamp the inline row until the held copy takes over. Its normal
+     position then tells us when to show the original again. */
+  .held-header ~ #held[hidden] ~ #thread-head {
+    position: sticky;
+    top: var(--held-top);
+    z-index: 4;
+    background: var(--room);
+  }
   .held-header ~ #held:not([hidden]) ~ #thread-head > * { visibility: hidden; }
   .held-header ~ #held #held-connector { display: block; }
   .held-line { gap: 0; padding-block: 8px; border-bottom: none; }

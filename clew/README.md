@@ -444,8 +444,9 @@ refused read. The unit tests replay the extra error WebKit sometimes emits.
 The cover check supplies short and long covers in the loopback opening
 response and stubs the refresh receipt. It checks the target and revision,
 the section tabs, cover replacement and the held name in both engines at
-three widths. At 1280 px it samples both connectors on the first frame of
-each scroll step, including both directions across the pinned title. One,
+three widths. At 1280 px it checks both connectors after the first frame of
+each scroll step, including both directions across the pinned title. It
+also checks that each moving end shares its title’s sticky position. One,
 two and four lines exercise focus, the actions menu and the cover or info
 drop-down. At 390 px it checks that native overscroll remains enabled.
 Opening the drop-down keeps one cover in the document.

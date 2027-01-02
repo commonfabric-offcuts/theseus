@@ -164,7 +164,7 @@ export function mountCover(doc, signal, { api, bootstrap, refresh, place }) {
   ];
   function alignTitle() {
     if (!active || !desktopTop) return;
-    const inline = titleRow.getBoundingClientRect().top >= desktopTop;
+    const inline = titleRow.getBoundingClientRect().top > desktopTop;
     if (inline === held.hidden) return;
     const focus = doc.activeElement;
     held.hidden = inline;

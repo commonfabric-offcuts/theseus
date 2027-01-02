@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 
-// Sample the first frame after each step. A second frame would let a late
-// observer or connector redraw hide an entire frame of drift.
+// A task after the first animation frame lets the scroll handler's own
+// frame callbacks draw the paths before we measure them.
 export async function checkHeader(page, lines, hasCover) {
   const held = page.locator('.held-title'), title = page.locator('#thread-title');
   await page.locator('#topic-line[d]').waitFor({ state: 'attached' });
@@ -11,11 +11,20 @@ export async function checkHeader(page, lines, hasCover) {
   await title.focus();
   const rows = await page.evaluate(async () => {
     const get = id => document.getElementById(id);
-    const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
+    const frame = () => new Promise(resolve => requestAnimationFrame(() => {
+      const channel = new MessageChannel();
+      channel.port1.onmessage = () => {
+        channel.port1.close();
+        channel.port2.close();
+        resolve();
+      };
+      channel.port2.postMessage(null);
+    }));
     const end = (id, last) => {
-      const path = get(id);
+      const arm = get(id.replace('-line', '-arm'));
+      const path = arm ?? get(id);
       if (!path.hasAttribute('d')) throw new Error(id + ' disappeared');
-      return path.getPointAtLength(last ? path.getTotalLength() : 0).matrixTransform(path.getScreenCTM()).y;
+      return path.getPointAtLength(!arm && last ? path.getTotalLength() : 0).matrixTransform(path.getScreenCTM()).y;
     };
     await document.fonts.ready;
     await frame();
@@ -42,6 +51,8 @@ export async function checkHeader(page, lines, hasCover) {
         lines: text.offsetHeight / parseFloat(getComputedStyle(text).lineHeight),
         dotsX: dots.x, dotsY: dots.y, focus: document.activeElement === button,
         topicError: end('topic-line', true) - mid, threadError: end('thread-line', false) - line.y - line.height / 2,
+        attached: get('thread-arm')?.closest('#held, #thread-head') === button.closest('#held, #thread-head') &&
+          get('topic-arm')?.closest('.title-arm')?.nextElementSibling === header,
         opaque: getComputedStyle(header).backgroundColor === getComputedStyle(get('clew')).backgroundColor });
     }
     return samples;
@@ -59,6 +70,9 @@ export async function checkHeader(page, lines, hasCover) {
     assert(Math.abs(row.dotsY - first.dotsY + travel) < 0.1, reason);
     assert(row.focus && row.opaque, reason);
   }
+  // A path redrawn on the next scroll event can pass a step test even
+  // though the compositor has already moved the words away from it.
+  assert(rows.every(row => row.attached), 'Connectors must move with their headings');
   assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).overscrollBehaviorY), 'none');
   await page.locator('#held-more').click();
   await page.getByRole('menu').waitFor();
@@ -89,5 +103,11 @@ export async function checkHeader(page, lines, hasCover) {
     }, [original, copy]);
     assert.deepEqual(focused, [true, true], original);
   }
+  await page.keyboard.press('Escape');
+  await page.evaluate(async () => {
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    scrollTo({ top: 0, behavior: 'instant' });
+  });
+  await title.waitFor();
   console.log('Header', lines, 'lines, cover', hasCover, rows.length, 'frames');
 }
