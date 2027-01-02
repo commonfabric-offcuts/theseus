@@ -415,7 +415,8 @@ class DossierBatch:
 
     def _write_batch_act(self, db, actor, topic, message, delta, value):
         kind = delta["kind"]
-        version = self._record_act(db, kind.split(".")[1], message, actor, actor, value, delta["after_revision"], tell=False)
+        version = self._record_act(db, kind.split(".")[1], message, actor, actor, value, delta["after_revision"],
+                                   tell=False, at_ms=value.get("done_ms"))
         if kind == "stack.aside":
             delta["order"] = dossier_order.stored_rank(db, actor, topic["id"], message["id"])
         return version

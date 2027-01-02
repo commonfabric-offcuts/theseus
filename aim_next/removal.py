@@ -77,8 +77,9 @@ def content_ids(answer, pairs, args=None):
                     or 'draft_generation' in item and 'send_operation_id' in item
                     or 'generation' in item and 'source_ref' in item and 'body' in item):
                 return
-            if not item.get('withheld') and any(item.get(key) for key in (
-                    'body', 'opening', 'excerpt', 'post_preview', 'attachments', 'attachment', 'media_id')):
+            if not item.get('withheld') and (
+                    item.get('body') or item.get('opening') or item.get('excerpt') or item.get('post_preview')
+                    or item.get('attachments') or item.get('attachment') or item.get('media_id')):
                 ref = item.get('source_ref') or item.get('source')
                 if isinstance(ref, dict) and ref.get('kind') == 'message':
                     ids.add(ref.get('id'))
@@ -96,10 +97,13 @@ def content_ids(answer, pairs, args=None):
                 ids.update(item[key] for key in ("message_id", "title_source_id", "topic_title_source_id") if item.get(key))
             if isinstance(item.get('first'), dict) and not item['first'].get('withheld') and (item['first'].get('body') or item['first'].get('attachments')):
                 ids.add(item.get('root_id'))
-            for child in item.values():
-                walk(child)
+            children = item.values()
         elif isinstance(item, (list, tuple)):
-            for child in item:
+            children = item
+        else:
+            return
+        for child in children:
+            if isinstance(child, (dict, list, tuple)):
                 walk(child)
     walk(answer)
     if isinstance(answer, dict) and 'media_id' in answer and isinstance(args, dict):
