@@ -1,8 +1,18 @@
+import { pieceFailed } from './recovery.mjs';
 import { afterPaint } from '../../web/after-paint.mjs';
 import { checkedView } from '../../web/freshness.mjs';
 import { spokenNode } from '../../web/times.mjs';
 
 export const pinKey = pin => JSON.stringify([pin.kind, pin.id, pin.attachment_id]);
+
+// Core receipts identify the operation but carry no ordering field.
+// Stamp the first send, keeping retries of that operation in their place.
+const attempts = new WeakMap();
+let lastAttempt = 0;
+export function pinAttempt(request) {
+  if (!attempts.has(request)) attempts.set(request, ++lastAttempt);
+  return attempts.get(request);
+}
 
 export function pinTime(pin, doc) {
   const stamp = pin.edited_ms ?? (pin.kind === 'message' ? pin.sent_ms : null);
@@ -51,7 +61,30 @@ export function offerPins(page, signal, session, actions) {
   small.setAttribute('aria-expanded', 'true');
   const current = () => !signal.aborted && !api.peopleChecking && !page.hidden && page.dataset.topic === topicId;
   let summary, reading, owner, selected, view, afterClose;
+  let refusedThrough = 0;
+  const confirmedAt = new Map();
 
+  // Both the pin rail above the threads and the marks inside them can
+  // move a pressed row. Let the click land before applying a late read.
+  let press, release, releaseTimer;
+  function endPress() {
+    clearTimeout(releaseTimer);
+    release?.();
+    press = release = null;
+  }
+  page.addEventListener('pointerdown', event => {
+    if (!event.isPrimary) return;
+    clearTimeout(releaseTimer);
+    if (!event.target.closest('#current-thread, a[data-thread-id]')) return endPress();
+    press ??= new Promise(resolve => { release = resolve; });
+  }, { signal, capture: true });
+  for (const type of ['pointerup', 'pointercancel']) doc.addEventListener(type, event => {
+    if (press && event.isPrimary) releaseTimer = setTimeout(endPress, 0);
+  }, { signal, capture: true });
+  window.addEventListener('blur', endPress, { signal });
+  signal.addEventListener('abort', endPress, { once: true });
+
+  const markThreads = pieces => rail.dispatchEvent(new CustomEvent('thread-pins', { detail: pieces }));
   const dirty = new Set(), notebookIds = new Set();
   let timer;
   function refresh(hits) {
@@ -88,15 +121,38 @@ export function offerPins(page, signal, session, actions) {
     // under its saved identity. Remember only IDs, for this visit.
     for (const pin of pieces) if (pin.kind === 'page') notebookIds.add(pin.id);
     summary = pieces;
+    markThreads(pieces);
     if (layout) rail.dispatchEvent(new Event('pins-layout'));
     view?.update(pieces, dirty);
   }
+  // A refusal must clear every pin immediately, even during a press.
+  // Keep only the space the rail and marked links occupied until release.
+  function reserveSpace() {
+    if (!press || !summary?.length) return;
+    const rows = [rail, list];
+    for (const mark of page.querySelectorAll('.thread-pin')) {
+      rows.push(mark.closest('#current-thread, a[data-thread-id]'));
+    }
+    // The rail has already shrunk. A rounded CSS height followed by a
+    // second flex pass can move the pressed thread before its click.
+    const shrink = rail.style.flexShrink;
+    const sizes = rows.map(row => [row, row.style.height,
+      row === rail ? rail.getBoundingClientRect().height + 'px' : getComputedStyle(row).height]);
+    rail.style.flexShrink = '0';
+    for (const [row, , height] of sizes) row.style.height = height;
+    void press.then(() => {
+      for (const [row, original] of sizes) row.style.height = original;
+      rail.style.flexShrink = shrink;
+    });
+  }
+
   function readSummary(fresh = false, background = false) {
     if (reading && !fresh) return reading;
     clearTimeout(timer);
     timer = null;
     const pending = api.view('topic_pins', { topic_id: topicId },
-      { signal, readClass: owner && !background ? undefined : 'background', whileBusy: current }).then(answer => {
+      { signal, readClass: owner && !background ? undefined : 'background', whileBusy: current }).then(async answer => {
+      if (press) await press;
       if (!current()) return;
       if (reading !== pending) return reading;
       const result = checkedView(answer, bootstrap.instance_id);
@@ -106,10 +162,39 @@ export function offerPins(page, signal, session, actions) {
     }).catch(error => {
       // The first opening may be waiting on a rail request superseded
       // by a live refresh. Only the current request can fail that open.
-      if (reading === pending) throw error;
+      if (reading === pending) {
+        // A refused read retires every saved row and body. A transient
+        // failure cannot undo a confirmed change or move existing rows.
+        if (current() && (error.status === 403 || error.details?.error?.code === 'FORBIDDEN')) {
+          refusedThrough = lastAttempt;
+          confirmedAt.clear();
+          notebookIds.clear();
+          reserveSpace();
+          paint([]);
+        }
+        throw error;
+      }
       return reading;
     }).finally(() => { if (reading === pending) reading = null; });
     return reading = pending;
+  }
+
+  // Both command paths call this only after verifying the receipt.
+  // Use the visible piece until the next summary supplies full metadata.
+  function confirmed(pin, pinned, order) {
+    const key = pinKey(pin);
+    if (!current() || !(order > (confirmedAt.get(key) ?? refusedThrough))) return;
+    confirmedAt.set(key, order);
+    function apply() {
+      if (!current() || confirmedAt.get(key) !== order) return;
+      const pieces = summary ?? [];
+      const index = pieces.findIndex(piece => pinKey(piece) === key);
+      if (pinned && index < 0) paint([...pieces, pin]);
+      if (!pinned && index >= 0) paint(pieces.filter((_, i) => i !== index));
+    }
+    if (press) void press.then(apply);
+    else apply();
+    void readSummary(true).catch(() => {});
   }
 
   function hide() {
@@ -132,7 +217,7 @@ export function offerPins(page, signal, session, actions) {
     if (history.state?.clewPins) history.back();
     else hide();
   }
-  async function open(key, restore = false) {
+  async function open(key, { restore = false, focusTitle = false } = {}) {
     if (!current()) return;
     if (owner) {
       if (!key || afterClose) return;
@@ -160,9 +245,9 @@ export function offerPins(page, signal, session, actions) {
         if (owner !== visit) return;
         if (!current()) return close();
         view = module.mountPins({ ...actions, page, signal, session, current, entry, tabs, close,
-          load: () => readSummary(true), searchSignal: () => owner.signal });
+          confirmed, searchSignal: () => owner.signal });
       }
-      view.show(summary);
+      view.show(summary, { focusTitle });
       if (summary) {
         if (selected) view.focus(selected);
         // Never let a late refresh move focus or close the cached page.
@@ -174,7 +259,10 @@ export function offerPins(page, signal, session, actions) {
         if (selected) view.focus(selected);
       }
     } catch {
-      if (owner === visit) close(() => { get('reader-status').textContent = 'Couldn’t open pinned pieces. Try again.'; });
+      if (owner === visit) {
+        const key = selected;
+        close(() => pieceFailed('Pinned', signal, { key }));
+      }
     } finally {
       if (owner === visit) entry.removeAttribute('aria-busy');
     }
@@ -207,7 +295,10 @@ export function offerPins(page, signal, session, actions) {
     close();
   }, { signal });
   window.addEventListener('clew:pins', event => {
-    if (event.detail === topicId) void readSummary(true).catch(() => {});
+    if (event.detail !== topicId) return;
+    const change = event.pinChange;
+    if (change) confirmed(change.pin, change.pinned, change.order);
+    else void readSummary(true).catch(() => {});
   }, { signal });
   const cancel = afterPaint(window, () => {
     if (current() && !summary) void readSummary().catch(() => {});
@@ -238,8 +329,8 @@ export function offerPins(page, signal, session, actions) {
     if (kind === 'linked_knowledge' && id === actions.workspaceId) return summary?.some(pin => pin.kind === 'wiki_page');
     return false;
   }
-  return { refresh, watches, updateTopic: () => view?.updateTopic(), restoreEntry() {
-    if (history.state?.clewPins) void open(history.state.clewPins.key, true);
+  return { open, refresh, watches, updateTopic: () => view?.updateTopic(), restoreEntry() {
+    if (history.state?.clewPins) void open(history.state.clewPins.key, { restore: true });
     else if (owner) hide();
     else return false;
     return true;

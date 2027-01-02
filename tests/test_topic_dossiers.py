@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 from aim_next import edit_placement
 from aim_next.contract import LIMITS, Refusal, _json
-from aim_next.dossier_feed import _archived, recent_members
+from aim_next.dossier_feed import REPLIES, _archived
 from aim_next.message_edit import Reading, reading
 from aim_next.stacks import StackRoots
 from aim_next.store import _connect
@@ -121,6 +121,7 @@ class TopicDossiersCase(StackCase):
         self.assertNotIn("Private draft words", json.dumps(second))
         other = self.store.view("agent-a", "topic_open_dossiers", args)["items"][0]
         self.assertIs(other["reply_draft"], False)
+        self.assertTrue({"hands", "message_id", "reason", "who", "agent_count", "since", "sign"}.isdisjoint(other))
         ordinary = self.store.view("owner", "topic_open_dossiers", dict(args, one_dossier=False))["items"][0]
         self.assertNotIn("reply_draft", ordinary)
         self.committed(self.command("draft.save", dict(draft, body=""), target=target, expected={"draft_revision": 1}))
@@ -330,8 +331,8 @@ class TopicDossiersCase(StackCase):
             db, _ = _connect(self.path)
             token = reading.set(Reading(True, 0, {held}, "test"))
             try:
-                tails = recent_members(db, "owner", "t1", [{"id": root}])
-                summary = edit_placement.reply_summaries(db, "owner", tails, {})[root]
+                tails, summaries = edit_placement.reply_previews(db, "owner", [root], {}, REPLIES + 1)
+                summary = summaries[root]
                 self.assertEqual([row["id"] for row in tails[root]], [newest, held, removed])
                 self.assertEqual(summary["id"], sent)
                 self.assertEqual(summary["reply_total"], 4)
@@ -677,9 +678,9 @@ class TopicDossiersCase(StackCase):
 
             db.set_progress_handler(count, 1)
             try:
-                tails = recent_members(db, "owner", "t1", [{"id": target}])
+                tails, summaries = edit_placement.reply_previews(db, "owner", [target], {}, REPLIES + 1)
                 self.assertEqual([row["id"] for row in tails[target]], list(reversed(replies)))
-                self.assertEqual(edit_placement.reply_summaries(db, "owner", tails, {})[target]["reply_total"], 3)
+                self.assertEqual(summaries[target]["reply_total"], 3)
                 return steps[0]
             finally:
                 db.close()
@@ -768,8 +769,11 @@ class TopicDossiersCase(StackCase):
         self.assertEqual(older_row["title"], "Older trail")
         self.assertTrue(older_row["waits"])
         self.assertGreater(older_row["unread"], 0)
+        # The reader has an Ask here but has never written in this thread.
+        handoff = dict(hands="none", message_id=None, reason=None, who=None, agent_count=0, since=None, sign=None)
         self.assertEqual(set(older_row), {"root_id", "title", "unread", "waits", "starred", "kind", "stage",
-                                         "wait_counts", "placement", "activity_ms"})
+                                         "wait_counts", "placement", "activity_ms", *handoff})
+        self.assertEqual({key: older_row[key] for key in handoff}, handoff)
         self.assertIsNone(older_row["placement"]["through"])
         self.assertEqual(older_row["placement"]["aside_revision"], 0)
         self.post("Another reader brings it back", reply_to=archived, addressees=["owner"], intent="tell")
