@@ -118,11 +118,13 @@ function connector(rail, signal) {
     const composing = panel.closest('[data-new-thread]');
     if (!composing && name.hidden) return;
     const clip = composing ? box : get('threads').getBoundingClientRect();
-    const from = firstLine(composing ? draft : held.hidden ? name : heldTitle);
+    const words = held.hidden ? name.firstElementChild : heldTitle;
+    const from = firstLine(composing ? draft : words);
     const to = firstLine(composing ? writing : active.firstElementChild);
     if (!from || !to || from.y < 0 || from.y > innerHeight ||
         to.y < Math.max(0, clip.top) || to.y > Math.min(innerHeight, clip.bottom)) return;
-    return route(from.right + 10, from.y, box.left + 15, to.y, to.left - 8);
+    const start = !composing && words.offsetHeight <= 25 ? words.parentElement.getBoundingClientRect().right + 8 : from.right + 10;
+    return route(start, from.y, box.left + 15, to.y, to.left - 8);
   }
   function draw() {
     frame = null;

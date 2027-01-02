@@ -106,6 +106,10 @@ function paint(host, item, session, showChanges) {
     struck: item.struck, showChanges, images: { of: lineImage, node: picture },
     afterDraw() {
       if (signal?.aborted) return;
+      // Paint on the bubble itself. Its opaque background would hide
+      // the shared painter’s default field on the enclosing card.
+      host.toggleAttribute('data-designed-words', !item.preview);
+      host.dataset.revision = item.revision;
       spacePassages(host);
       if (item.body?.includes('?')) handOffLinks(host);
       for (const file of pictures.values()) if (!used.has(file.id)) host.append(picture(file));

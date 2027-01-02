@@ -78,6 +78,7 @@ export function topicList({ api, refreshes = refreshQueue(api), bootstrap, paint
     });
     let { snapshot, checkpoints } = recent.get(workspace) ?? {};
     let disclosure = 0, painted = false;
+    let countsBeforeBaseline = !workspace && Boolean(first);
     const requested = new Map();
     if (snapshot) {
       disclosure = snapshot.disclosure + 1;
@@ -86,7 +87,7 @@ export function topicList({ api, refreshes = refreshQueue(api), bootstrap, paint
     const info = async (read, signal) => {
       // The directory already loads outcome names and conversation IDs.
       // Reuse it on opening so the pinned row costs no extra request.
-      const listed = !checkpoints && await lookup?.(workspace);
+      const listed = !checkpoints && await lookup?.(workspace, countsBeforeBaseline);
       signal.throwIfAborted();
       const found = listed || (await read('workspace', { workspace_id: workspace })).workspace;
       if (found?.id !== workspace || typeof found.title !== 'string') throw Error('Invalid outcome.');
@@ -209,7 +210,11 @@ export function topicList({ api, refreshes = refreshQueue(api), bootstrap, paint
       }
       signal.throwIfAborted();
       if (revision !== disclosure) return;
-      changes?.(observed);
+      // When the directory chose the workspace, a follow change between
+      // that list and the baseline has no projected key. Recheck counts
+      // on the first refresh, whether Live arrived early or late.
+      changes?.(observed, countsBeforeBaseline && painted);
+      if (painted) countsBeforeBaseline = false;
       checkpoints = saved;
       missed.clear();
       save(next);

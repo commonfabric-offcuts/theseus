@@ -197,18 +197,38 @@ test('the same message owns a renewed thumb and each canonical emoji revision', 
   assert.deepEqual(sent[1].args, { emoji: '❤️', reacted: false });
 });
 
-test('a mismatched pin receipt cannot confirm another card or a whole dossier', async () => {
-  const { pin, hints, state, sent } = setup();
+test('a mismatched pin receipt cannot confirm another card or a whole dossier', async t => {
+  const { pin, message, hints, state, sent } = setup();
+  const prior = globalThis.window;
+  globalThis.window = new EventTarget();
+  t.after(() => {
+    if (prior === undefined) delete globalThis.window;
+    else globalThis.window = prior;
+  });
+  const notices = [], orders = [];
+  window.addEventListener('clew:pins', ({ detail, pinChange: { pin, pinned, order } }) => {
+    orders.push(order);
+    notices.push([detail, pin.kind, pin.id, pin.root_id, pinned]);
+  });
   for (const change of [{ message_id: 'child' }, { topic_id: 'trail' }, { kind: 'dossier' }, { pinned: false }]) {
     state.receipt = r => ({ ...saved(r), result: { ...toolbarReceipt(r).result, ...change } });
     assert.equal(await pin(root, true), undefined);
     assert.match(hints.at(-1), /Unconfirmed/);
   }
   state.receipt = toolbarReceipt;
-  await pin(root, true);
+  assert.deepEqual(notices, []);
+  assert.equal((await pin(root, true)).pinned, true);
   assert.equal(state.refreshes, 1);
   assert(sent.every(r => r === sent[0]));
   assert.deepEqual(sent[0].args, { kind: 'message', pinned: true });
+  await pin(child, false);
+  await message(root, 'pin', new Map(), false);
+  assert(orders[0] < orders[1] && orders[1] < orders[2]);
+  assert.deepEqual(notices, [
+    ['garden', 'message', 'root', 'root', true],
+    ['garden', 'message', 'child', 'root', false],
+    ['garden', 'dossier', 'root', 'root', true],
+  ]);
 });
 
 test('an open topic menu follows badges and aliases but never a different action or permission', () => {
