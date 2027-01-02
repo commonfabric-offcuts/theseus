@@ -529,6 +529,9 @@ function readInlineSpans(m, { partial = false, meter, coverFragments = false, co
   // escapes are read from the left here as the line reads them. The line asks
   // only at a ( straight after a ], which no escape here can hold, so from
   // there on both readings agree.
+  // A plain excerpt can end inside a destination. In that mode alone,
+  // n means it runs to the cut. Keep the label without inventing a link.
+  const cut = partial && labelsOnly ? n : -1;
   const closes = new Int32Array(n + 1).fill(-1);
   const escaped = new Uint8Array(n);
   {
@@ -539,6 +542,7 @@ function readInlineSpans(m, { partial = false, meter, coverFragments = false, co
       else if (text[k] === '(') open.push(k);
       else if (text[k] === ')' && open.length) closes[open.pop()] = k;
     }
+    if (cut === n) for (const at of open) closes[at] = cut;
     tick(meter, n);
   }
   // An angle destination may hold spaces and unmatched parentheses. Find its
@@ -547,11 +551,11 @@ function readInlineSpans(m, { partial = false, meter, coverFragments = false, co
   // inside it are boundaries. Ordinary destinations keep the pass above.
   const angleCloses = new Int32Array(n + 1).fill(-1);
   {
-    let to = -1;
+    let to = cut;
     for (let k = n - 1; k >= 0; k--) {
       if (escaped[k]) continue;
       if (text[k] === '\n' || text[k] === '\r') to = -1;
-      else if (text[k] === '>') to = text[k + 1] === ')' ? k + 1 : -1;
+      else if (text[k] === '>') to = text[k + 1] === ')' ? k + 1 : k === n - 1 ? cut : -1;
       else if (text[k] === '<') {
         if (k > 0 && text[k - 1] === '(' && !escaped[k - 1]) angleCloses[k - 1] = to;
         to = -1;
@@ -589,6 +593,10 @@ function readInlineSpans(m, { partial = false, meter, coverFragments = false, co
       else if (c === ']' && open.length) {
         const opener = open.pop(), angled = text[k + 2] === '<';
         const u = k > opener.at + 1 && text[k + 1] === '(' ? (angled ? angleCloses[k + 1] : closes[k + 1]) : -1;
+        if (u === n && !opener.holdsLink) {
+          named[opener.at] = { words: k, end: n, link: null };
+          break;
+        }
         const target = u > 0 && !opener.holdsLink ? unescaped(text.slice(k + (angled ? 3 : 2), u - (angled ? 1 : 0))) : '';
         // A cover can ask the parser for a heading target. It receives the
         // fragment as data, without giving the ordinary link renderer a URL.
@@ -978,8 +986,8 @@ export function withoutInlineEmphasis(text, { linkLabels = false } = {}) {
 
 // Drop paired delimiters, never the literal marks inside code or bare URLs.
 // Work from the same spans as the renderer without building interactive nodes.
-export function inlineWords(input) {
-  return stripInlineMarks(input instanceof Mapped ? input : Mapped.of(String(input ?? '')), false);
+export function inlineWords(input, { partial = false } = {}) {
+  return stripInlineMarks(input instanceof Mapped ? input : Mapped.of(String(input ?? '')), false, false, partial);
 }
 
 function inlineMarks(source, spans, emphasisOnly, linkLabels = false) {
@@ -994,8 +1002,8 @@ function inlineMarks(source, spans, emphasisOnly, linkLabels = false) {
   return marks;
 }
 
-function stripInlineMarks(source, emphasisOnly, linkLabels = false) {
-  const marks = inlineMarks(source, readInlineSpans(source, { labelsOnly: !emphasisOnly }), emphasisOnly, linkLabels);
+function stripInlineMarks(source, emphasisOnly, linkLabels = false, partial = false) {
+  const marks = inlineMarks(source, readInlineSpans(source, { labelsOnly: !emphasisOnly, partial }), emphasisOnly, linkLabels);
   return source.text.split('').filter((_, index) => !marks[index]).join('');
 }
 

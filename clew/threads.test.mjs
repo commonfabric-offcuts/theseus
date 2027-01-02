@@ -98,10 +98,13 @@ test('Reader uses the first plain line without changing the source or decorating
     const item = Object.freeze({ body });
     assert.equal(openerTitle(item, { reader: true }), expected);
   }
-  const link = { body: '[Pier](https://example.org/plan', preview: true };
-  assert.equal(openerTitle(link, { reader: true }), '…');
-  assert.equal(openerTitle({ ...link, body: link.body + ')' }, { reader: true }), 'Pier');
   for (const [body, expected] of [
+    ['[Pier](https://example.org/plan', 'Pier'],
+    ['[Pier](<https://example.org/plan', 'Pier'],
+    ['[Pier](<https://example.org/plan>', 'Pier'],
+    ['[Pier](https://example.org/wiki/Pier_(East', 'Pier'],
+    ['[Pier](https://example.org/plan) opens', 'Pier opens'],
+    ['[Pier](some words', '[Pier](some words'],
     ['~~~\nhandlers[i](value)\n~~~\n\nLater', 'handlers[i](value)'],
     ['`handlers[i](value)`', 'handlers[i](value)'],
     ['`[Pier](some`\nLater', '[Pier](some'],

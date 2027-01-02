@@ -37,16 +37,11 @@ function firstLine(blocks, reader, cut) {
     for (const row of rows) {
       if (!row) continue;
       // Emphasis and link labels can continue on the following line.
-      const plain = reader && block.kind !== 'code' ? inlineWords(row) : row.text;
+      const plain = reader && block.kind !== 'code'
+        ? inlineWords(row, { partial: row.end() >= cut }) : row.text;
       const line = plain.split('\n').find(part => part.trim());
       if (!line) continue;
-      if (block.kind === 'code') return line;
-      if (!reader) return inlineWords(line);
-      // Only hide a clipped destination if closing it changes how the
-      // parser reads this line. Literal code and earlier lines stay put.
-      if (row.end() >= cut && line.includes('](') && plain.endsWith(line) &&
-          inlineWords(row.text + ')') !== plain + ')') return '…';
-      return line;
+      return reader || block.kind === 'code' ? line : inlineWords(line);
     }
   }
   for (const quote of quotes) {
