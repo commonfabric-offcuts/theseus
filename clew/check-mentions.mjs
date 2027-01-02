@@ -44,7 +44,8 @@ async function exercise(browser, width, surface, board) {
     await reply().waitFor();
     if (surface === 'window') {
       await frames(page);
-      await page.locator('#thread-title:visible, #held-more:visible').first().press('Enter');
+      await page.locator('#thread-more:visible, #held-more:visible').first().press('Enter');
+      await page.getByRole('menuitem', { name: 'Open in', exact: true }).click();
       [page] = await Promise.all([page.waitForEvent('popup'), page.locator('[data-command=window]').click()]);
       await page.setViewportSize({ width, height: phone ? 520 : 900 });
       await reply().waitFor();

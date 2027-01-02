@@ -1,4 +1,5 @@
 // Functional checks on a disposable loopback board. No timings or speed verdict.
+import { beforePreload } from './check-cold.mjs';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
@@ -27,6 +28,7 @@ async function exercise(engine, browser, width) {
   const phone = width === 390;
   const page = await browser.newPage({ viewport: { width, height: phone ? 844 : 900 },
     hasTouch: phone, isMobile: phone, colorScheme: 'dark' });
+  await beforePreload(page);
   page.setDefaultTimeout(7500);
   const find = css => page.locator(css), sheet = find('#team-list');
   const entry = find('.open-team:visible');
@@ -48,7 +50,7 @@ async function exercise(engine, browser, width) {
       assert(controls.some(([name]) => name === label), label + ' missing');
     assert.deepEqual(controls.filter(([, hit]) => !hit), [], 'covered controls on Team');
     // Inert content can still paint above the page even when a press goes through.
-    assert.equal(await find('#thread-title').evaluate(el => getComputedStyle(el, '::after').visibility), 'hidden');
+    assert.equal(await find('#thread-more').evaluate(el => getComputedStyle(el).visibility), 'hidden');
     assert.deepEqual(await find('#thread-line, #messages, #thread-head, #reply').evaluateAll(els =>
       els.filter(el => getComputedStyle(el).visibility !== 'hidden').map(el => el.id)), []);
   };
@@ -149,7 +151,7 @@ async function exercise(engine, browser, width) {
     await hidden();
     assert.equal(await writer.inputValue(), prior);
     assert.equal(await find('#messages').evaluate(el => el.inert), false);
-    assert.equal(await find('#thread-title').evaluate(el => getComputedStyle(el, '::after').visibility), 'visible');
+    await find(':is(#thread-more, #held-more):visible').first().waitFor();
     await page.goForward();
     await loaded();
     for (const actor of ['visitor','mate']) {

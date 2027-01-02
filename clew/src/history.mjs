@@ -1,4 +1,6 @@
+import { afterPaint } from '../../web/after-paint.mjs';
 import { restoreByline } from './cards.mjs';
+import { readMessageWords } from './words.mjs';
 import { dividerCount, historyGaps, unreadBreaks } from './history-gaps.mjs';
 import { checkedView, readFailure } from '../../web/freshness.mjs';
 import { TOPIC_RECORD_BUDGET } from '../../web/topic-working-set.mjs';
@@ -58,7 +60,7 @@ export function threadHistory({ fold, api, bootstrap, signal, topicId, messageId
   const reply = doc.getElementById('reply');
   const buttons = new Map(), copiedThrough = new WeakMap();
   let current, source, root, loading, holes = [], epoch = 0, fill;
-  let arrival, retry = false, delayed = false, lastCursor, membership;
+  let arrival, retry = false, delayed = false, lastCursor, membership, editDivider, checkingEdits;
   // A burst can leave a hole after the topic itself has refreshed. Keep
   // one deadline through all its pages and wake only that hole on Retry.
   const arrivalSignal = AbortSignal.any([signal]);
@@ -140,6 +142,51 @@ export function threadHistory({ fold, api, bootstrap, signal, topicId, messageId
       return item?.unread && !item.removal && item.author_id !== current.reader;
     });
   }
+  function unresolvedEdits() {
+    const { thread, count } = editDivider ?? {};
+    const boundary = thread?.boundary;
+    if (boundary?.editPreviews?.size && thread.count === count &&
+        boundary.edited.size + boundary.editPreviews.size === count) return boundary;
+  }
+
+  function confirmEdit(source) {
+    if (signal.aborted || !editDivider) return;
+    const { thread, count } = editDivider, { boundary } = thread;
+    const { revision, source_ref: { id } } = source;
+    const item = current.messages.get(id);
+    if (boundary.editPreviews.get(id) !== revision || item?.revision !== revision ||
+        item.removal || item.withheld) return;
+    boundary.editPreviews.delete(id);
+    if (source.struck) boundary.edited.add(id);
+    thread.editProofPending = Boolean(unresolvedEdits());
+    thread.editedOnly = boundary.edited.size === thread.count;
+    if (!thread.editProofPending) thread.drawNew?.(count);
+  }
+
+  // Wait until after the first cards paint. The full read can distinguish
+  // a clipped change from a message whose first revision was never seen.
+  async function checkEditPreviews() {
+    try {
+      let boundary;
+      while (!signal.aborted && (boundary = unresolvedEdits())) {
+        const next = [...boundary.editPreviews].find(([id]) => !boundary.checkedEdits?.has(id));
+        if (!next) break;
+        const [id, revision] = next;
+        (boundary.checkedEdits ??= new Set()).add(id);
+        const item = current.messages.get(id);
+        if (item?.revision !== revision || item.removal || item.withheld) continue;
+        try {
+          const source = await readMessageWords(item, { api, bootstrap }, signal, 'background');
+          if (boundary === editDivider?.thread.boundary) confirmEdit(source);
+        } catch (error) {
+          if (!signal.aborted) failed(error);
+        }
+      }
+    } finally {
+      checkingEdits = false;
+    }
+  }
+
   function layout(thread, target, restart = false) {
     const breaks = thread ? gaps.breaks(thread.messages) : [];
     const preview = source.rows.get(root);
@@ -149,7 +196,15 @@ export function threadHistory({ fold, api, bootstrap, signal, topicId, messageId
     const fresh = thread ? gaps.arrivals(thread, breaks) : [];
     const arriving = new Set(fresh.map(row => row.left));
     const latest = fresh.at(-1);
-    thread?.drawNew?.(dividerCount(thread, preview, gapAfter, !!latest));
+    const count = thread ? dividerCount(thread, preview, gapAfter, !!latest) : 0;
+    editDivider = thread?.boundary.editPreviews?.size ? { thread, count } : null;
+    const pendingEdit = unresolvedEdits();
+    if (pendingEdit) thread.editProofPending = true;
+    thread?.drawNew?.(count);
+    if (!checkingEdits && pendingEdit && [...pendingEdit.editPreviews.keys()].some(id => !pendingEdit.checkedEdits?.has(id))) {
+      checkingEdits = true;
+      afterPaint(win, () => { void checkEditPreviews(); });
+    }
     if (!latest) retry = false;
     if (latest && !arrival && !retry) {
       if (lastCursor != null && latest.cursor >= lastCursor) retry = true;
@@ -203,7 +258,7 @@ export function threadHistory({ fold, api, bootstrap, signal, topicId, messageId
       button.remove();
       buttons.delete(id);
     }
-    fold(current, source, target, { buttons, gaps: gapAfter, arriving,
+    fold(current, source, target, { buttons, gaps: gapAfter, breaks, arriving,
       newAt: thread?.newAt, hasArrivals: !!thread?.boundary.later.size,
       open: () => rows.length && earlier(rows[0], true) });
   }
@@ -333,7 +388,7 @@ export function threadHistory({ fold, api, bootstrap, signal, topicId, messageId
     }
   }
   return {
-    prepare, preview, update,
+    prepare, preview, update, confirmEdit,
     gap: (id, direction) => holes.find(row => (direction < 0 ? row.right : row.left) === id),
     load: gap => earlier(gap, true),
     get sparse() { return holes.length !== 0; },
