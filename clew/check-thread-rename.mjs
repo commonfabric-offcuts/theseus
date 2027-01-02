@@ -39,7 +39,7 @@ async function shown(page, words) {
 // A title resize can restore a reading line from before the user opened
 // thread details. Check the message itself, and the opener after the held
 // header has had time to appear. Each case gets a fresh visit.
-async function checkPlace(browser, origin, width, start, exit) {
+async function checkPlace(browser, origin, width, start, exit, scroll) {
   const phone = width === 390, engine = browser.browserType().name();
   const page = await browser.newPage({ hasTouch: phone, viewport: { width, height: phone ? 844 : 650 } });
   page.setDefaultTimeout(6500);
@@ -50,22 +50,30 @@ async function checkPlace(browser, origin, width, start, exit) {
   });
   try {
     await open(page, origin + '/clew/?topic=orchard');
+    if (scroll) {
+      const history = page.locator('#messages button.stack-run[aria-expanded=false]:visible');
+      if (await history.count()) await gesture(phone, history);
+      await page.locator('#messages .message-card:visible').nth(9).waitFor();
+      await page.evaluate(() => scrollTo({ top: 0, behavior: 'instant' }));
+    }
     const info = page.locator('#thread-info');
     if (start !== 'closed') {
       await gesture(phone, title(page));
       await info.waitFor();
     } else assert(await info.isHidden());
     const opener = start === 'card' ? '#thread-info [data-thread-choice=rename]' : '#thread-more';
-    const before = await page.evaluate(async () => {
+    const expectedFocus = scroll && start !== 'card' ? '#held-more' : opener;
+    const firstVisible = () => page.evaluate(async () => {
       await document.fonts.ready;
       await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
       for (const row of document.querySelectorAll('#messages .message-card[data-id]')) {
         const { top, bottom, height } = row.querySelector('.message-words').getBoundingClientRect();
-        if (height && bottom > 0 && top < innerHeight) return { id: row.dataset.id, top };
+        if (height && bottom > 0 && top < innerHeight) return { id: row.dataset.id, top, y: scrollY };
       }
     });
+    let before = await firstVisible();
     assert(before, 'A message is visible before Rename');
-    const picture = phase => CLEW_PICTURES && start === 'menu' && exit === 'Escape'
+    const picture = phase => CLEW_PICTURES && !scroll && start === 'menu' && exit === 'Escape'
       ? page.screenshot({ path: join(CLEW_PICTURES, engine + '-' + width + '-place-' + phase + '.png') }) : null;
     await picture('before');
     if (start === 'card') await gesture(phone, page.locator(opener));
@@ -74,6 +82,11 @@ async function checkPlace(browser, origin, width, start, exit) {
     const initial = await field.inputValue();
     const name = initial === 'North gate' ? 'South gate' : 'North gate';
     await field.fill(name);
+    if (scroll) {
+      await page.evaluate(() => scrollBy({ top: 400, behavior: 'instant' }));
+      before = await firstVisible();
+      assert(before?.y >= 399, 'Scroll far enough to read a different part of the thread');
+    }
     // Start both clocks at removal, even if the Save receipt is delayed.
     await field.evaluate((input, { id, opener }) => {
       const form = input.form;
@@ -92,20 +105,22 @@ async function checkPlace(browser, origin, width, start, exit) {
         });
         observer.observe(form.parentElement, { childList: true });
       });
-    }, { id: before.id, opener });
-    if (exit === 'Escape') await field.press('Escape');
+    }, { id: before.id, opener: expectedFocus });
+    // Locator.press can scroll the editor back into view.
+    if (scroll || exit === 'Escape') await page.keyboard.press(exit === 'Save' ? 'Enter' : 'Escape');
     else await gesture(phone, page.getByRole('button', { name: exit, exact: true }));
     await field.waitFor({ state: 'detached' });
     const [frames, settled] = await page.evaluate(() => window.renameClosed);
     await picture('after');
     const delta = frames.top - before.top;
-    console.log(JSON.stringify({ engine, width, start, exit, delta, frames, settled, writes: writes.length }));
+    console.log(JSON.stringify({ engine, width, start, exit, scroll, delta, frames, settled, writes: writes.length }));
     assert.deepEqual(errors, []);
     assert.equal(writes.length, exit === 'Save' ? 1 : 0);
     assert.equal(await title(page).textContent(), exit === 'Save' ? name : initial);
     assert.equal(await info.isVisible(), start !== 'closed');
     assert(Math.abs(delta) <= 1, 'First visible message moved by ' + delta + ' px');
-    assert(frames.focused && settled.focused, 'Rename lost focus on ' + opener);
+    assert(Math.abs(settled.top - before.top) <= 1, 'Reading position changed after settling');
+    assert(frames.focused && settled.focused, 'Rename lost focus on ' + expectedFocus);
   } finally { await page.close(); }
 }
 
@@ -137,14 +152,6 @@ async function scenario(browser, origin, width) {
   page.setDefaultTimeout(6500);
   let second;
   try {
-    if (!phone) {
-      // Real replies on the fixture give the desktop its normal scrolling room.
-      for (let count = 0; count < 14; count++) {
-        host.stdin.write('orchard\n');
-        const { value } = await lines.next();
-        assert.equal(JSON.parse(value).topic, 'orchard');
-      }
-    }
     const engine = browser.browserType().name(), suffix = engine + ' ' + width;
     const writes = [], errors = [];
     page.on('pageerror', error => errors.push(error.message));
@@ -376,16 +383,24 @@ const failures = [];
 try {
   const { value } = await lines.next();
   const { origin } = JSON.parse(value);
+  // Keep enough real replies below the editor for the scrolling checks.
+  for (let count = 0; count < 14; count++) {
+    host.stdin.write('orchard\n');
+    const { value } = await lines.next();
+    assert.equal(JSON.parse(value).topic, 'orchard');
+  }
   for (const engine of [chromium, webkit]) {
     const browser = await engine.launch(engine === chromium ? { executablePath: AIM_CHROME } : {});
     try {
       for (const width of [390, 1280]) {
         for (const start of ['closed', 'card', 'menu']) {
-          for (const exit of ['Cancel', 'Escape', 'Save']) {
-            try { await checkPlace(browser, origin, width, start, exit); }
-            catch (error) {
-              console.error(engine.name(), width, start, exit, error);
-              failures.push(error);
+          for (const scroll of [false, true]) {
+            for (const exit of scroll ? ['Escape', 'Save'] : ['Cancel', 'Escape', 'Save']) {
+              try { await checkPlace(browser, origin, width, start, exit, scroll); }
+              catch (error) {
+                console.error(engine.name(), width, start, exit, { scroll }, error);
+                failures.push(error);
+              }
             }
           }
         }
