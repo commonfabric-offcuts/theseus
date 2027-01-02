@@ -93,6 +93,74 @@ class SweepCase(test_message_exposure.HeldOutcomeCase):
         calls += [(view, {"message_id": message}) for view in ("dossier_cover", "dossier_cover_revisions") for message in messages
                   if self.sql("SELECT topic_id FROM messages WHERE id=?", (message,))[0][0] == "t1"][:5]
         calls += [("delivery", {"delivery_id": delivery}) for delivery in deliveries]
+        # Exercise every additional reader explicitly so a new view
+        # still needs a deliberate argument and exposure review.
+        def include(names, **args):
+            calls.extend((name, args.copy()) for name in names.split())
+
+        include("emoji_suggestions my_operator_grants people_admin rail_pins unfollowed_outcomes "
+                "rail_dimming for_you old_asks jump_today knowledge_kept")
+        include("dossier_wake hosted_seat_templates hosted_seats knowledge_page_kinds operator_delegation "
+                "outcome_knowledge_facts outcome_knowledge_wikis outcome_knowledge_pages pipeline_audit_window "
+                "pipeline_day_cover pipeline_predictions pipeline_report pipeline_events role_stations unfollow_preview "
+                "workspace_opening workspace_retired current_rule work_context topic_open_timings workspace_team",
+                workspace_id="w1")
+        include("dossier_archive dossier_moves image_stars knowledge knowledge_wiki_setup memory_stars open_ask_replies "
+                "reply_destination topic_files topic_links topic_pins knowledge_wikis topic_opening topic_dossiers "
+                "topic_dossier_counts topic_open_dossiers", topic_id="t2")
+        include("agent_invitation cover_trial visual_parts workspace_team_agent_setup workspace_team_agent_topics "
+                "workspace_team_card_output_history workspace_team_card_topics agent_retirement_preview workspace_team_holds",
+                workspace_id="w1", actor_id="agent-a")
+        include("workspace_team_agent_dossiers", workspace_id="w1", actor_id="agent-a", topic_id="t2")
+        include("workspace_team_cards workspace_team_card_outputs", workspace_id="w1", actor_ids=["agent-a"])
+        include("workspace_team_card_messages", workspace_id="w1", actor_ids=["agent-a"], topic_id="t2")
+        include("workspace_team_card_calendar", workspace_id="w1", actor_ids=["agent-a"], start_date="2026-05-18", time_zone="UTC")
+        include("workspace_team_card_day", workspace_id="w1", actor_id="agent-a", date="2026-05-18", time_zone="UTC")
+        include("person", person_id="owner", part="activity")
+        include("people_passkeys people_sessions person_shared", person_id="owner")
+        include("agent_roles agent_prompt agent_prompt_history", actor_id="agent-a")
+        include("outside_agent", agent_id="agent-a")
+        include("workspace_counts", workspace_ids=["w1"])
+        include("onboarding_prompt", workspace_id="w1", variant="codex")
+        include("workspace_retired_name", workspace_id="w1", name="Retired")
+        include("pipeline_clock pipeline_landing_path pipeline_freeze", piece_id=self.piece)
+        include("outline_star_pages", topic_ids=topics)
+        include("dossier_selection dossier_trash topic_author_history topic_membership", topic_id="t2", message_ids=[self.mi, self.mk])
+        include("release_card dossier_move_targets wiki_dossier_wikis", message_id=self.mi)
+        include("dossier_oldest_unread", topic_id="t2", root_id=self.mi)
+        include("dossier_wake_audience", topic_id="t2", reply_to=self.mi, addressees=["owner"])
+        include("dossier_cover_revision", message_id=self.mi, revision=1)
+        include("topic_mention_recipients", topic_id="t2", tokens=["agent-a"])
+        include("post_edit_hint", topic_id="t2", message_id=self.mi)
+        include("reply_draft_history", topic_id="t2", source_ref={"kind": "message", "id": self.mi})
+        include("imessage_chats", ask_id=self.mi)
+        include("internal_link", kind="message", id=self.mi)
+        include("search", query="schema", workspace_id="w1")
+        # The outcome has no saved wiki, folder, retirement, schedule,
+        # submission or hosted seat. Include their missing-object paths.
+        include("folder_topic_count", workspace_id="w1", folder_id="folder-none")
+        include("retirement", retirement_id="retired-none")
+        include("submission_mention_reach", submission_id="s-none")
+        include("hosted_seat", workspace_id="w1", seat_request_id="seat-none")
+        include("schedule_definition", schedule_id="schedule-none", schedule_revision=1)
+        include("memory_status", item_id="memory-none")
+        include("memory_selection", topic_id="t1", item_ids=["memory-none"])
+        include("knowledge_wiki_check knowledge_wiki_suggestions wiki_totals knowledge_research "
+                "knowledge_wiki knowledge_wiki_contents knowledge_wiki_sections", wiki_id="wiki-none")
+        include("knowledge_subject_destination knowledge_subject_messages", topic_id="t2", kind="page", ref="page-none")
+        include("knowledge_subject_counts", topic_id="t2", kind="page", refs=["page-none"])
+        include("knowledge_fact knowledge_task_history", fact_id="fact-none")
+        include("knowledge_page_dossiers knowledge_page_linked_from knowledge_page_mentions_in knowledge_page_note_mentions "
+                "knowledge_page_sources knowledge_page_note_facts", page_id="page-none")
+        include("knowledge_page knowledge_page_discussion_counts knowledge_page_photos knowledge_page_view "
+                "knowledge_page_destination", page_id="page-none", wiki_id="wiki-none")
+        include("knowledge_page_source_facts", page_id="page-none", kind="message", ref=self.mi)
+        include("knowledge_question_answers", fact_id="fact-none", page_id="page-none", wiki_id="wiki-none")
+        include("knowledge_page_duplicates", workspace_id="w1", name="Schema")
+        include("knowledge_proposed knowledge_citation", dossier_id=self.mi, fact_id="fact-none")
+        include("wiki_dossier_offer", message_id=self.mi, wiki_id="wiki-none")
+        include("knowledge_recall", operation_id="op-none")
+        include("knowledge_reading_mode", topic_id="t2", keeper_id="agent-a")
         return calls
 
     def test_the_sweep_covers_every_view(self):
@@ -102,9 +170,18 @@ class SweepCase(test_message_exposure.HeldOutcomeCase):
     def test_marking_is_invisible(self):
         self.seed()
         # Views that say what time it is read Core's one clock, held still so the two runs read the same millisecond.
-        clock = mock.patch("aim_next.delivery._now_ms", return_value=int(self.sql("SELECT max(sent_ms) FROM messages")[0][0]) + 1000)
-        clock.start()
-        self.addCleanup(clock.stop)
+        now = int(self.sql("SELECT max(sent_ms) FROM messages")[0][0]) + 1000
+        # Health also reads the live host load and a separate rolling write
+        # sample. Freeze both across the marked and unmarked reads.
+        from aim_next.database_contention import longest_write
+        self.store._machine = lambda: {"load": [0.5, 0.5, 0.5], "cpus": 8}
+        hold = mock.patch("aim_next.health.longest_write", return_value=longest_write(self.path, clock=lambda: now / 1000))
+        hold.start()
+        self.addCleanup(hold.stop)
+        for module in ("delivery", "team", "piece_clock"):
+            clock = mock.patch(f"aim_next.{module}._now_ms", return_value=now)
+            clock.start()
+            self.addCleanup(clock.stop)
         for actor in ("agent-a", "agent-b"):
             for name, args in self.calls(actor):
                 tight = self.tight_limits.get((name, _json(args)))

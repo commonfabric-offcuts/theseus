@@ -114,6 +114,7 @@ button:enabled, a[href] { cursor: pointer; }
 }
 #reader-status { color: var(--read); font-size: 14px; }
 #reader-status:empty { margin: 0; }
+#clew[data-opening-retry] > #reader-status { display: inline-block; margin-inline-end: 12px; }
 
 /* Low specificity so richer rows can own their layout when mounted. */
 :where(.message-card) { margin-block: 0 25px; }
@@ -150,7 +151,7 @@ button:enabled, a[href] { cursor: pointer; }
   color: var(--read);
 }
 #passkey-title { color: var(--ink); font-weight: 600; line-height: 1.12; }
-#passkey-action, #retry, #retry-topics {
+#passkey-action, #retry, #retry-topics, #retry-outcomes {
   padding: 12px 15px;
   background: var(--ink);
   border: 0;
@@ -434,7 +435,9 @@ button:enabled, a[href] { cursor: pointer; }
 #clew[data-thread-window] #held :is(#held-more, #held-connector),
 #clew[data-thread-window] :is(#phone-nav, .held-topic, .held-back, .thread-close, #cover-side, [data-keep]),
 #clew[data-away] > :is(#thread-head, #thread-people, #cover-home, #cover-side, #held,
-  #messages, #thread-end, #reading-adjust, #reading-space, #reply) { display: none; }
+  #messages, #thread-end, #next-for-you, #reading-adjust, #reading-space, #reply) { display: none; }
+#clew[data-thread-window] #thread-title { min-height: 25px; margin: 0 100px 0 0; padding: 0 44px 0 0; }
+#clew[data-thread-window] #thread-title::after { top: 12px; }
 #clew[data-thread-window] .held-line { min-height: 62px; padding-right: 136px; }
 #window-actions { display: none; }
 #clew[data-thread-window] #window-actions {

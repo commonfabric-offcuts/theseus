@@ -132,14 +132,14 @@ class Memory(MemoryTransfers):
         return (actor in (item["creator_id"], owner) and self._closed(db, workspace) is None
                 and not (draft and actor_kind(db, actor) == "agent"))
 
-    def _memory_changed(self, db, item_id, scope, revision):
+    def _memory_changed(self, db, item_id, scope, revision, *, photos_changed=True):
         db.execute("INSERT INTO memory_notebooks VALUES (?,?,1) ON CONFLICT(scope_kind,scope_id) DO UPDATE SET version=version+1",
                    (scope["kind"], scope["id"]))
         version = db.execute("SELECT version FROM memory_notebooks WHERE scope_kind=? AND scope_id=?",
                              (scope["kind"], scope["id"])).fetchone()[0]
         self._change(db, scope["kind"], scope["id"], "memory", item_id, revision)
-        if revision > 1:
-            self._signal_wiki_photo_notes(db, item_id, revision)
+        if revision > 1 and photos_changed:
+            self._signal_wiki_note_pages(db, item_id)
         return {"item_id": item_id, "owner_scope": scope, "revision": revision,
                 "source_ref": {"kind": "memory", "id": item_id, "revision": revision}, "notebook_version": version}, [
                     {"kind": "memory", "id": item_id, "version": revision},
@@ -382,6 +382,7 @@ class Memory(MemoryTransfers):
         item_id = _identifier(target["item_id"], "item_id")
         if creating:
             scope = self._memory_scope(db, actor, target["owner_scope"], write=True)
+            current = None
             old = db.execute("SELECT * FROM memory_items WHERE id=?", (item_id,)).fetchone()
             if old is not None:
                 self._memory_identity(db, actor, item_id, write=True)
@@ -391,13 +392,13 @@ class Memory(MemoryTransfers):
                 raise Refusal("REVISION_CONFLICT", "This Notebook identity already exists")
         else:
             old = self._memory_identity(db, actor, item_id, write=True)
-            if self._memory_deleted(db, old):
+            revision = old["current_revision"]
+            current = db.execute("SELECT attachments,draft,deleted FROM memory_revisions WHERE item_id=? AND revision=?",
+                                 (item_id, revision)).fetchone()
+            if current["deleted"]:
                 raise Refusal("PAGE_DELETED", "This Notebook page was deleted; your writing was not changed")
             scope = {"kind": old["scope_kind"], "id": old["scope_id"]}
-            revision = old["current_revision"]
             _revision(envelope["expected"], "item_revision", revision)
-        current = None if creating else db.execute("SELECT attachments,draft FROM memory_revisions WHERE item_id=? AND revision=?",
-                                                   (item_id, revision)).fetchone()
         retained = () if creating else _Carried(db, item_id, json.loads(current["attachments"]))
         title, body, attachments, refs, draft = self._memory_content(db, actor, envelope["args"], retained=retained)
         was = bool(current and current["draft"])
@@ -410,15 +411,19 @@ class Memory(MemoryTransfers):
                        (item_id, scope["kind"], scope["id"], actor))
         else:
             db.execute("UPDATE memory_items SET current_revision=? WHERE id=?", (revision + 1, item_id))
+        attachment_json = _json(attachments)
         db.execute("INSERT INTO memory_revisions(item_id,revision,author_id,operation_id,title,body,attachments,refs,draft) "
                    "VALUES (?,?,?,?,?,?,?,?,?)", (item_id, revision + 1, actor, envelope["operation_id"], title, body,
-                                                   _json(attachments), _json(refs), int(draft)))
+                                                   attachment_json, _json(refs), int(draft)))
         write_page_links(db, actor, item_id, revision + 1, body)
         # Whoever writes a revision has read it, so their own edit never marks
         # the page changed for them. The write is already its own change.
         db.execute("INSERT INTO memory_reads(actor_id,item_id,revision) VALUES (?,?,?) "
                    "ON CONFLICT(actor_id,item_id) DO UPDATE SET revision=excluded.revision", (actor, item_id, revision + 1))
-        return self._memory_changed(db, item_id, scope, revision + 1)
+        # We already read the prior state. A normal edit never changes
+        # deletion, and only draft or attachment changes affect Wiki photos.
+        changed = not creating and (was != draft or current["attachments"] != attachment_json)
+        return self._memory_changed(db, item_id, scope, revision + 1, photos_changed=changed)
 
     def _memory_read(self, db, actor, item_id):
         row = db.execute("SELECT revision FROM memory_reads WHERE actor_id=? AND item_id=?", (actor, item_id)).fetchone()

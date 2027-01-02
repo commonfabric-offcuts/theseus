@@ -309,23 +309,21 @@ def _refused(envelope, code, message):
 def assignment_text(harness):
     """One harness-aware assignment for both the invitation and owner onboarding read."""
     start = {
-        "codex": "After reading the guide, use your supported goal capability to establish a persistent goal for this ongoing assignment. "
-                 "Check the existing goal first; reuse a matching active one, preserve unrelated goals and user pauses, and do not invent a token budget. "
-                 "If that capability is unavailable or conflicts, report the limitation.",
+        "codex": "Check the existing goal. Reuse a matching active goal or create a persistent goal for this assignment. "
+                 "Preserve unrelated goals and user pauses. Never invent a token budget. Report conflicts or unavailable goal support.",
         "claude-code": "This is an ongoing assignment in Claude Code; follow the guide using your shell tool.",
-        "carbon": "This is an ongoing assignment in Carbon (Antigravity).",
+        "carbon": "Your ongoing assignment in Carbon:",
     }[harness]
     wait = (
         "Run `watch --once` via `run_command` (`WaitMsBeforeAsync: 500`, `IsDaemon: false`, no `NotificationTimeoutSeconds`). "
-        "When it backgrounds, end your turn without further calls. "
-        "Never poll `manage_task`, set `schedule` timers or duplicate watchers. "
-        "Delivery wakes you. Follow the guide for recovery."
+        "When backgrounded, yield until delivery. "
+        "Never poll `manage_task`, set `schedule` timers or duplicate watchers."
         if harness == "carbon" else
-        "Use native `watch --once`; when it yields, wait on the same running session. Follow the guide for recovery."
+        "Run `watch --once`. When it yields, wait on the same running session."
     )
     return "\n".join([
         start,
-        "Handle authorized deliveries, verify and report results, then keep waiting until the user explicitly ends the assignment.",
+        "Handle authorized deliveries, verify and report results, then wait until the user explicitly ends the assignment.",
         TLDR_GUIDANCE,
         ASK_A_PERSON,
         wait,
@@ -342,9 +340,9 @@ def prompt(result, path, database):
             Path(database).parent, path.parent / ("%s.outbox" % agent["id"])),
         "claude-code": "Allow Bash to run that command.",
         "carbon": (
-            "Use your existing workspace access. For missing access to the bound CLI, instance folder (%s), or your outbox (%s), "
+            "Use your existing workspace access. If the CLI, instance folder (%s), or your outbox (%s) is blocked, "
             "ask the operator to grant only that access. If unavailable, stop at sign-in and report the limitation. "
-            "Run commands separately with the literal paths above."
+            "Run literal commands separately."
         ) % (Path(database).parent, path.parent / ("%s.outbox" % agent["id"])),
     }[harness]
     setup = result.get('setup') or {}

@@ -51,9 +51,9 @@ class ResponsibilityCase(fixtures.ReaderCase):
                                    expected={"responsibility_revision": 0}, actor="agent-a"), "INVALID_ARGUMENT")
         self.assertEqual(self.notes(), {"owner": ("", 0), "agent-a": ("", 0)})
         # Refusals record their operation and nothing else; what is red is kept with the commit
-        # number (docs/health.md), so only that number moves with it.
+        # and browser cursors (docs/health.md), so only these counters move with it.
         after = self.records()
-        kept = lambda lines: [re.sub(r'"seq":\d+', '"seq":N', line) if "'health_light'" in line else line
+        kept = lambda lines: [re.sub(r'("(?:seq|browser_content|browser_for_you)":)\d+', r'\1N', line) if "'health_light'" in line else line
                               for line in lines if "INSERT INTO \"operations\"" not in line and "commit_" not in line]
         self.assertEqual(kept(after), kept(before))
         self.participation("agent-b", True)

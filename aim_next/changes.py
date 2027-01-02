@@ -300,6 +300,15 @@ class Changes:
                 builds = set().union(*(self._build_topics(db, ident) for ident in workspaces))
                 roles = topic_management_roles(db, actor, workspaces)
                 answer['topics'] = self._topic_items(db, actor, rows, builds, roles)
+                # Incremental rows replace the list's rows. Keep folder
+                # placement and the same bounded title on every refresh.
+                by_workspace = {}
+                for item in answer['topics']:
+                    if item['kind'] != 'conversation':
+                        by_workspace.setdefault(item['workspace_id'], []).append(item)
+                for workspace, items in by_workspace.items():
+                    self._add_topic_placements(db, workspace, items)
+                self._limit_topic_titles(answer['topics'])
                 answer['counts'] = self._view_workspace_counts(db, actor, {'workspace_ids':workspaces})['items'] if workspaces else []
         if len(_json(answer).encode('utf-8')) > LIMITS['summary_utf8_bytes']:
             raise Refusal('VIEW_TOO_LARGE', 'These change windows and rows exceed the bounded page; retain their cursors')

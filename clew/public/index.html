@@ -42,9 +42,9 @@
         <div id="topic-scroll">
           <nav id="outline" aria-label="Topics"></nav>
           <button id="more-topics" type="button" hidden>More topics</button>
+          <button id="retry-outcomes" type="button" hidden>Directory unavailable. Retry</button>
           <button id="show-people" type="button" class="rail-heading" hidden aria-controls="people" aria-expanded="false">People</button>
           <nav id="people" aria-label="People" hidden></nav>
-          <button id="retry-outcomes" type="button" hidden>Directory unavailable. Retry</button>
         </div>
       </div>
       <div id="thread-panel">
@@ -87,6 +87,7 @@
       <div id="overview-path"></div>
       <h2 id="overview-title"></h2>
       <div id="overview-heading"><h3 id="thread-total"></h3></div>
+      <p class="hands-clear" hidden>Nothing here needs you.<small></small></p>
       <nav id="day-list" aria-label="Threads by day"></nav>
       <nav id="past-list" aria-label="Done, Archived and Trash"></nav>
     </section>
@@ -111,6 +112,7 @@
       </div>
     </div>
     <section id="topic-list" hidden aria-labelledby="topic-title">
+      <p class="hands-clear" hidden>Nothing here needs you.<small></small></p>
       <nav id="topic-active" aria-label="Active threads"></nav>
       <p id="topic-finished" hidden>Everything here is done</p>
       <button type="button" id="topic-new" aria-controls="reply">New thread</button>
@@ -148,6 +150,11 @@
     <div id="reading-adjust" aria-hidden="true"></div>
     <section id="messages" aria-labelledby="thread-title-heading"></section>
     <div class="new-line" id="thread-end" hidden></div>
+    <nav id="next-for-you" hidden aria-labelledby="next-label">
+      <strong id="next-label">Next for you</strong>
+      <span id="next-title"></span>
+      <a aria-describedby="next-title">Go to it</a>
+    </nav>
     <h2 id="new-thread-title">New thread</h2>
     <div id="reply"></div>
     <section id="clew-team-cards" hidden aria-labelledby="clew-team-cards-title">

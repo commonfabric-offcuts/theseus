@@ -72,6 +72,146 @@ async function exercise(browser, origin, width, post) {
     await page.waitForFunction(element => document.activeElement === element, await node.elementHandle());
   }
   const focused = node => node.evaluate(element => element === document.activeElement);
+  async function checkRowMenus() {
+    const { garden, newest, oldest, filed } = await post('menus-' + width);
+    // Inspect the destination of the real command without touching the host clipboard.
+    await page.addInitScript(() => Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText: async url => { window.copied = url; } },
+    }));
+    async function checkTargets(id, withTime) {
+      const link = row(id);
+      await link.evaluate(el => el.scrollIntoView({ block: 'center' }));
+      await frame();
+      if (!phone) await link.hover();
+      const hit = await link.evaluate((a, withTime) => {
+        const box = a.getBoundingClientRect(), button = a.querySelector('.rail-actions');
+        const rect = button.getBoundingClientRect();
+        function center(el) {
+          const r = el.getBoundingClientRect();
+          return document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2) === el;
+        }
+        const parts = withTime ? ['span', 'small'] : ['span'];
+        return {
+          inside: rect.left >= box.left && rect.right <= box.right && rect.top >= box.top && rect.bottom <= box.bottom,
+          visible: getComputedStyle(button).opacity === '1' && getComputedStyle(button, '::after').content !== 'none',
+          menu: center(button),
+          separate: parts.every(tag => {
+            const part = a.querySelector(tag);
+            return part.getBoundingClientRect().right <= rect.left && center(part);
+          }),
+          width: rect.width, height: rect.height,
+        };
+      }, withTime);
+      assert(hit.inside && hit.visible && hit.menu && hit.separate, JSON.stringify({ width, id, hit }));
+      if (phone) assert(hit.width === 44 && hit.height >= 44, JSON.stringify(hit));
+    }
+    async function checkCopy(id, suffix = '') {
+      await find('[role=menu]').waitFor({ state: 'hidden' });
+      await page.evaluate(() => { window.copied = null; });
+      await press(row(id).locator('.rail-actions'));
+      const copy = find('[role=menu] [data-command=link]');
+      await copy.waitFor();
+      await row(id).and(find('[aria-expanded=true]')).waitFor();
+      await picture((id === newest ? 'first-menu' : 'last-menu') + suffix);
+      await press(copy);
+      await page.waitForFunction(() => window.copied);
+      assert.equal(await page.evaluate(() => window.copied), origin + '/clew/?' + new URLSearchParams({ topic: garden, message: id }));
+    }
+    async function openAndClose(id, part) {
+      await press(row(id).locator(part));
+      await ready(id);
+      await press(arrow);
+      await checkTopic();
+      await row(id).waitFor();
+    }
+    // A confirmed grouped row has a holder or an empty state slot instead
+    // of a date. Keep the date hit check on the existing calendar fallback.
+    const calendar = async route => {
+      const request = route.request().postDataJSON();
+      const { name, args } = request;
+      if (args?.topic_id !== garden || !['topic_opening', 'topic_dossiers', 'topic_open_dossiers'].includes(name))
+        return route.fallback();
+      const response = await route.fetch(), json = await response.json();
+      const dossiers = name === 'topic_open_dossiers' ? json.items : (json.feed ?? json).dossiers;
+      for (const dossier of dossiers ?? []) delete dossier.hands;
+      await route.fulfill({ response, json });
+    };
+    async function openList() {
+      await go(garden, oldest);
+      await ready(oldest);
+      await press(arrow);
+      await checkTopic();
+      await rows.nth(2).waitFor();
+    }
+    await page.route('**/api/view', calendar);
+    try { await openList(); }
+    catch (error) {
+      await page.unroute('**/api/view', calendar);
+      throw error;
+    }
+    assert.equal(await rows.first().getAttribute('data-thread-id'), newest);
+    assert.equal(await rows.last().getAttribute('data-thread-id'), oldest);
+    assert.equal(await row(oldest).locator('small').innerText(), 'Yesterday');
+    for (const id of [newest, oldest]) await checkTargets(id, true);
+    if (phone) {
+      // Hold the pointer over the label until the mobile menu opens.
+      const first = rows.first(), label = await first.locator('span').boundingBox();
+      assert.equal(await first.evaluate(el => {
+        const style = getComputedStyle(el);
+        return style.userSelect || style.webkitUserSelect;
+      }), 'none');
+      await page.mouse.move(label.x + 8, label.y + label.height / 2);
+      await page.mouse.down();
+      try { await find('[role=menu]').waitFor(); } finally { await page.mouse.up(); }
+      assert.equal(await first.getAttribute('aria-expanded'), 'true');
+      assert(await page.evaluate(() => document.getSelection().isCollapsed));
+      await page.keyboard.press('Escape');
+      await find('[role=menu]').waitFor({ state: 'hidden' });
+      await checkTopic();
+    } else {
+      const visibleMenus = () => rows.evaluateAll(links => links.filter(link =>
+        getComputedStyle(link.querySelector('.rail-actions')).opacity === '1').map(link => link.dataset.threadId));
+      await page.mouse.move(1, 1);
+      await rows.first().press('Shift+F10');
+      await find('[role=menu]').waitFor();
+      await page.keyboard.press('Escape');
+      assert(await rows.first().evaluate(el => el.matches(':focus-visible')));
+      assert.deepEqual(await visibleMenus(), [newest]);
+      await rows.last().hover();
+      assert(await focused(rows.first()));
+      assert.deepEqual(await visibleMenus(), [oldest]);
+      await picture('row-hover');
+      await page.mouse.move(1, 1);
+      assert.deepEqual(await visibleMenus(), [newest]);
+    }
+    await picture('row-menus');
+    for (const id of [newest, oldest]) {
+      await checkCopy(id);
+      await openAndClose(id, 'small');
+      await openAndClose(id, 'span');
+    }
+    await page.unroute('**/api/view', calendar);
+    await openList();
+    for (const id of [newest, oldest]) {
+      await row(id).and(find('[data-hands=none]')).waitFor();
+      assert.equal(await row(id).locator('small').textContent(), '');
+      await checkTargets(id, false);
+      await checkCopy(id, '-grouped');
+      await openAndClose(id, 'span');
+    }
+    // Filed rows have no timestamp. Check the menu bounds and title independently.
+    await go(filed);
+    await checkTopic();
+    await past.nth(3).waitFor();
+    assert.deepEqual(await find('#topic-past h2').allTextContents(), ['Done', 'Archived']);
+    const ids = await order(past);
+    assert.equal(ids.length, 4);
+    for (const id of ids) {
+      await checkTargets(id, false);
+      if (id === ids[0]) await picture('filed-menus');
+      await openAndClose(id, 'span');
+    }
+  }
   try {
     if (width === 1280) {
       // The first press must survive the deferred actions import.
@@ -93,7 +233,8 @@ async function exercise(browser, origin, width, post) {
     assert.deepEqual(await order(rows), [latest, kept, prior]);
     assert(await focused(row(prior)));
     assert.equal(await toast.count(), 0);
-    assert(await row(latest).locator('small').isVisible());
+    assert.equal(await row(latest).getAttribute('data-hands'), 'none');
+    assert.equal(await row(latest).locator('small').textContent(), '');
     await picture('active');
     await press(row(kept));
     await ready(kept);
@@ -322,9 +463,25 @@ async function exercise(browser, origin, width, post) {
       const shown = await order(rows);
       await press(more);
       await find('#topic-active [data-more=Open]:disabled').waitFor({ state: 'hidden' });
-      assert.deepEqual((await order(rows)).slice(0, shown.length), shown);
+      // An older page can add rows to a group above the last visible
+      // group. Keep the old rows in order and append within each group.
+      const expanded = await order(rows);
+      assert.deepEqual(expanded.filter(id => shown.includes(id)), shown);
+      assert.equal(new Set(expanded).size, expanded.length);
+      for (const hands of ['yours', 'theirs', 'answered', 'none']) {
+        const ids = await order(find('#topic-active a[data-hands="' + hands + '"]'));
+        const prior = ids.filter(id => shown.includes(id));
+        assert.deepEqual(ids.slice(0, prior.length), prior);
+      }
     }
     await row(oldest).waitFor();
+    assert.equal(await row(oldest).getAttribute('data-hands'), 'yours');
+    // The self-reply puts the oldest row first, above Other threads.
+    // Filing follows the visible neighbour. Storage stays at the end.
+    const grouped = await order(rows);
+    assert.equal(grouped[0], oldest);
+    assert.equal(grouped.at(-1), second);
+    const neighbour = grouped[1];
     const lookup = req => req.url() === origin + '/api/view' &&
       req.postDataJSON().args?.message_ids?.[0] === oldest;
     const reads = [];
@@ -342,11 +499,15 @@ async function exercise(browser, origin, width, post) {
     reads.length = 0;
     await page.keyboard.press('Shift+Meta+ArrowRight');
     await row(oldest).waitFor({ state: 'detached' });
-    await untilFocused(row(second));
+    await untilFocused(row(neighbour));
     assert.equal(reads.length, 1);
     assert.equal(writes.at(-1).args.through, through);
     assert.equal(writes.at(-1).args.done, true);
     await page.keyboard.press('Control+Meta+ArrowRight');
+    await row(neighbour).waitFor({ state: 'detached' });
+    assert.equal(writes.at(-1).target.message_id, neighbour);
+    assert.equal(writes.at(-1).args.done, undefined);
+    await row(second).press('Control+Meta+ArrowRight');
     await row(second).waitFor({ state: 'detached' });
     assert.equal(writes.at(-1).target.message_id, second);
     assert.equal(writes.at(-1).args.done, undefined);
@@ -395,6 +556,7 @@ async function exercise(browser, origin, width, post) {
         }
       }
     }
+    if (phone || width === 1280) await checkRowMenus();
     assert.deepEqual(visits.failures(), []);
     return { width, phone, duration, before, after, standalone: !phone, filed: writes.length };
   } catch (error) {

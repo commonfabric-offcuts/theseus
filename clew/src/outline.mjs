@@ -54,7 +54,7 @@ function railTips(signal) {
     words.observe(row, { childList: true, characterData: true, subtree: true });
     update();
   }
-  for (const rail of [get('outline'), get('thread-panel'), get('all-threads')]) {
+  for (const rail of [get('outline'), get('thread-panel'), get('topic-list'), get('all-threads')]) {
     rail.addEventListener('pointerover', event => {
       if (event.pointerType !== 'touch') point(event.target.closest('a[data-topic-id], a[data-thread-id], #current-thread'));
     }, { signal });
@@ -293,6 +293,11 @@ export function mountOutline(session, signal, openTopic, expired, listFailed) {
       if (link && !pointing && !rail.contains(document.activeElement) && document.activeElement !== more)
         link.scrollIntoView({ block: 'nearest' });
     }
+    if (id && link && !get('clew').dataset.topic) {
+      const name = link.firstChild.textContent;
+      text(get('topic-title'), name);
+      document.title = name + ' · Clew';
+    }
     join(link);
   }
   function order(items) {
@@ -441,6 +446,7 @@ export function mountOutline(session, signal, openTopic, expired, listFailed) {
       const row = choices.find(item => links.get(key(item)) === link);
       if (row) return { workspace: row.workspace_id, parentFolder: row.parentFolder, pages: list.loaded(row.parentFolder) };
     },
+    waitingRail: directory.waitingRail, showWaits: directory.showWaits,
     summaryCounts(id, collect) {
       summary = collect ? { id, collect } : null;
       paintCounts();
@@ -460,11 +466,6 @@ export function mountOutline(session, signal, openTopic, expired, listFailed) {
       if (summary) {
         reading = summary;
         return showRail(summary, returning);
-      }
-      if (selected) {
-        const name = selected.firstChild.textContent;
-        text(get('topic-title'), name);
-        document.title = name + ' · Clew';
       }
       if (!id) {
         get('messages').removeAttribute('aria-busy');
@@ -498,10 +499,11 @@ export function mountOutline(session, signal, openTopic, expired, listFailed) {
       }
     },
     show(id, returning) {
+      if (!id) return list.show();
       reading = id;
       if (list.id === id) breadcrumb();
       return showRail(id, returning);
     },
-    refresh: list.refresh,
+    refresh: list.refresh, retryOpening: list.retryOpening,
   };
 }

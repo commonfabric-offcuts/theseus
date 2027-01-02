@@ -7,6 +7,7 @@ import { reloader } from '../../web/live.mjs';
 import { refreshQueue } from './refresh.mjs';
 import { folderState, folderTree, outlineRows } from './folders.mjs';
 import { orderOf } from '../../web/outline-order.mjs';
+import { openingReadOptions } from './opening-retry.mjs';
 
 const valid = (row, workspace) => row?.workspace_id === workspace &&
   typeof row.id === 'string' && row.id && typeof row.title === 'string';
@@ -61,7 +62,7 @@ function patch(snapshot, answer, keys) {
   return changed.size ? { ...snapshot, levels } : snapshot;
 }
 
-export function topicList({ api, refreshes = refreshQueue(api), bootstrap, paint, failed, busy, changes, selected, first, lookup,
+export function topicList({ api, refreshes = refreshQueue(api), bootstrap, paint, failed, busy, changes, selected, first, lookup, openingRetries,
   folders = folderState(bootstrap, () => window.sessionStorage) }) {
   const limit = Math.min(30, bootstrap.limits.page_max);
   // Keep only recently visited outcomes in this session. Revalidate both
@@ -69,7 +70,7 @@ export function topicList({ api, refreshes = refreshQueue(api), bootstrap, paint
   const recent = new Map();
   let current;
   function start(workspace, returning) {
-    let pass, reload, behind = false, warning = null;
+    let pass, reload, blank, stopped = false, behind = false, warning = null;
     const lifetime = new AbortController(), loading = new Map(), missed = new Map();
     const owner = refreshes.owner(lifetime.signal, error => {
       warning = error;
@@ -128,8 +129,8 @@ export function topicList({ api, refreshes = refreshQueue(api), bootstrap, paint
     }
     async function initial(read, signal) {
       // Once painted, keep one outstanding turn for this list even
-      // when a projection needs rebuilding. Keep first load parallel.
-      const [{ title, conversation }, loaded] = painted ? [await info(read, signal), await roots(read)] :
+      // when a projection needs rebuilding. Serialize opening retries so a failed pass leaves no pending read.
+      const [{ title, conversation }, loaded] = painted || openingRetries ? [await info(read, signal), await roots(read)] :
         await Promise.all([info(read, signal), roots(read)]);
       if (conversation) loaded.levels.get(null).rows.set(conversation.id, conversation);
       // The tab may have failed to persist an expanded folder. Recover
@@ -252,37 +253,51 @@ export function topicList({ api, refreshes = refreshQueue(api), bootstrap, paint
       }
       paint(items, snapshot.title, !!snapshot.levels.get(null).next);
     }
-    const reader = options => async (name, args) => {
+    const reader = (options, cursorError) => async (name, args) => {
       options.signal.throwIfAborted();
-      const answer = await api.view(name, args, options);
-      options.signal.throwIfAborted();
-      return checkedView(answer, bootstrap.instance_id);
+      try {
+        const answer = await api.view(name, args, options);
+        options.signal.throwIfAborted();
+        return checkedView(answer, bootstrap.instance_id);
+      } catch (error) {
+        if (args.cursor || args.windows?.some(window => window.cursor)) cursorError?.(error);
+        throw error;
+      }
     };
     function replace() {
       pass?.abort();
       pass = new AbortController();
       const { signal } = pass;
       const background = owner.forPass(signal);
+      const opening = blank = painted ? null : openingRetries?.(signal);
       reload = reloader(async () => {
-        if (signal.aborted) return;
+        if (signal.aborted || stopped) return;
         behind = true;
-        const read = reader(painted ? background : { signal, readClass: 'background' });
-        let exhausted = false;
-        busy(true, !!warning || !!missed.size);
-        try {
+        const load = async () => {
+          let cursorFailure;
+          const read = reader(painted ? background : { signal, readClass: 'background',
+            ...(opening && openingReadOptions) }, error => { cursorFailure = error; });
           try { await update(read, signal); }
           catch (error) {
-            if (signal.aborted || !['RESYNC_REQUIRED', 'VIEW_TOO_LARGE'].includes(readFailure(error).code)) throw error;
+            if (signal.aborted || error !== cursorFailure ||
+                !['RESYNC_REQUIRED', 'VIEW_TOO_LARGE'].includes(readFailure(error).code)) throw error;
             checkpoints = null;
             await update(read, signal);
           }
+        };
+        let exhausted = false;
+        busy(true, !!warning || !!missed.size);
+        try {
+          if (!painted && opening) await opening.read(load);
+          else await load();
           if (!signal.aborted) {
             behind = false;
             warning = null;
             failed(null);
           }
         } catch (error) {
-          exhausted = !painted && isBusy(error);
+          if (!painted && opening) stopped = true;
+          else exhausted = !painted && isBusy(error);
           if (!signal.aborted) failed(error);
         } finally {
           if (!signal.aborted) {
@@ -367,7 +382,13 @@ export function topicList({ api, refreshes = refreshQueue(api), bootstrap, paint
         lifetime.abort();
         for (const { controller } of loading.values()) controller.abort();
       }, refresh, get id() { return workspace; },
-      retry: () => missed.size ? Promise.all([...missed.values()].map(press)) : refreshes.retry(pass.signal) || refresh(),
+      retryOpening: () => blank?.retry(),
+      retry() {
+        if (blank?.retry()) return;
+        if (stopped) failed(null);
+        stopped = false;
+        return missed.size ? Promise.all([...missed.values()].map(press)) : refreshes.retry(pass.signal) || refresh();
+      },
       loaded: id => snapshot?.levels.get(id ?? null)?.loaded,
       get names() { return painted ? snapshot.names : null; },
       ancestors,
@@ -427,6 +448,7 @@ export function topicList({ api, refreshes = refreshQueue(api), bootstrap, paint
     loaded: id => current?.loaded(id),
     refresh: () => current?.refresh(),
     retry: () => current?.retry(),
+    retryOpening: () => current?.retryOpening(),
     more: (id = null) => current?.more(id),
     toggle: id => current?.toggle(id),
     get id() { return current?.id; },

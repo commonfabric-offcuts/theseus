@@ -134,6 +134,7 @@ export class ReadNotices {
 // Opt in only at display reads, outside transport and shell admission. Each
 // renderer retains its own cancellation even when the API shared the request.
 export function displayView(api, name, args, options) {
+  if (options?.singleRead) return api.view(name, args, options);
   // During cold opening there may be no other background reads yet to
   // confirm HTTP recovery. Let the retry itself supply that confirmation.
   return displayRead(api, name, args, (retry, openingRetry) => {
