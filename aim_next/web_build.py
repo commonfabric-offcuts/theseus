@@ -276,7 +276,7 @@ class Build:
         return name
 
 
-def load(web_root, *, content_urls: bool = True) -> Build:
+def load(web_root, *, content_urls: bool = True, shared_modules: Tuple[str, ...] = ()) -> Build:
     """Reads every public file under web_root once and names the build they make."""
     root = Path(web_root).resolve()
     files = {}
@@ -301,7 +301,10 @@ def load(web_root, *, content_urls: bool = True) -> Build:
     # The archive can replace a source module or add a chunk. Content URLs
     # and preload hints must both describe the bytes the stamped path serves.
     module_sources = {**files, **startup}
-    content_modules = _content_modules(module_sources) if content_urls else {}
+    hashed = module_sources if content_urls else {
+        name: source for name, source in module_sources.items() if name in shared_modules
+    }
+    content_modules = _content_modules(hashed)
     index_builder = None
     if index is not None and ENTRY in index:
         if index.count(ENTRY) != 1:
@@ -326,9 +329,14 @@ def load(web_root, *, content_urls: bool = True) -> Build:
             module_urls = imports
             marker = '<meta name="aim-next-build" content="%s">' % stamp
         else:
-            # Only /b/<stamp>/ selects the companion build on the server.
-            # Its prefix map handles imports. HTML tags need direct URLs.
+            # Keep the entry stamped for opening measurements and lazy
+            # modules for their relative styles. Rollup's ./ imports resolve
+            # beside the stamped importer before import-map matching.
             module_urls = {"/" + name: imports["/"] + name for name in module_sources if Path(name).suffix in MODULES}
+            for path, name in content_modules.items():
+                imports[imports["/"] + name] = path
+                imports["/" + name] = path
+                module_urls["/" + name] = path
             marker = ""
         text = json.dumps({"imports": imports}, separators=(",", ":"), sort_keys=True).replace("<", r"\u003c")
         script_hashes = tuple("sha256-" + base64.b64encode(hashlib.sha256(script.encode("utf-8")).digest()).decode("ascii") for script in (boot, text))
@@ -364,4 +372,8 @@ def load_clew(web_root) -> Optional[Build]:
         return None
     if public_root.resolve() != public_root or not (public_root / "index.html").is_file():
         return None
-    return load(public_root, content_urls=False)
+    shared = "clew-shared.mjs"
+    build = load(public_root, content_urls=False, shared_modules=(shared,))
+    if shared not in build.files and "./" + shared in module_specifiers(build.files.get("app.mjs", b"")):
+        raise ValueError("Clew entry imports missing " + shared)
+    return build

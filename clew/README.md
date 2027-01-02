@@ -3,7 +3,11 @@
 Open `/clew/?topic=trail` on the disposable fixture. Select a topic on the page to switch without reloading.
 The server loads `clew/public/` into its own immutable snapshot beside `web/`.
 Only the two document addresses `/clew` and `/clew/` select that page. Its
-scripts and styles use `/b/<Clew stamp>/`. The default entry and `/api/build`
+entry, lazy modules and styles use `/b/<Clew stamp>/`. The import map and
+module preload both point to `/c/clew-shared.<digest>.mjs` for the shared
+startup code. The digest is the first 12 hex digits of the generated file’s
+SHA-256. Browsers can reuse that file across releases while its bytes stay
+the same. The default entry and `/api/build`
 keep the original page’s stamp. Both listeners use the same session checks and
 cache rules as the default entry.
 
@@ -22,8 +26,9 @@ Edit `clew/src/` for JavaScript and commit the generated files in
 `../../web/` at build time. Put new files, styles and any adaptations under
 `clew/`. Adding modules to `web/` can invalidate the original startup archive.
 
-The bundle check covers both entries and `emoji-picker-data.mjs`. The
-catalog loads separately when you open the reaction picker.
+The bundle check covers both entries, the self-contained shared chunk and
+the lazy modules. The emoji catalog loads separately when you open the
+reaction picker.
 
 ## Topic Search on phones
 
