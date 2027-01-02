@@ -5,7 +5,7 @@ from __future__ import annotations
 import sqlite3
 from unittest.mock import patch
 
-from aim_next import dossier_feed
+from aim_next import dossier_feed, removal
 from aim_next.contract import LIMITS, _json
 from test_stacks import StackCase
 
@@ -59,8 +59,12 @@ class RecentDoneCase(StackCase):
         done = self.post("Done words", actor="owner")
         visible = self.post("Visible words", actor="owner")
         self.mark(done, actor="agent-a")
-        for _ in range(2):
-            feed = self.feed(actor="agent-a")
+        for attempt in range(2):
+            with patch.object(removal, "content_ids", wraps=removal.content_ids) as checked:
+                feed = self.feed(actor="agent-a")
+            if attempt:
+                # Once exposure is recorded, this snapshot is final.
+                self.assertEqual(checked.call_count, 1)
             self.assertEqual([mark["message_id"] for mark in feed["done_recent"]], [done])
             self.assertIn(visible, [item["id"] for item in feed["items"]])
             self.assertNotIn("Done words", _json(feed))
