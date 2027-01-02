@@ -51,21 +51,48 @@ async function ready(page, origin) {
   await frames(page);
 }
 
-// The real Orchard opening omits three replies. Hold its count until
-// the writer is ready and check every paint, including the frame before
-// ResizeObserver could compensate for an incorrectly removed row.
-async function checkSpacing(browser, origin, width) {
+// Orchard omits three replies but normally supplies their count. Exercise
+// both that gap and the transition from an unknown count to the same gap.
+async function checkSpacing(browser, origin, width, delayed) {
   const page = await browser.newPage({ viewport: { width, height: width === 390 ? 844 : 900 } });
-  const count = Promise.withResolvers();
+  const started = Promise.withResolvers(), count = Promise.withResolvers();
+  const gap = page.locator('.message-card:first-child + .history-gap');
+  const reads = [];
   page.setDefaultTimeout(6000);
   try {
     await page.route(origin + '/api/view', async route => {
       const { name, args } = route.request().postDataJSON();
-      if (name === 'topic_messages' && args.exchange_layout) await count.promise;
+      if (args.topic_id !== 'orchard') return route.continue();
+      if (delayed && name === 'topic_opening') {
+        const response = await route.fetch(), json = await response.json();
+        const feed = json.feed = expandPositions(json.feed);
+        const newest = feed.items.reduce((a, b) => a.seq > b.seq ? a : b);
+        const root = newest.stack_position.root_id;
+        delete feed.dossiers.find(row => row.root_id === root).reply_total;
+        delete feed.items.find(row => row.id === root).stack_position.member_count;
+        return route.fulfill({ response, json });
+      }
+      if (name === 'topic_messages' && args.exchange_layout) {
+        reads.push(args.dossier_id);
+        started.resolve();
+        await count.promise;
+      }
       await route.continue();
     });
     await ready(page, origin);
-    await page.locator('.stack-run').waitFor();
+    if (delayed) {
+      const fold = page.locator('.message-card:first-child + .stack-run');
+      await fold.waitFor();
+      assert.equal(await fold.locator('strong').innerText(), 'Earlier messages');
+      await Promise.race([started.promise, once(AbortSignal.timeout(6000), 'abort')]);
+      assert.deepEqual(reads, [await page.locator('.message-card:first-child').getAttribute('data-id')]);
+    } else {
+      await gap.waitFor();
+      assert.equal(await gap.innerText(), 'Load more messages');
+      assert.deepEqual(reads, []);
+    }
+    // Sample every paint, including the frame before ResizeObserver
+    // could compensate for an incorrectly removed row.
     await page.evaluate(() => {
       const positions = [];
       function sample() {
@@ -78,16 +105,16 @@ async function checkSpacing(browser, origin, width) {
       sample();
     });
     count.resolve();
-    const gap = page.locator('.message-card:first-child + .history-gap');
     await gap.waitFor();
     await frames(page);
     assert.equal(await gap.innerText(), 'Load more messages');
+    assert.equal(reads.length, delayed ? 1 : 0);
     const [first, ...later] = await page.evaluate(() => window.positions);
     assert.deepEqual(first.slice(3), [22, 0]);
     assert(later.length >= 2);
     for (const position of later) assert.deepEqual(position, first);
-    await picture(page, 'spacing-' + width);
-    return { width, frames: later.length + 1, spacing: first[3], shift: 0 };
+    await picture(page, (delayed ? 'spacing-delayed-' : 'spacing-') + width);
+    return { width, delayed, countReads: reads.length, frames: later.length + 1, spacing: first[3], shift: 0 };
   } finally {
     count.resolve();
     await page.close();
@@ -387,7 +414,9 @@ for (const engine of [chromium, webkit]) {
       return JSON.parse((await lines.next()).value);
     };
     for (const width of [1440, 1280, 390]) {
-      console.log(engine.name(), JSON.stringify(await checkSpacing(browser, origin, width)));
+      for (const delayed of [false, true]) {
+        console.log(engine.name(), JSON.stringify(await checkSpacing(browser, origin, width, delayed)));
+      }
     }
     for (const send of [false, true]) {
       console.log(engine.name(), JSON.stringify(await checkUpdate(browser, origin, arrive, send)));
