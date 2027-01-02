@@ -1,4 +1,6 @@
 """Give the browser a real printable attachment on a disposable Clew board."""
+from __future__ import annotations
+
 from base64 import b64decode
 from hashlib import sha256
 from io import BytesIO
@@ -30,7 +32,21 @@ def seed(board, checkout):
     # this same message as either a complete card or a truncated preview.
     words = 'Meet on the north platform. ' * 32 + 'Bring a warm coat.'
     mine = board.command('message.post', {'body': words}, {'topic_id': 'orchard'}, actor='reader')['message_id']
-    return dict(mine=mine, words=words, message=board.view('topic_messages', {'topic_id': 'orchard', 'message_ids': [mid]})['items'][0])
+    # Use real UTF-16 runs. The first link changes only its target, the
+    # second changes both the displayed words and part of the address.
+    from aim_next.message_edit import struck_words
+    def change(before, after):
+        return dict(body=after, struck=dict(struck_words(before, after), revision=1))
+
+    before = ('The first train leaves at 9:30. See the [route](?topic=t-42825f91abcdef0123456789abcdef01) '
+              'and the [guide](https://example.org/old).')
+    body = ('The first train leaves at 8:15. See the [route](?topic=t-a75c6279abcdef0123456789abcdef01) '
+            'and the [map](https://example.org/new).')
+    station = 'See the [station](https://example.org/station)'
+    return dict(mine=mine, words=words, **change(before, body),
+                target=change(station.replace('/station)', '/old)'), station),
+                tail=change(station + ' today', station),
+                message=board.view('topic_messages', {'topic_id': 'orchard', 'message_ids': [mid]})['items'][0])
 
 
 if __name__ == '__main__':

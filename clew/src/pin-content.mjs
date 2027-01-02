@@ -1,6 +1,7 @@
 import { handOffLinks } from './full-app-links.mjs';
 import { mayAskForUpdate } from '../../web/cover-refresh.mjs';
 import { literalHTMLNodes } from '../../web/interactive-html.mjs';
+import { showEditWords } from './edit-words.mjs';
 import { editMark, messageDetails } from './message-details.mjs';
 import { editCaption } from './cards.mjs';
 import { timeNode } from '../../web/times.mjs';
@@ -219,7 +220,8 @@ export async function pinContent({ doc, pin, topicId, workspaceId, session, read
       words.append(stamp);
       editMark(stamp, message, show => {
         if (show) {
-          formatWords(body, message.body, { struck: message.struck });
+          formatWords(body, message.body);
+          showEditWords(body, message);
           markTableCells(body);
           if (pin.kind === 'message' && hasPreface([...body.childNodes])) body.firstChild.remove();
           handOffLinks(body);

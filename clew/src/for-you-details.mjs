@@ -1,4 +1,5 @@
 import { formatWords } from '../../web/message-format.mjs';
+import { showEditWords } from './edit-words.mjs';
 import { editMark, messageDetails } from './message-details.mjs';
 
 // For you returns short text, and a delivery can describe an older edit.
@@ -23,7 +24,8 @@ function show(entry, item, session) {
   const edited = editMark(stamp, item, shown => {
     if (excerpt) excerpt.hidden = shown;
     if (shown) {
-      formatWords(changes, item.body, { struck: item.struck, partial: item.preview });
+      formatWords(changes, item.body, { partial: item.preview });
+      showEditWords(changes, item);
       (details.isConnected ? details : where).before(changes);
     } else changes.remove();
   });

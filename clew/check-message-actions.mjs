@@ -29,14 +29,11 @@ const picture = { ...media('media-dot', 'dot.png', 'image/png', dot), inline: tr
 
 const old = { ...table, id: 'media-old', name: 'Winter timetable.csv', removal: { kind: 'removed' } };
 const missing = { ...table, id: 'media-missing', name: 'Alternate-' + 'northbound-'.repeat(9) + 'schedule.csv' };
-const body = 'The first train leaves at 8:15. Shall we meet at the station?';
-const struck = { cuts: [{ at: body.indexOf('8:15'), words: '9:30' }],
-  added: [{ start: body.indexOf('8:15'), end: body.indexOf('8:15') + 4 }], revision: 1 };
 const wait = (item, topic = item.topic_id) => ({ topic_id: topic, topic_title: 'Saturday trip', workspace_id: 'w',
   wait: { kind: 'ask', message_id: item.id, ask_id: item.id, author_id: 'maple',
-    sent_ms: item.sent_ms, text: body, revision: item.revision, can_choose: true, options: ['Yes', 'No'] } });
+    sent_ms: item.sent_ms, text: item.body, revision: item.revision, can_choose: true, options: ['Yes', 'No'] } });
 
-async function exercise(page, origin, instance, width, engine, message, mine, words, expansion) {
+async function exercise(page, origin, instance, width, engine, { message, mine, words, body, struck, target, tail }, expansion) {
   const truncated = width !== 1440;
   const zip = media('media-zip', 'Tickets.zip', 'application/zip', Buffer.alloc(256));
   const archive = removed => removed ? { ...zip, removal: { kind: 'removed' } } : zip;
@@ -104,9 +101,8 @@ async function exercise(page, origin, instance, width, engine, message, mine, wo
       if (timeline) {
         const before = { ...second, id: first.id, reply_to: null, seq: first.seq - 1, body: 'Have you checked the weekend timetable?',
           author_id: 'owner', sent_ms: first.sent_ms - 120000 };
-        const middle = { ...source, id: 'm-timeline', reply_to: first.id, attachments: [], question: null };
-        const follow = { ...middle, id: 'm-follow', seq: first.seq + 1, sent_ms: first.sent_ms + 5000,
-          body: 'Let’s meet by the main entrance.', struck: { revision: 1, cuts: [], added: [{ start: 18, end: 22 }] } };
+        const middle = { ...source, ...target, id: 'm-timeline', reply_to: first.id, attachments: [], question: null };
+        const follow = { ...middle, ...tail, id: 'm-follow', seq: first.seq + 1, sent_ms: first.sent_ms + 5000 };
         const mine = { ...middle, id: 'm-mine', author_id: 'reader', author_kind: 'human', writer_id: null,
           body: 'I’ll bring the tickets.', seq: first.seq + 2, sent_ms: first.sent_ms + 60000, struck: null };
         second.sent_ms = first.sent_ms + 120000;
@@ -274,15 +270,29 @@ async function exercise(page, origin, instance, width, engine, message, mine, wo
     }
     await print(files.first());
     await press(toggle);
-    assert.equal(await root.locator('del').count(), 1);
-    assert.match(await root.locator('del').textContent(), /9:30/);
-    assert.match(await root.locator('ins').textContent(), /8:15/);
-    assert(await root.locator('.sr-only').first().evaluate(el =>
-      getComputedStyle(el).position === 'absolute' && el.getBoundingClientRect().width <= 1));
+    const changes = label === 'for-you' ? root.locator('.for-you-changes') : root;
+    const verifyMarks = async () => {
+      assert.deepEqual(await changes.locator('del').allTextContents(), ['removed: 9:30', 'removed: guide']);
+      assert.deepEqual(await changes.locator('ins').allTextContents(), ['added: 8:15', 'added: map']);
+      const route = changes.locator('a[href*="a75c6279"]');
+      assert.equal(await route.textContent(), 'route');
+      const map = changes.locator('a[href="https://example.org/new"]');
+      assert.equal(await map.locator('ins').count(), 1);
+      assert.equal(await map.evaluate(link => link.previousSibling.textContent), ' ');
+      const labels = changes.locator('del .sr-only, ins .sr-only');
+      assert.equal(await labels.count(), 4);
+      assert(await labels.evaluateAll(nodes => nodes.every(el =>
+        getComputedStyle(el).position === 'absolute' && el.getBoundingClientRect().width <= 1)));
+    };
+    await verifyMarks();
     await frames(page);
     if (label === 'for-you') assert(await root.locator('.for-you-changes').evaluate(el =>
       el.getBoundingClientRect().top - el.previousElementSibling.getBoundingClientRect().bottom >= 11.5));
     await capture(label + '-changes');
+    await press(root.getByRole('button', { name: labelText + ', hide changes', exact: true }));
+    assert.equal(await root.locator('del,ins').count(), 0);
+    await press(toggle);
+    await verifyMarks();
     await press(root.getByRole('button', { name: labelText + ', hide changes', exact: true }));
     assert.equal(await root.locator('del,ins').count(), 0);
   };
@@ -461,6 +471,14 @@ async function exercise(page, origin, instance, width, engine, message, mine, wo
     }));
   }
   if (!phone) assert(Math.max(...times) - Math.min(...times) < 1, JSON.stringify(times));
+  for (const index of [1, 2]) {
+    const row = rows.nth(index), edited = row.locator('button.message-edited');
+    await press(edited);
+    assert.equal(await row.locator('.message-words a.words-link').textContent(), 'station');
+    assert.deepEqual(await row.locator('del, ins').allTextContents(), index === 1 ? [] : ['removed: today']);
+    await press(edited);
+    assert.equal(await row.locator('del, ins').count(), 0);
+  }
   // Answer an Ask, then lose and regain access without changing either
   // message revision. Keep the receipt and the unsent Reader reply intact.
   updates = await context.newPage();
@@ -561,7 +579,7 @@ for (const engine of [chromium, webkit]) {
   const lines = createInterface({ input: host.stdout })[Symbol.asyncIterator]();
   let browser;
   try {
-    const { origin, instance, message, mine, words } = JSON.parse((await lines.next()).value);
+    const { origin, instance, ...sample } = JSON.parse((await lines.next()).value);
     assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/);
     assert.match(instance, /^synthetic-/);
     browser = await engine.launch(engine === chromium ? { executablePath: AIM_CHROME } : {});
@@ -574,7 +592,7 @@ for (const engine of [chromium, webkit]) {
         const errors = [];
         page.setDefaultTimeout(10000);
         page.on('pageerror', error => errors.push(error.message));
-        await exercise(page, origin, instance, width, engine.name(), message, mine, words, expansion);
+        await exercise(page, origin, instance, width, engine.name(), sample, expansion);
         assert.deepEqual(errors, []);
       } finally {
         // The timeline and Reader tabs can still be fetching a refresh.

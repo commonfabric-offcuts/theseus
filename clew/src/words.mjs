@@ -1,5 +1,6 @@
 import { handOffLinks } from './full-app-links.mjs';
 import { isPictureAttachment } from '../../web/api.mjs';
+import { showEditWords } from './edit-words.mjs';
 import { editMark, messageDetails } from './message-details.mjs';
 import { checkedView } from '../../web/freshness.mjs';
 import { lineImage } from '../../web/deck.mjs';
@@ -113,13 +114,14 @@ function paint(host, item, session, showChanges) {
   }
   const options = {
     replyBasis: item.reply_basis, agentReply: item.author_kind === 'agent', copyFences: true,
-    struck: item.struck, showChanges, images: { of: lineImage, node: picture },
+    images: { of: lineImage, node: picture },
     afterDraw() {
       if (signal?.aborted) return;
       // Paint on the bubble itself. Its opaque background would hide
       // the shared painter’s default field on the enclosing card.
       host.toggleAttribute('data-designed-words', !item.preview);
       host.dataset.revision = item.revision;
+      if (showChanges) showEditWords(host, item);
       spacePassages(host);
       if (item.body?.includes('?')) handOffLinks(host);
       for (const file of pictures.values()) if (!used.has(file.id)) host.append(picture(file));
