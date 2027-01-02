@@ -9,8 +9,9 @@ const allowed = new Set(globals);
 // A missing local helper such as focus() can silently call the window method.
 // Spell these globals as window.focus(), window.name, etc. when intentional.
 for (const name of [
-  'blur', 'close', 'closed', 'confirm', 'event', 'find', 'focus', 'length', 'name', 'open',
-  'opener', 'origin', 'parent', 'print', 'prompt', 'scroll', 'status', 'stop', 'top',
+  'blur', 'close', 'closed', 'confirm', 'escape', 'event', 'external', 'fence', 'find', 'focus',
+  'frames', 'length', 'model', 'name', 'navigation', 'open', 'opener', 'origin', 'parent', 'print',
+  'prompt', 'scroll', 'self', 'status', 'stop', 'toolbar', 'top', 'viewport', 'when',
 ]) allowed.delete(name);
 
 function undefinedNames(entries, read) {
@@ -68,13 +69,14 @@ test('Clew and its shared web modules use only declared names and browser global
 test('references resolve in their own module and lexical scope, including lazy web imports', () => {
   const files = {
     'clew/src/menu.mjs': "import { open } from '../../web/menu.mjs';\n" +
-      'function click({ item }) { if (item.available) open(document, item); }\navailable(item);\nwindow.focus(); focus();',
+      'function click({ item }) { if (item.available) open(document, item); }\navailable(item);\nwindow.focus(); focus();\nwhen();',
     'web/menu.mjs': "export { open } from './nested.js'; import('./lazy.mjs');",
     'web/nested.js': "export * from './menu.mjs';\nexport const open = () => window.alert(missing);",
     'web/lazy.mjs': 'const available = () => {};\nconst item = Promise.resolve(unknown);',
   };
   assert.deepEqual(undefinedNames(['clew/src/menu.mjs'], file => files[file]), [
     'clew/src/menu.mjs:3:1 available', 'clew/src/menu.mjs:3:11 item', 'clew/src/menu.mjs:4:17 focus',
+    'clew/src/menu.mjs:5:1 when',
     'web/lazy.mjs:2:30 unknown', 'web/nested.js:2:40 missing',
   ]);
 });
