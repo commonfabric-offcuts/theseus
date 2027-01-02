@@ -100,9 +100,16 @@ def product_diff(repo, base, head):
     parts = diff.rstrip(b"\0").split(b"\0")
     product = bytearray()
     for change, path in zip(parts[::2], parts[1::2]):
-        if not path.startswith((b"web/", b"aim_next/", b"docs/")):
+        if not path.startswith((b"web/", b"clew/", b"aim_next/", b"docs/")):
             continue
         sections = path.split(b"/")
+        # Only top-level check scripts are drivers. Modules in src/ and
+        # public/ can also have names starting with "check-".
+        if len(sections) == 2 and path.startswith(b"clew/check-") and path.endswith((b".mjs", b".py")):
+            continue
+        if path.startswith(b"clew/fixtures/") or path in (
+                b"clew/README.md", b"clew/read-fixture.py", b"clew/short-reply.py"):
+            continue
         if (path == b"web/startup-modules.json.gz" or path.startswith(b"docs/seats/")
                 or any(section in (b"tests", b"test", b"__tests__") for section in sections[:-1])
                 or b".test." in sections[-1] or sections[-1].startswith(b"test_")):
