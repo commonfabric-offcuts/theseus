@@ -437,6 +437,10 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed, sent
   const room = { ...session, topicId, refresh, refreshSaved, signal, place, more: menus.more,
     quote: (item, excerpt) => writer?.quote(item, excerpt),
     messages: () => currentMessages, handoff: () => writer?.handoff(), get primary() { return writer?.primary(); } };
+  // Same-document Back skips beforeunload. Even a visit whose reply
+  // target was withdrawn can still open Edit on another message.
+  const canLeave = () => room.canLeaveEdit?.() !== false;
+  keepReply = async () => (!room.keep || await room.keep()) && (writer ? writer.keep(canLeave) : canLeave());
   const fold = mountFolds(messages, signal, room, topicId, place, menus, searchTarget);
   const paging = threadHistory({ fold, api, bootstrap, signal, topicId, messageId, topicOnly, place, host: messages, paint,
     refreshes: session.refreshes, failed: error => { if (denied(error)) expired(); } });
@@ -559,7 +563,6 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed, sent
         void navigate(destination.href, { previous: target || priorThread, sent: clock && { id, timing: clock } });
       },
     });
-    keepReply = async () => (!room.keep || await room.keep()) && writer.keep();
     session.windowView?.bind(room);
     // A writer can recover through Retry after its initial promise failed.
     // Queue the first hint only after a painted, writable thread exists.

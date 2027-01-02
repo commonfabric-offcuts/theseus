@@ -379,11 +379,11 @@ export function mountWriting(host, { editor, replyEditor, ...options }, { write,
       return !leaving && !switching && (!active || await active()) &&
         !signal.aborted && !switching && active === keep;
     },
-    async keep() {
+    async keep(canLeave) {
       // A late receipt cannot supersede an explicit navigation while
       // the final local write is in progress.
       leaving = true;
-      if (keep && !await keep()) {
+      if (keep && !await keep() || canLeave?.() === false) {
         leaving = false;
         return false;
       }

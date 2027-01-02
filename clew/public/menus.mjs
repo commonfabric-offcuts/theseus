@@ -2804,7 +2804,7 @@ async function keep(room, current) {
   if (other && !await other() || state.primary && !await state.primary()) return null;
   const next = room.handoff();
   return next && next.primary === state.primary && next.target === state.target &&
-    other === room.keep && current() ? position(room, state) : null;
+    other === room.keep && current() && room.canLeaveEdit?.() !== false ? position(room, state) : null;
 }
 
 // Keep just the journal pointer and reading position. The history entry
