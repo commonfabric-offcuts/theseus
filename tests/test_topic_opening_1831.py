@@ -53,6 +53,7 @@ class LinkedOpening(PipelineCase):
         mid = self.post("Budget")
         self.committed(self.save_draft("draft", {"kind": "topic", "id": "t1"}, "t1", "Écrire " * 12000))
         full = self.linked_opening(mid)
+        full["feed"].pop("done_recent", None)
         size = len(_json(full).encode())
         with patch.dict(LIMITS, summary_utf8_bytes=size - 1):
             trimmed = self.linked_opening(mid)

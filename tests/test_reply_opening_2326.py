@@ -58,11 +58,18 @@ class ReplyOpening(PipelineCase):
         full = self.opened()
         self.assertIn("reply_editor", full)
         size = len(_json(full).encode())
-        for limit in (size, size - 1):
+        # Recent Done marks yield before the reply editor. Preserve the
+        # old editor boundary as well as the new optional list boundary.
+        original_feed = dict(full["feed"])
+        self.assertEqual(original_feed.pop("done_recent"), [])
+        with_reply = len(_json(dict(full, feed=original_feed)).encode())
+        for limit in (size, size - 1, with_reply, with_reply - 1):
             with patch.dict(LIMITS, summary_utf8_bytes=limit):
                 expected = dict(full)
-                if limit < size:
+                if limit < with_reply:
                     del expected["reply_editor"]
+                elif limit < size:
+                    expected["feed"] = original_feed
                 for field in ("editor", "reply_editor"):
                     if field in expected:
                         expected[field] = dict(expected[field], limits=dict(LIMITS))

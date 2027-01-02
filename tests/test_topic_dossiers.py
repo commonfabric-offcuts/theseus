@@ -570,6 +570,8 @@ class TopicDossiersCase(StackCase):
         self.committed(self.save_draft("near-limit-draft", source, "t1", "a" * 90000))
         with patch("aim_next.media_removal.project"):
             without_annotation = self.store.view("owner", "topic_opening", {"topic_id": "t1"})
+        # Measure the original near-limit draft without optional Done marks.
+        without_annotation["feed"].pop("done_recent", None)
         size = len(_json(without_annotation).encode("utf-8"))
         draft = "a" * (90000 + LIMITS["summary_utf8_bytes"] - size - 2)
         self.committed(self.save_draft("near-limit-draft", source, "t1", draft, revision=1))
