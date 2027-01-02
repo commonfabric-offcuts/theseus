@@ -451,7 +451,7 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed, sent
     refreshes: session.refreshes, failed: error => { if (denied(error)) expired(); } });
   room.paging = paging;
   let deferred, currentMessages;
-  const read = reader({ prepare: paging.prepare, api, bootstrap, live: session.live, topicId, messageId,
+  const read = reader({ prepare: paging.prepare, place, api, bootstrap, live: session.live, topicId, messageId,
     pinnedSource: item => pins?.watches(item),
     pinsChanged: session.windowView ? null : hits => pins?.refresh(hits),
     selection, signal, changed, visible: () => !document.hidden, refreshes: session.refreshes, warn: notice.failed, confirmed, openingRetries: session.openingRetries,

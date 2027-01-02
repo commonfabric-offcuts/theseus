@@ -99,6 +99,74 @@ async function check(page, engine, width, origin, a, b) {
   assert.equal(await field.inputValue(), 'Move the tomatoes to July');
   assert.deepEqual(reads, [b, a]);
 
+  // Re-create a Back entry pointing at a message since unsent. The topic
+  // opens, but Core refuses the follow-up read by saved message ID.
+  await press(answer(b));
+  await ready(b);
+  await save('Check the seedlings');
+  const gone = 'm-' + '0'.repeat(32);
+  const scope = await page.evaluate(() => history.state.clewReply.scope);
+  const [instance, actor, topic] = JSON.parse(scope);
+  const key = 'clew-reply:' + JSON.stringify([instance, actor, topic]);
+  await page.addInitScript(({ key, scope, gone, b }) => {
+    const mode = sessionStorage.getItem('next-visit');
+    if (!mode) return;
+    sessionStorage.removeItem('next-visit');
+    const state = { ...history.state };
+    delete state.clew;
+    delete state.clewReply;
+    sessionStorage.removeItem(key);
+    if (mode === 'session') sessionStorage.setItem(key, gone);
+    else if (mode === 'reply') state.clewReply = { scope, id: gone };
+    else {
+      state.clew = { scope, id: gone, top: 85 };
+      state.clewReply = { scope, id: b };
+    }
+    history.replaceState(state, '');
+  }, { key, scope, gone, b });
+  let opens, refused, revoked;
+  await page.route(view, async route => {
+    const { name, args } = route.request().postDataJSON();
+    const deny = () => route.fulfill({ status: 200, json: { instance_id: instance, error: { code: 'FORBIDDEN' } } });
+    if (args.topic_id === topic && name === 'topic_opening') {
+      opens++;
+      if (revoked && opens > 1 || args.message_id === gone) return deny();
+    }
+    if (args.topic_id === topic && name === 'topic_messages' && args.message_ids?.includes(gone)) {
+      refused++;
+      return deny();
+    }
+    return route.continue();
+  });
+  for (const mode of ['position', 'position', 'reply', 'session', 'revoked']) {
+    await page.waitForLoadState('networkidle');
+    opens = refused = 0;
+    revoked = mode === 'revoked';
+    await page.evaluate(mode => sessionStorage.setItem('next-visit', mode), mode);
+    await visits.reload();
+    if (revoked) {
+      await page.locator('#load-error').waitFor();
+      assert(await page.locator('#clew').isHidden());
+    } else {
+      await page.locator('#load-error:visible, #reply[data-journal=ready] textarea:visible').first().waitFor();
+      assert(await page.locator('#load-error').isHidden(), mode);
+      await ready(mode === 'position' ? b : a);
+      assert.equal(await field.inputValue(), mode === 'position' ? 'Check the seedlings' : 'Move the tomatoes to July');
+      assert(await page.evaluate(({ key, gone }) => history.state?.clew?.id !== gone &&
+        history.state?.clewReply?.id !== gone && sessionStorage.getItem(key) !== gone, { key, gone }));
+    }
+    assert.deepEqual([opens, refused], [2, 1]);
+    if (CLEW_PICTURES) await page.screenshot({ path: join(CLEW_PICTURES, engine + '-' + width + '-' + mode + '.png') });
+  }
+  revoked = false;
+  opens = refused = 0;
+  await visits.goto(url + '&message=' + gone);
+  await page.locator('#load-error').waitFor();
+  assert(await page.locator('#clew').isHidden());
+  assert.deepEqual([opens, refused], [1, 0]);
+  if (CLEW_PICTURES) await page.screenshot({ path: join(CLEW_PICTURES, engine + '-' + width + '-link.png') });
+  await page.unrouteAll({ behavior: 'wait' });
+
   // Reopen the second question by address, then reload it with a saved draft.
   reads.length = 0;
   await page.waitForLoadState('networkidle');
@@ -107,6 +175,7 @@ async function check(page, engine, width, origin, a, b) {
   await press(field);
   await ready(b);
   assert.deepEqual(reads, []);
+  assert.equal(await field.inputValue(), 'Check the seedlings');
   await save('Water the beans early');
   await page.waitForLoadState('networkidle');
   await visits.reload();
@@ -114,7 +183,8 @@ async function check(page, engine, width, origin, a, b) {
   assert.equal(await field.inputValue(), 'Water the beans early');
   assert.deepEqual(reads, []);
   assert.deepEqual(visits.failures(), []);
-  console.log(JSON.stringify({ engine, width, matchedReads: reads.length, switchBack: true, newThread: true, retry: true }));
+  console.log(JSON.stringify({ engine, width, matchedReads: reads.length, switchBack: true, newThread: true, retry: true,
+    recovered: ['position', 'position', 'reply', 'session'], denied: ['revoked', 'link'], drafts: 2 }));
 }
 
 for (const engine of [webkit, chromium]) {

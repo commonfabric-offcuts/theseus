@@ -533,10 +533,10 @@ test('a newer save supersedes pending preparation and later arrivals follow only
 
 // The current Reader deliberately skips window checks unless a thread
 // is open. Commit the first paint before asking it to re-read held cards.
-function heldWindow(api, signal, reply = { dataset: {} }) {
+function heldWindow(api, signal, reply = { dataset: {} }, place = {}) {
   return threadHistory({ api, signal, bootstrap, topicId: 'a',
     host: { querySelectorAll: () => [], ownerDocument: { getElementById: () => reply, getSelection: () => null } },
-    place: { visible: () => ({ id: 'id-3' }), paint: show => show() },
+    place: Object.assign(place, { visible: () => ({ id: 'id-3' }), paint: show => show() }),
     paint: views => ({ id: 'id-1', messages: [views.messages.get('id-1')], newest: 1, boundary: { later: new Set() } }),
     fold() {} });
 }
@@ -544,6 +544,100 @@ function showWindow(history, first) {
   const { views, opening } = first;
   history.update(views, { ...opening, feed: { ...opening.feed, dossiers: [{ root_id: 'id-1' }] } }, true);
 }
+
+for (const source of ['position', 'reply', 'session']) {
+  test('a refused saved ' + source + ' opens a fresh topic without the missing message', async () => {
+    const { signal } = new AbortController();
+    const calls = [];
+    const api = { view(name, args) {
+      assert.equal(name, 'topic_messages');
+      calls.push(args.message_ids);
+      return { error: { code: 'FORBIDDEN' } };
+    } };
+    const place = {
+      resume: source === 'position' ? { id: 'gone' } : null,
+      replyId: source === 'reply' ? 'gone' : null,
+      forget() { calls.push('forget'); this.resume = this.replyId = null; },
+    };
+    const selection = { id: source === 'position' ? 'id-1' : 'gone', remember: id => calls.push(id) };
+    const history = heldWindow(api, signal, undefined, place);
+    let count = 0;
+    const { refresh, painted } = setup(() => opening(4 + count++),
+      { api, signal, place, selection, prepare: history.prepare });
+    await refresh();
+    assert.deepEqual(painted.map(p => [p.opening.commit, p.initial]), [[5, true]]);
+    assert.equal(place.resume, null);
+    assert.equal(place.replyId, null);
+    assert.equal(selection.id, source === 'position' ? 'id-1' : null);
+    assert.deepEqual(calls, source === 'position' ? [['gone'], 'forget'] : [['gone'], 'forget', null]);
+  });
+}
+
+test('a refused saved message cannot authorize a revoked topic or revive a refused visit', async () => {
+  let count = 0, named = 0;
+  const refused = Object.assign(Error('Topic access lost'), { code: 'FORBIDDEN' });
+  const { refresh, painted } = setup(() => {
+    if (++count > 1) throw refused;
+    return opening();
+  }, { api: { view() { named++; return { error: { code: 'FORBIDDEN' } }; } },
+    selection: { id: 'gone', remember() {} }, place: { forget() {} } });
+  await assert.rejects(refresh(), e => e === refused);
+  await assert.rejects(refresh(), e => e === refused);
+  assert.deepEqual([count, named, painted.length], [2, 1, 0]);
+});
+
+test('only a saved hint can recover from a message refusal during opening', async () => {
+  for (const [code, link, details] of [
+    ['FORBIDDEN', 'gone'], ['FORBIDDEN', null, { status: 401 }], ['FORBIDDEN', null, { renewal: Promise.resolve(false) }],
+    ['SESSION_REQUIRED'], ['AUTHORITY_CHANGED'], ['SERVER_BUSY'],
+  ]) {
+    const error = Object.assign(Error('Denied'), { code }, details);
+    let count = 0;
+    const { refresh, painted } = setup(() => { count++; return opening(); },
+      { api: { view() { throw error; } }, messageId: link, selection: { id: 'gone', remember: assert.fail },
+        place: { resume: { id: 'gone' }, forget: assert.fail } });
+    await assert.rejects(refresh(), e => e === error);
+    assert.deepEqual([count, painted.length], [1, 0]);
+  }
+});
+
+test('a refused newest page or a later reply refresh cannot discard saved state', async () => {
+  const { signal } = new AbortController();
+  const denied = Object.assign(Error('Access lost'), { code: 'FORBIDDEN' });
+  const place = { forget: assert.fail };
+  const api = { view() { throw denied; } };
+  const history = heldWindow(api, signal, undefined, place);
+  const newest = setup(() => {
+    const snapshot = opening();
+    snapshot.feed.items.pop();
+    return snapshot;
+  }, { signal, api, place, prepare: history.prepare });
+  await assert.rejects(newest.refresh(), e => e === denied);
+  assert.equal(newest.painted.length, 0);
+
+  let count = 0;
+  const selection = { id: 'id-4', remember: assert.fail };
+  const read = setup(() => {
+    const snapshot = opening(4 + count++);
+    if (count > 1) snapshot.feed.items.pop();
+    return snapshot;
+  }, { signal, api, place, selection });
+  await read.refresh();
+  await assert.rejects(read.refresh.foreground(), e => e === denied);
+  assert.deepEqual([count, read.painted.length, selection.id], [2, 1, 'id-4']);
+});
+
+test('leaving while the saved lookup is pending cannot clear a later visit', async () => {
+  const visit = new AbortController();
+  const api = { view() {
+    visit.abort();
+    return { error: { code: 'FORBIDDEN' } };
+  } };
+  const { refresh, painted } = setup(() => opening(), { api, signal: visit.signal,
+    selection: { id: 'gone', remember: assert.fail }, place: { forget: assert.fail } });
+  await refresh();
+  assert.equal(painted.length, 0);
+});
 
 test('pinned replies, held cards and missing roots are rechecked in the class of their opening', async () => {
   const named = [], selected = {}, reply = { dataset: {} };

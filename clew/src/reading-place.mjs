@@ -14,7 +14,7 @@ export function readingPlace(host, bootstrap, topic, signal, incoming) {
   const scope = JSON.stringify([bootstrap.instance_id, bootstrap.actor, topic, address]);
   const saved = incoming ? { ...incoming, scope } : win.history.state?.clew;
   const draft = win.history.state?.clewReply;
-  const replyId = draft?.scope === scope && typeof draft.id === 'string' ? draft.id : null;
+  let replyId = draft?.scope === scope && typeof draft.id === 'string' ? draft.id : null;
   // A reader may scroll away from a draft. Back must restore the reply
   // independently, even if a new reply arrived in the meantime.
   function rememberReply(id) {
@@ -26,7 +26,7 @@ export function readingPlace(host, bootstrap, topic, signal, incoming) {
     try { win.history.replaceState(state, ''); }
     catch { /* The journal still owns the draft when history is unavailable. */ }
   }
-  const resume = saved?.scope === scope && typeof saved.id === 'string' && Number.isFinite(saved.top) ? saved : null;
+  let resume = saved?.scope === scope && typeof saved.id === 'string' && Number.isFinite(saved.top) ? saved : null;
   const bottom = doc.getElementById('reading-space'), adjust = doc.getElementById('reading-adjust');
   const cover = doc.getElementById('thread-cover'), held = doc.getElementById('held');
   const page = doc.getElementById('clew');
@@ -149,7 +149,18 @@ export function readingPlace(host, bootstrap, topic, signal, incoming) {
     bottom.style.height = adjust.style.height = '';
   }, { once: true });
   return {
-    resume, visible, remember, replyId, rememberReply, settled,
+    get resume() { return resume; },
+    get replyId() { return replyId; },
+    visible, remember, rememberReply, settled,
+    forget() {
+      resume = replyId = null;
+      if (signal.aborted || win.location.href !== address) return;
+      const state = { ...win.history.state };
+      if (state.clew?.scope === scope) delete state.clew;
+      if (state.clewReply?.scope === scope) delete state.clewReply;
+      try { win.history.replaceState(state, ''); }
+      catch { /* The current visit can still open without restoring a position. */ }
+    },
     handoff(id) {
       const place = visible() ?? coverPlace(id);
       if (place) return { id: place.id, top: place.top, coverY: place.coverY, hadCover: place.hadCover };

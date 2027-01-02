@@ -4035,6 +4035,12 @@ const reported = new Set([
   'SERVER_BUSY', 'SESSION_REQUIRED', 'SIGN_IN_REQUIRED', 'VIEW_TOO_LARGE',
 ]);
 
+// Only a named read for a saved hint can be dropped. A link still needs
+// its landing proof, and renewal always belongs to the session.
+function refusedHint(error, initial, messageId) {
+  return initial && !messageId && !error?.renewal && error?.status !== 401 && readFailure(error).code === 'FORBIDDEN';
+}
+
 function classify(error) {
   const attempt = attemptOf(error);
   const { code, kind } = readFailure(error);
@@ -12329,7 +12335,7 @@ function followOpening(api, bootstrap, live, topicId, options, pinsChanged, pinn
 // Each save or Retry starts a new set of reads for this visit. Keep the
 // last confirmed snapshot, but retire the old reads and their queued pass.
 function reader({ api, bootstrap, live, topicId, messageId, selection, signal: visit,
-  changed, prepare, preview, pinsChanged, pinnedSource, refreshes = refreshQueue(api), warn, confirmed, openingRetries, waiting, visible = () => true, read = readTopicOpening }) {
+  changed, prepare, place, preview, pinsChanged, pinnedSource, refreshes = refreshQueue(api), warn, confirmed, openingRetries, waiting, visible = () => true, read = readTopicOpening }) {
   let state, requested = 0, confirmedHands = 0;
   async function update(owner, direct, timing) {
     const { signal, passiveOwner } = owner;
@@ -12395,8 +12401,18 @@ function reader({ api, bootstrap, live, topicId, messageId, selection, signal: v
     // The ordinary feed has no landing proof. Confirm the link even
     // when a preview happens to contain a card with the requested ID.
     if (pinned && ((fallback && messageId) || !views.messages.has(pinned))) {
-      const page = checkedView(await api.view('topic_messages', { topic_id: topicId, message_ids: [pinned] },
-        options), bootstrap.instance_id);
+      let page;
+      try {
+        page = checkedView(await api.view('topic_messages', { topic_id: topicId, message_ids: [pinned] },
+          options), bootstrap.instance_id);
+      } catch (error) {
+        if (!refusedHint(error, initial, messageId)) throw error;
+        if (signal.aborted) return;
+        place.forget();
+        selection.id = null;
+        selection.remember(null);
+        return update(owner, direct, timing);
+      }
       if (signal.aborted) return;
       if (!messageId && page.items?.length === 0) {
         selection.remember(null);
@@ -12405,7 +12421,14 @@ function reader({ api, bootstrap, live, topicId, messageId, selection, signal: v
           !views.messages.has(pinned) && !views.messagesPage(page, { anchored: true, sparse: true, cursor: Number.MAX_SAFE_INTEGER, draw: false }) ||
           !views.messages.has(pinned)) throw invalidOpening('This message is unavailable.');
     }
-    if (prepare) await prepare(views, initial, options);
+    // A named refusal can also mean lost access. Discard the snapshot and
+    // require a fresh topic opening before showing anything. A separately
+    // confirmed reply still belongs to its original draft.
+    if (prepare && (await prepare(views, initial, options))?.refusedPlace) {
+      if (signal.aborted) return;
+      place.forget();
+      return update(owner, direct, timing);
+    }
     if (signal.aborted || state && (opening.commit < state.commit || !timed && opening.commit === state.commit)) return;
     changed({ views, opening, initial });
     if (timed) confirmedHands = ticket;
@@ -16671,7 +16694,7 @@ function readingPlace(host, bootstrap, topic, signal, incoming) {
   const scope = JSON.stringify([bootstrap.instance_id, bootstrap.actor, topic, address]);
   const saved = incoming ? { ...incoming, scope } : win.history.state?.clew;
   const draft = win.history.state?.clewReply;
-  const replyId = draft?.scope === scope && typeof draft.id === 'string' ? draft.id : null;
+  let replyId = draft?.scope === scope && typeof draft.id === 'string' ? draft.id : null;
   // A reader may scroll away from a draft. Back must restore the reply
   // independently, even if a new reply arrived in the meantime.
   function rememberReply(id) {
@@ -16683,7 +16706,7 @@ function readingPlace(host, bootstrap, topic, signal, incoming) {
     try { win.history.replaceState(state, ''); }
     catch { /* The journal still owns the draft when history is unavailable. */ }
   }
-  const resume = saved?.scope === scope && typeof saved.id === 'string' && Number.isFinite(saved.top) ? saved : null;
+  let resume = saved?.scope === scope && typeof saved.id === 'string' && Number.isFinite(saved.top) ? saved : null;
   const bottom = doc.getElementById('reading-space'), adjust = doc.getElementById('reading-adjust');
   const cover = doc.getElementById('thread-cover'), held = doc.getElementById('held');
   const page = doc.getElementById('clew');
@@ -16806,7 +16829,18 @@ function readingPlace(host, bootstrap, topic, signal, incoming) {
     bottom.style.height = adjust.style.height = '';
   }, { once: true });
   return {
-    resume, visible, remember, replyId, rememberReply, settled,
+    get resume() { return resume; },
+    get replyId() { return replyId; },
+    visible, remember, rememberReply, settled,
+    forget() {
+      resume = replyId = null;
+      if (signal.aborted || win.location.href !== address) return;
+      const state = { ...win.history.state };
+      if (state.clew?.scope === scope) delete state.clew;
+      if (state.clewReply?.scope === scope) delete state.clewReply;
+      try { win.history.replaceState(state, ''); }
+      catch { /* The current visit can still open without restoring a position. */ }
+    },
     handoff(id) {
       const place = visible() ?? coverPlace(id);
       if (place) return { id: place.id, top: place.top, coverY: place.coverY, hadCover: place.hadCover };
@@ -19211,10 +19245,16 @@ function threadHistory({ fold, api, bootstrap, signal, topicId, messageId, topic
     if (prior) for (const item of prior.messages.values()) {
       if (item.stack_position?.root_id === root) ids.push(item.id);
     }
-    await addNamed(views, ids, options);
-    const requested = views.messages.get(target || messageId);
-    const opener = requested?.stack_position?.root_id;
-    if (opener && !views.messages.has(opener)) await addNamed(views, [opener], options);
+    try {
+      await addNamed(views, ids, options);
+      const opener = views.messages.get(target || messageId)?.stack_position?.root_id;
+      if (opener && !views.messages.has(opener)) await addNamed(views, [opener], options);
+    } catch (error) {
+      // Only the first named restoration can be stale. Keep the normal
+      // refusal for a link, the newest page and every subsequent refresh.
+      if (!target || !refusedHint(error, initial, messageId)) throw error;
+      return { refusedPlace: true };
+    }
   }
   function touchesNew({ left, right }) {
     return [left, right].some(id => {
@@ -23546,7 +23586,7 @@ async function open(timing, write, replyTo, searchTarget, transfer, closed, sent
     refreshes: session.refreshes, failed: error => { if (denied(error)) expired(); } });
   room.paging = paging;
   let deferred, currentMessages;
-  const read = reader({ prepare: paging.prepare, api, bootstrap, live: session.live, topicId, messageId,
+  const read = reader({ prepare: paging.prepare, place, api, bootstrap, live: session.live, topicId, messageId,
     pinnedSource: item => pins?.watches(item),
     pinsChanged: session.windowView ? null : hits => pins?.refresh(hits),
     selection, signal, changed, visible: () => !document.hidden, refreshes: session.refreshes, warn: notice.failed, confirmed, openingRetries: session.openingRetries,
