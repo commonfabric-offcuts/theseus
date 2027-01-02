@@ -375,6 +375,11 @@ Code and tables reset the extra word spacing used for prose.
 
 ## Check in a disposable checkout
 
+The Node suite checks each JavaScript module under `clew/src/` and follows
+its imports into `web/`, including the lazy Team cards. It reports unbound
+names by file, line and column. Install the pinned dependencies in the Build
+step above before running the suite in a fresh checkout.
+
 Use the normal machine admission tool for checks. From the checkout root, run
 
 ```sh
