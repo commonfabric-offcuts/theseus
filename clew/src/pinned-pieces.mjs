@@ -2,8 +2,9 @@ import { handOffLinks } from './full-app-links.mjs';
 import { checkedView } from '../../web/freshness.mjs';
 import { inlineWords } from '../../web/message-format.mjs';
 import { pinUpdateButton } from '../../web/cover-refresh.mjs';
-import { pinContent, pinTarget } from './pin-content.mjs';
-import { pinAttempt, pinKey, pinHeading, syncPins } from './pins-load.mjs';
+import { pinContent } from './pin-content.mjs';
+import { pinKey, pinHeading, syncPins } from './pins-load.mjs';
+import { attachmentToPin } from './pin-targets.mjs';
 import { markTableCells } from './tables.mjs';
 
 // Counts, waits and unread badges aren't part of a Clew pin's body.
@@ -22,7 +23,6 @@ function recheck(kind, hits) {
   return false;
 }
 
-const attempts = new Map();
 let style;
 
 export function loadStyle(doc) {
@@ -37,7 +37,7 @@ export function loadStyle(doc) {
 }
 
 export function mountPins({ page, entry, tabs, signal, session, topicId, workspaceId, place, current,
-  navigate, confirmed, mountPhoneNav, close, searchSignal }) {
+  navigate, mountPhoneNav, close, searchSignal, savePin }) {
   const doc = page.ownerDocument, { api, bootstrap } = session;
   const desktop = doc.defaultView.matchMedia('(min-width: 1200px) and (min-height: 640px)');
   const make = (tag, cls, words) => {
@@ -353,6 +353,7 @@ export function mountPins({ page, entry, tabs, signal, session, topicId, workspa
       pin.destination?.id !== old.destination?.id || pin.kind === 'message' && pin.sent_ms !== old.sent_ms;
   }
   function update(pieces, hits = new Set()) {
+    const active = doc.activeElement;
     pins = pieces;
     if (besidePin) {
       const selected = pins.find(pin => pinKey(pin) === besidePin);
@@ -386,30 +387,16 @@ export function mountPins({ page, entry, tabs, signal, session, topicId, workspa
       return item.node;
     });
     deferred.clear();
+    if (!active?.isConnected) feed.focus({ preventScroll: true });
   }
 
   async function setPin(pin, pinned, button, feedback = status) {
     if (!live() || button.disabled) return;
-    const target = pinTarget(topicId, pin), args = { kind: pin.kind, pinned };
-    const { authority_id, authority_epoch } = bootstrap.authority;
-    const authority = { authority_id, authority_epoch };
-    const key = JSON.stringify([bootstrap.instance_id, bootstrap.actor, authority, target, args]);
-    const request = attempts.get(key) ?? { v: 1, instance_id: bootstrap.instance_id, kind: 'topic_pin.set',
-      operation_id: crypto.randomUUID(), target, args, expected: { authority } };
     button.disabled = true;
-    attempts.set(key, request);
     try {
-      const order = pinAttempt(request);
-      const receipt = await api.command(request, { signal, whileBusy: live });
-      if (receipt?.operation_id !== request.operation_id || receipt.instance_id !== request.instance_id ||
-          receipt.kind !== request.kind || !receipt.recorded) throw Error('The pin change is unconfirmed. Press again to check it.');
-      attempts.delete(key);
-      if (!live()) return;
-      if (receipt.status !== 'committed' || Object.entries({ ...target, ...args })
-        .some(([field, value]) => receipt.result?.[field] !== value)) throw Error('The pin change was refused.');
+      if (!await savePin(pin, pinned) || !live()) return;
       if (!pinned && besidePin === pinKey(pin)) clearSide(host.hidden);
       if (pinned && addList.contains(button)) closeAdd();
-      confirmed(pin, pinned, order);
       if (!host.hidden) add.focus({ preventScroll: true });
     } catch (error) {
       if (live()) explain(error, feedback);
@@ -449,10 +436,8 @@ export function mountPins({ page, entry, tabs, signal, session, topicId, workspa
           offer({ kind: 'cover', id: item.id, root_id, title: item.stack_position.name?.text || label }, 'Cover · ' + (item.stack_position.name?.text || label));
         }
         for (const file of item.attachments ?? []) {
-          if (file.removal) continue;
-          const kind = file.inline && file.content_type?.startsWith('image/') ? 'picture' : 'file';
-          offer({ kind, id: item.id, root_id, attachment_id: file.id, title: file.name, attachment: file,
-            source_ref: { kind: 'message', id: item.id } }, file.name);
+          if (file.removal || item.unavailable_file_ids?.includes(file.id)) continue;
+          offer(attachmentToPin(item.id, file), file.name);
         }
       }
       const scopes = [{ kind: 'topic', id: topicId }, { kind: 'workspace', id: workspaceId }];

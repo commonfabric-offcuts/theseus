@@ -37,7 +37,7 @@ export class ClewApi extends Api {
 
 // Only the authenticated listener can establish a reader. Never carry the
 // old reader's DOM, live connection or writer across a change of identity.
-export async function connect({ token, signal, refresh, reading, expired, cover, reconnecting, timing }) {
+export async function connect({ token, signal, refresh, reading, expired, cover, reconnecting, timing, authorityChanged }) {
   if (!token) throw Error('Missing session.');
   const marker = readPeopleSessionMarker(window);
   const makeApi = token => new ClewApi(token, (url, options) => {
@@ -57,12 +57,18 @@ export async function connect({ token, signal, refresh, reading, expired, cover,
   }
   // A people session can confirm the same token on a different build.
   // Only use a stamp after the shared identity check succeeds.
-  let live, generation = 0, confirmed = bootstrap.clew_build;
+  let live, generation = 0, confirmed = bootstrap.clew_build, authority = bootstrap.authority;
   class ClewRenewal extends SessionRenewal {
     confirm(answer, token, change) {
       const result = super.confirm(answer, token, change);
       if (result === 'current') api.adoptReadFormats(answer);
-      if (result) confirmed = answer.clew_build;
+      if (result) {
+        confirmed = answer.clew_build;
+        const next = answer.authority;
+        const changed = next?.authority_id !== authority?.authority_id || next?.authority_epoch !== authority?.authority_epoch;
+        authority = next;
+        if (changed) authorityChanged?.();
+      }
       return result;
     }
   }
