@@ -51,7 +51,11 @@ class OpeningBudget(StackCase):
         # A real reader must never have received the uncut page first.
         full = self.store._view(actor, "topic_opening", dict(topic_id="t1", **args), marks=False)
         self.assertNotIn("error", full)
-        return patch.dict(LIMITS, summary_utf8_bytes=size(essential(full)) - extra - 1)
+        # Force the existing opening to page even after optional marks yield.
+        minimum = essential(full)
+        minimum["feed"].pop("done_recent", None)
+        minimum["feed"].pop("done_recent_more", None)
+        return patch.dict(LIMITS, summary_utf8_bytes=size(minimum) - extra - 1)
 
     def many_authors(self, actors):
         with sqlite3.connect(str(self.path)) as db:
