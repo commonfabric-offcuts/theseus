@@ -25,6 +25,87 @@ async function until(page, predicate, value, { timeout = 6500 } = {}) {
   }
 }
 
+// A later Ask can replace the active one in Core's single row per thread.
+// Keep the original composer live until the reader decides what to do.
+async function duringDraft(browser, width, { origin, instance, ask }, action) {
+  assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/);
+  assert.match(instance, /^synthetic-/);
+  const phone = width === 390, engine = browser.browserType().name();
+  const page = await browser.newPage({ viewport: { width, height: phone ? 844 : 900 },
+    isMobile: phone, hasTouch: phone, colorScheme: 'dark' });
+  page.setDefaultTimeout(9000);
+  const press = control => phone ? control.tap() : control.click();
+  const errors = [], writes = [];
+  page.on('pageerror', error => errors.push(error.message));
+  page.on('request', request => {
+    if (request.url() !== origin + '/api/command') return;
+    const body = request.postDataJSON();
+    if (body.kind === 'submission.prepare') writes.push(body.args.visible_reply ?? body.args.saved_reply);
+  });
+  const dialog = page.locator('#for-you-dialog'), wait = dialog.locator('.for-you-waiting');
+  const thread = wait.locator('[data-root="' + ask + '"]');
+  const initial = thread.locator('article[data-message="' + ask + '"]');
+  const idle = () => dialog.locator('.for-you-content:not([aria-busy])').waitFor();
+  const checkCount = async () => {
+    assert.equal(await thread.locator('.for-you-line-button').count(), 1);
+    assert.equal(await wait.locator('.for-you-line-button').count(), 12);
+    assert.equal(await dialog.locator('#for-you-title').innerText(), 'For you 12');
+    assert.equal(await wait.locator('[data-outcome-id="w"] .for-you-count').innerText(), '3');
+    assert.equal((await page.locator('#for-you-waiting').innerText()).trim(), '12');
+  };
+  try {
+    await page.goto(origin + '/clew/?topic=orchard&message=' + ask);
+    await page.locator('#reply[data-journal=ready] textarea').waitFor();
+    await press(page.locator('#for-you'));
+    await idle();
+    await press(initial.getByRole('button', { name: 'Answer in your own words' }));
+    const field = initial.locator('textarea');
+    const body = 'Start on the south wall today.';
+    await field.fill(body);
+    await field.evaluate(el => { window.kept = el; el.setSelectionRange(2, 6); });
+    await checkCount();
+    const replacement = page.waitForResponse(async response => {
+      if (response.url() !== origin + '/api/view') return false;
+      const { name, args } = response.request().postDataJSON();
+      if (name !== 'for_you' || !args.window || args.workspace_id || args.cursor) return false;
+      return (await response.json()).items.some(row => row.root_id === ask && row.wait.message_id !== ask);
+    });
+    host.stdin.write('ask-again\n');
+    const { arrival } = JSON.parse((await lines.next()).value);
+    const { items } = await (await replacement).json();
+    assert.deepEqual(items.filter(row => row.root_id === ask).map(row => row.wait.message_id), [arrival]);
+    await idle();
+    await checkCount();
+    assert(await field.evaluate(el => el === window.kept && el === document.activeElement &&
+      el.selectionStart === 2 && el.selectionEnd === 6));
+    assert.equal(await field.inputValue(), body);
+    assert.equal(await initial.locator('.for-you-feedback').textContent(), '');
+    if (CLEW_PICTURES && action === 'answer')
+      await page.screenshot({ path: join(CLEW_PICTURES, engine + '-' + width + '-draft.png') });
+    await press(initial.locator(action === 'answer' ? '[data-send]' : '[data-close]'));
+    const next = thread.locator('article[data-message="' + arrival + '"]');
+    await next.waitFor({ state: 'attached' });
+    await idle();
+    await checkCount();
+    assert.equal(await initial.count(), 0);
+    assert.equal(await thread.locator('.for-you-done').count(), action === 'answer' ? 1 : 0);
+    assert.deepEqual(writes.map(item => [item.source_ref.id, item.body]), action === 'answer' ? [[ask, body]] : []);
+    if (CLEW_PICTURES)
+      await page.screenshot({ path: join(CLEW_PICTURES, engine + '-' + width + '-' + action + '-next.png') });
+    if (action === 'close') {
+      await press(dialog.locator('.for-you-close'));
+      await dialog.waitFor({ state: 'detached' });
+      await page.locator('#reply[data-journal=ready] textarea').waitFor();
+      await until(page, expected => document.querySelector('#reply textarea')?.value === expected, body);
+    }
+    assert.deepEqual(errors, []);
+    console.log(JSON.stringify({ engine, width, action, sameThread: 1, count: 12 }));
+  } catch (error) {
+    console.error({ engine, width, action, errors, writes, text: await thread.allInnerTexts() });
+    throw error;
+  } finally { await page.close(); }
+}
+
 // Use the original screen coordinates for the entire gesture. The card's
 // topic link can end up under the second press when its line disappears.
 async function gestures(browser, width, { origin, ask, followup, gate, preview }) {
@@ -517,8 +598,12 @@ try {
     const browser = await engine.launch(engine === chromium ? { executablePath: AIM_CHROME } : {});
     try {
       for (const width of [390, 1280]) {
-        if (!first) host.stdin.write('fresh\n');
-        first = false;
+        for (const action of ['answer', 'close']) {
+          if (!first) host.stdin.write('fresh\n');
+          first = false;
+          await duringDraft(browser, width, JSON.parse((await lines.next()).value), action);
+        }
+        host.stdin.write('fresh\n');
         const { done, value } = await lines.next();
         assert(!done, 'Disposable fixture did not start');
         await gestures(browser, width, JSON.parse(value));

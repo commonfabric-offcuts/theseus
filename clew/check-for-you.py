@@ -121,7 +121,8 @@ def main():
     spec.loader.exec_module(fixture)
     while True:
         with fixture.running(checkout, args.scratch, fixture.placeholders()) as (server, board):
-            print(json.dumps(dict(origin=server.origin, instance=board.instance, harbor=board.roots["harbor"], **(seed_cards if args.cards else grouped if args.grouped else seed)(board))), flush=True)
+            seeded = (seed_cards if args.cards else grouped if args.grouped else seed)(board)
+            print(json.dumps(dict(origin=server.origin, instance=board.instance, harbor=board.roots["harbor"], **seeded)), flush=True)
             root = board.roots["harbor"]
             for line in sys.stdin:
                 if line.strip() == "fresh":
@@ -134,6 +135,15 @@ def main():
                     print(json.dumps(dict(root=root)), flush=True)
                 if line.strip() == "arrive":
                     arrival = board.post("harbor", f"New sailing {board.serial}", root)
+                    print(json.dumps(dict(arrival=arrival)), flush=True)
+                if line.strip() == "ask-again" and args.grouped:
+                    thread = seeded["ask"]
+                    # A second author keeps the original question open.
+                    arrival = post(board, "orchard", "Should we bring a ladder?", actor="owner", reply_to=thread,
+                                   reply_without_quote="A second question about the trees.", intent="ask",
+                                   addressees=["reader"])
+                    original = board.view("source", {"source_ref": {"kind": "message", "id": thread}})
+                    assert original["question"]["can_answer_by_reply"]
                     print(json.dumps(dict(arrival=arrival)), flush=True)
                 if line.strip() == "tell":
                     arrival = post(board, "harbor", "New arrival while the panel is open.",

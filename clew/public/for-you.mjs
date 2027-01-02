@@ -368,7 +368,11 @@ async function openForYou({ requested, parent, opener, session, workspace, waiti
   let recheckOnLift = false, fallbackPending = false;
   let refreshPending = false, pageFailed = false, loadedWaits = false;
   let count, counts = new Map(), pendingRows = [], schedule = [], news = [];
-  const key = row => row.kind + ':' + (row.delivery ?? row.id);
+  // Core counts one waiting thread even when a different Ask or Ready
+  // becomes its representative. Receipts still belong to a specific act.
+  const key = row => row.root ? 'wait:' + row.root : row.kind + ':' + (row.delivery ?? row.id);
+  const successor = row => pendingRows.find(item => item.root === row.root &&
+    (item.id !== row.id || item.kind !== row.kind));
   const stamp = row => JSON.stringify(row);
   const working = entry => entry.pending || entry.check || entry.node.querySelector('[aria-busy=true], .clew-ask-pressed');
   const limits = Math.min(20, bootstrap.limits.page_max);
@@ -484,6 +488,10 @@ async function openForYou({ requested, parent, opener, session, workspace, waiti
     entry.life.abort();
     entry.node.remove();
     if (entry.line) {
+      // A newer wait may already be known. Show it beside the receipt
+      // even if the next read is delayed, and include it in focus order.
+      const replacement = successor(row);
+      if (replacement) entry.slot.after(mount(replacement, entry.slot.parentElement, entry.lane).slot);
       const lines = [...waiting.querySelectorAll('.for-you-line-button')];
       const index = lines.indexOf(entry.line);
       const adjacent = lines[index + 1] ?? lines[index - 1];
@@ -506,7 +514,7 @@ async function openForYou({ requested, parent, opener, session, workspace, waiti
       }
       // A live read can see this save before its receipt arrives. Never
       // subtract again or take a second Ask in the same thread with it.
-      const indexInRead = pendingRows.findIndex(item => key(item) === key(row));
+      const indexInRead = pendingRows.findIndex(item => item.kind === row.kind && item.id === row.id);
       if (indexInRead >= 0) {
         pendingRows.splice(indexInRead, 1);
         counts = new Map(counts);
@@ -587,7 +595,15 @@ async function openForYou({ requested, parent, opener, session, workspace, waiti
       actions.inert = false;
       controller.abort();
       host.remove();
-      if (reply?.retire === retire) reply = null;
+      if (reply?.retire !== retire) return;
+      reply = null;
+      // A written answer retires its card synchronously. On Close or
+      // switching writers, reveal the deferred row in the same slot.
+      if (!closing) queueMicrotask(() => {
+        if (entry.signal.aborted) return;
+        const next = successor(row);
+        if (next) paint(() => reconcile(entry.slot.parentElement, [next], entry.lane));
+      });
     };
     try {
       const keep = await replyTo(host, item, writerSignal, result => {
@@ -781,7 +797,7 @@ async function openForYou({ requested, parent, opener, session, workspace, waiti
       } else {
         entry.retireDetails?.();
         if (reply?.entry === entry) {
-          entry.status.textContent = 'This message changed. Your draft is kept.';
+          if (entry.row.id === row.id) entry.status.textContent = 'This message changed. Your draft is kept.';
         } else if (!working(entry)) {
           const fresh = mount(row, list, lane);
           const focus = controls(entry).indexOf(doc.activeElement);
