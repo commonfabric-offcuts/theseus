@@ -330,7 +330,7 @@ export function mountPins({ page, entry, tabs, signal, session, topicId, workspa
       visible.unobserve(target);
       void item.open();
     }
-  }, { root: host });
+  }, { root: host, rootMargin: '0px 0px 300px' });
   function focus(key) {
     const item = cards.get(key);
     if (!item) return;

@@ -793,6 +793,8 @@ only the name and a source timestamp when available. It reserves no space
 for old results. Opening Pinned shows the current visit’s cached pieces
 immediately while it rechecks the summary. The most recently selected
 row gets focus, including on Forward.
+The gallery starts loading card bodies up to 300 px before they enter
+the scroll area, so the bottom padding cannot leave a visible card closed.
 For an edited message the heading shows the last edit and the caption gives
 the original send time. The caption reveals changes when available.
 Keep beside the chat still opens the full piece beside the reader.
