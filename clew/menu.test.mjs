@@ -317,3 +317,20 @@ test('stale reads cannot undo a receipt and late receipts cannot undo a newer li
   await waiting;
   assert.equal(starState(bootstrap, live), live.acts);
 });
+
+test('a late Star receipt cannot clear a more recent Unstar refusal after the feed catches up', async () => {
+  const { bootstrap, message, sent, state, hints } = setup();
+  const first = Promise.withResolvers();
+  state.receipt = () => first.promise;
+  const waiting = message(root, 'star');
+  const live = { ...root, acts: { starred: true, star_revision: 9 } };
+  assert.equal(starState(bootstrap, live), live.acts);
+  state.receipt = request => ({ ...saved(request), status: 'rejected', result: null,
+    error: { code: 'REFUSED', message: 'Read only.' } });
+  await message(live, 'star');
+  assert.equal(sent[1].args.starred, false);
+  assert.equal(starState(bootstrap, live).starred, true);
+  first.resolve(saved(sent[0]));
+  await waiting;
+  assert.deepEqual(hints, ['Couldn’t save the star. Read only.']);
+});

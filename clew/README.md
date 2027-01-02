@@ -42,7 +42,8 @@ navigation. On desktop, the existing Search button and shortcut still apply.
 
 ## Stars
 
-A filled star sits immediately before the message time, including on
+A filled star sits under the time in the desktop and standalone window
+gutter, or just before the time on a phone and in Reader. This includes
 same-minute replies. The menu and Reader show the choice while the save is
 pending. A refusal restores the last confirmed choice and explains the
 failure. Retrying an unconfirmed change reuses its exact operation until a

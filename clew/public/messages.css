@@ -41,11 +41,14 @@
   text-decoration: none;
   color: var(--read);
 }
-.message-star { margin-inline-end: 3px; color: var(--ink); font-size: 13px; }
-/* Keep the mark and two-digit hours inside the 78px desktop/window gutter. */
-@media (min-width: 580px) {
-  .message-link.starred { left: -76px; min-width: 70px; }
-  .message-star + time { font-size: 12.5px; letter-spacing: -.025em; }
+/* Leave the time exactly in its column, even for a two-digit hour. */
+.message-star {
+  position: absolute;
+  right: 0;
+  top: 21px;
+  color: var(--ink);
+  font-size: 13px;
+  line-height: 15px;
 }
 .message-link:hover, .message-link:focus-visible { text-decoration: underline; }
 .message-face {
@@ -126,6 +129,7 @@
 
 @media (max-width: 760px) {
   .message-link { position: static; width: auto; font-size: 13px; }
+  .message-star { position: static; margin-inline-end: 3px; }
   .own .message-words { max-width: 88%; }
   .message-meta:not([hidden]) + :is(.message-words, .message-bubble) { margin-top: 5px; }
 }

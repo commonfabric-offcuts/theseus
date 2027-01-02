@@ -111,7 +111,6 @@ function paintStar(entry, bootstrap) {
   const hide = entry.sameMinute && !starred;
   if (meta.hidden !== hide) meta.hidden = hide;
   if (starred === !!entry.star) return;
-  link.classList.toggle('starred', starred);
   if (starred) {
     const mark = entry.star = link.ownerDocument.createElement('span');
     mark.className = 'message-star';

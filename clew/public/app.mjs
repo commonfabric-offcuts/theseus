@@ -16835,7 +16835,7 @@ function readingPlace(host, bootstrap, topic, signal, incoming) {
 // choice out of the feed's confirmed acts (including its folding decisions).
 const sessions = new WeakMap();
 function session$1(bootstrap) {
-  if (!sessions.has(bootstrap)) sessions.set(bootstrap, { changes: new Map(), listeners: new Set() });
+  if (!sessions.has(bootstrap)) sessions.set(bootstrap, { changes: new Map(), latest: new Map(), listeners: new Set() });
   return sessions.get(bootstrap);
 }
 
@@ -16867,7 +16867,7 @@ async function toggleStar({ bootstrap, api }, item, signal, current, tell, refre
     return tell('Couldn’t verify the star. Refresh the message.');
   }
   const { instance_id, authority: { authority_id, authority_epoch } } = bootstrap;
-  const { changes, listeners } = session$1(bootstrap);
+  const { changes, latest, listeners } = session$1(bootstrap);
   const prior = changes.get(id)?.request;
   // Reuse the exact operation only on retry after an uncertain save.
   const request = prior?.expected.star_revision === state.star_revision ? prior :
@@ -16875,6 +16875,9 @@ async function toggleStar({ bootstrap, api }, item, signal, current, tell, refre
       args: { starred: !state.starred }, expected: { authority: { authority_id, authority_epoch }, star_revision: state.star_revision } };
   const change = { request, confirmed: state, preview: { starred: request.args.starred, pending: true } };
   const paint = () => { for (const listener of listeners) listener(id); };
+  // A live read can settle the preview and enable another press before
+  // this receipt arrives. Only the latest press owns the status message.
+  latest.set(id, change);
   changes.set(id, change);
   paint();
   try {
@@ -16890,13 +16893,14 @@ async function toggleStar({ bootstrap, api }, item, signal, current, tell, refre
       throw Error('Wrong receipt');
     }
     change.request = null;
-    if (current()) {
+    if (current() && latest.get(id) === change) {
       tell(result ? 'Saved' : 'Couldn’t save the star. ' + (receipt.error.message || 'Check the latest version.'));
       void refresh();
     }
   } catch {
     if (current() && changes.get(id) === change) tell('Unconfirmed. Couldn’t verify the star. Try again to check.');
   } finally {
+    if (latest.get(id) === change) latest.delete(id);
     change.preview = null;
     paint();
   }
@@ -18689,7 +18693,6 @@ function paintStar(entry, bootstrap) {
   const hide = entry.sameMinute && !starred;
   if (meta.hidden !== hide) meta.hidden = hide;
   if (starred === !!entry.star) return;
-  link.classList.toggle('starred', starred);
   if (starred) {
     const mark = entry.star = link.ownerDocument.createElement('span');
     mark.className = 'message-star';

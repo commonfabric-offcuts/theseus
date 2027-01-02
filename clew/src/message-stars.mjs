@@ -2,7 +2,7 @@
 // choice out of the feed's confirmed acts (including its folding decisions).
 const sessions = new WeakMap();
 function session(bootstrap) {
-  if (!sessions.has(bootstrap)) sessions.set(bootstrap, { changes: new Map(), listeners: new Set() });
+  if (!sessions.has(bootstrap)) sessions.set(bootstrap, { changes: new Map(), latest: new Map(), listeners: new Set() });
   return sessions.get(bootstrap);
 }
 
@@ -34,7 +34,7 @@ export async function toggleStar({ bootstrap, api }, item, signal, current, tell
     return tell('Couldn’t verify the star. Refresh the message.');
   }
   const { instance_id, authority: { authority_id, authority_epoch } } = bootstrap;
-  const { changes, listeners } = session(bootstrap);
+  const { changes, latest, listeners } = session(bootstrap);
   const prior = changes.get(id)?.request;
   // Reuse the exact operation only on retry after an uncertain save.
   const request = prior?.expected.star_revision === state.star_revision ? prior :
@@ -42,6 +42,9 @@ export async function toggleStar({ bootstrap, api }, item, signal, current, tell
       args: { starred: !state.starred }, expected: { authority: { authority_id, authority_epoch }, star_revision: state.star_revision } };
   const change = { request, confirmed: state, preview: { starred: request.args.starred, pending: true } };
   const paint = () => { for (const listener of listeners) listener(id); };
+  // A live read can settle the preview and enable another press before
+  // this receipt arrives. Only the latest press owns the status message.
+  latest.set(id, change);
   changes.set(id, change);
   paint();
   try {
@@ -57,13 +60,14 @@ export async function toggleStar({ bootstrap, api }, item, signal, current, tell
       throw Error('Wrong receipt');
     }
     change.request = null;
-    if (current()) {
+    if (current() && latest.get(id) === change) {
       tell(result ? 'Saved' : 'Couldn’t save the star. ' + (receipt.error.message || 'Check the latest version.'));
       void refresh();
     }
   } catch {
     if (current() && changes.get(id) === change) tell('Unconfirmed. Couldn’t verify the star. Try again to check.');
   } finally {
+    if (latest.get(id) === change) latest.delete(id);
     change.preview = null;
     paint();
   }
