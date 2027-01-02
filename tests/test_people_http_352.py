@@ -14,10 +14,11 @@ from unittest.mock import patch
 from aim_next import passkey_setup, passkey_sign_in
 from aim_next.people_http import COOKIE_NAME, CeremonyLimits, bearer
 from aim_next.server import create_people_listener, create_server
-from test_http_tailnet import free_port, TailnetHTTPTests
-from test_store import StoreCase
+import test_http_tailnet as tailnet
+import test_store
 
 
+free_port = tailnet.free_port
 ORIGIN = 'https://people.fixture.ts.net'
 HOST = 'people.fixture.ts.net'
 TOPIC = 't-' + '1' * 32
@@ -25,12 +26,12 @@ MESSAGE = 'm-' + '2' * 32
 
 
 class PeopleHTTPCase(unittest.TestCase):
-    sql = StoreCase.sql
-    request = TailnetHTTPTests.request
-    stop = TailnetHTTPTests.stop
+    sql = test_store.StoreCase.sql
+    request = tailnet.TailnetHTTPTests.request
+    stop = tailnet.TailnetHTTPTests.stop
 
     def setUp(self, *, with_live=False, web_root=None):
-        StoreCase.setUp(self)
+        test_store.StoreCase.setUp(self)
         web = web_root or self.path.parent / 'people-web'
         if web_root is None:
             web.mkdir()
