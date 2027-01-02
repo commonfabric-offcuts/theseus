@@ -579,6 +579,8 @@ async function check(browser, origin, width) {
     }
     const time = await first.locator('.message-link').boundingBox();
     assert(time.x >= 0 && time.x + time.width < (await first.locator('.message-words').boundingBox()).x);
+    const askTime = await child.locator('#thread-asks .clew-ask-time').boundingBox();
+    assert(Math.abs(askTime.x - time.x) <= 1, JSON.stringify({ askTime, time }));
     const stamp = await child.locator('.cover-credit').boundingBox();
     const refresh = await child.locator('.cover-refresh').boundingBox();
     assert(stamp.x < refresh.x && Math.abs(stamp.y + stamp.height / 2 - refresh.y - refresh.height / 2) < 2);
