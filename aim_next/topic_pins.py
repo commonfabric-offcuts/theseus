@@ -289,12 +289,16 @@ def _affected_pins(store, db, actor, topic, rows, pins):
     Only the requesting reader's deliveries, marks and readable acts can match.
     An ordinary changes reader pays nothing for this projection.
     """
+    hits = {}
     groups, deliveries, acts, sessions = {}, {}, {}, set()
     for row in rows:
         kind, ident, seq = row["resource_kind"], row["resource_id"], row["seq"]
         if not ident:
             continue
-        if kind == "delivery":
+        if kind == "topic_pins":
+            # Removing the last pin leaves no saved target to match.
+            hits[seq] = ident == topic
+        elif kind == "delivery":
             deliveries[seq] = ident
         elif kind == "acts" and ident == topic:
             acts[seq] = row["version"]
@@ -333,7 +337,7 @@ def _affected_pins(store, db, actor, topic, rows, pins):
             """, {"acts": _json(acts), "actor": actor, "topic": topic}):
             groups.setdefault(seq, set()).add(mid)
     ids = {mid for group in groups.values() for mid in group if mid is not None}
-    hits = dict.fromkeys(groups, False)
+    hits.update((seq, False) for seq in groups)
     if not ids:
         return hits
     try:
@@ -554,6 +558,8 @@ class TopicPins:
             changed = len(kept) != len(pins)
             if changed:
                 _save_pins(db, key, kept)
+        if changed:
+            self._change(db, "actor", actor, "topic_pins", topic["id"], self._commit_seq(db) + 1)
         return dict(target, kind=kind, pinned=pinned, changed=changed), []
 
     def _view_rail_pins(self, db, actor, args):

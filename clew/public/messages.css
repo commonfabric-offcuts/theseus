@@ -174,6 +174,28 @@
   padding: 6px 10px;
 }
 .message-words .md-table th { color: var(--ink); font-weight: 650; }
+.message-words .md-table :is(td, th):first-child { padding-inline: 0 20px; }
+@media (width > 760px) {
+  /* The table sets a floor on the bubble’s usual width. Cap that
+     floor at the reply edge, where the table can wrap or scroll. */
+  .message-card.with-table { container-type: inline-size; }
+  .message-card.with-table .message-bubble { min-width: min-content; }
+  .message-card.with-table .message-words :is(.md-fence, .md-image, .message-picture) {
+    box-sizing: border-box;
+    max-width: calc(min(600px, 100cqi - 108px) - 2 * var(--bubble-inset));
+  }
+  /* Even an intro-only fold should have the open table’s width. */
+  .message-card.with-table[data-fold-lines="intro"] .message-words > :is(.md-table-wrap.after-intro, .md-quote.with-table) {
+    display: block;
+    visibility: hidden;
+    height: 0;
+    overflow: hidden;
+  }
+  .message-card.with-table .message-words .md-table-wrap {
+    width: max-content;
+    max-width: calc(100cqi - 2 * var(--bubble-inset));
+  }
+}
 .message-words .md-pre, .message-words .md-code {
   font-family: var(--type);
   font-size: 13.5px;
@@ -493,18 +515,6 @@ html { overflow-anchor: none; }
 .message-card.lit .message-bubble.with-fold > .message-words { outline: none; }
 .message-card[data-id]:focus-visible .message-bubble.with-fold { outline: 2px solid var(--ink); outline-offset: 2px; }
 .message-card[data-id]:focus-visible .message-bubble.with-fold > .message-words { outline: none; }
-.message-card[data-fold-lines] .message-bubble { margin-bottom: 7px; }
-.message-card[data-fold-lines] .message-bubble::after {
-  content: "";
-  position: absolute;
-  inset: 100% 9px auto;
-  height: 6px;
-  border: 1px solid var(--ownEdge);
-  border-top: 0;
-  border-radius: 0 0 8px 8px;
-  background: color-mix(in srgb, var(--peer), var(--ground) 40%);
-  pointer-events: none;
-}
 .message-card[data-fold-lines] .message-words :is(.message-picture, .md-image, .message-file, .message-answered-in, .message-subject),
 .message-words.measuring-fold :is(.message-picture[data-picture], .message-file, .message-answered-in, .message-subject, .message-more) { display: none; }
 /* Exclude spacing from the natural line count, preserving text widths. */
@@ -563,7 +573,7 @@ html { overflow-anchor: none; }
 }
 .message-fold[aria-expanded=true]::before { margin-top: 3px; transform: rotate(225deg); }
 .message-fold::after { content: attr(data-label); }
-.message-fold:focus-visible { background: var(--hover); }
+.message-fold:focus-visible { background: var(--hover); outline-offset: -3px; }
 @media (hover: hover) {
   .message-fold:hover { background: var(--hover); }
 }
@@ -817,7 +827,8 @@ html { overflow-anchor: none; }
   background: transparent;
 }
 .clew-menu button { display: flex; align-items: center; flex: 1; }
-.menu-hint { margin-left: auto; color: var(--read); }
+.clew-menu[data-switching] .menu-panel { pointer-events: none; }
+.menu-next, .menu-hint { margin-left: auto; color: var(--read); }
 .menu-choices { padding-inline: 14px 6px; }
 .menu-label { flex: 0 0 63px; color: var(--read); }
 .menu-choices button { padding-inline: 8px; flex: none; font-weight: 600; justify-content: center; }

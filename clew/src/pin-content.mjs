@@ -1,11 +1,12 @@
-import { fullAppLink, handOffLinks } from './full-app-links.mjs';
+import { handOffLinks } from './full-app-links.mjs';
 import { mayAskForUpdate } from '../../web/cover-refresh.mjs';
 import { literalHTMLNodes } from '../../web/interactive-html.mjs';
 import { editMark, messageDetails } from './message-details.mjs';
 import { editCaption } from './cards.mjs';
 import { timeNode } from '../../web/times.mjs';
-import { formatNodes, formatWords } from '../../web/message-format.mjs';
+import { formatNodes, formatWords, sliceFormattedText } from '../../web/message-format.mjs';
 import { releaseChart } from '../../web/release-chart.mjs';
+import { markTableCells } from './tables.mjs';
 
 export const attachmentPin = kind => kind === 'picture' || kind === 'file';
 
@@ -78,6 +79,48 @@ async function attachmentContent(doc, pin, api, instance, alive, signal) {
     } finally { button.disabled = false; }
   };
   return { nodes: [button, status] };
+}
+
+// A quoted message can itself be the whole pin. Only omit a preface
+// when another passage supplies the text, including in Show changes.
+const hasPreface = nodes => nodes[0]?.classList?.contains('md-quote') &&
+  nodes.slice(1).some(node => node.textContent.trim());
+
+// Core takes a 512-character excerpt before dropping the quote, so
+// even a short summary can be clipped or just the fallback “Message”.
+// Only the opening line can complete it, never a later correction.
+function messageTitle(content, summary) {
+  const quoted = hasPreface(content);
+  if (quoted) content.shift();
+  const first = content[0];
+  if (!first?.matches?.('.md-p, .md-heading')) return;
+  const text = first.textContent.trim();
+  const line = text.split('\n', 1)[0].trim().replace(/\s+/g, ' ');
+  // Core strips Markdown marks before truncating, even a literal tilde
+  // in an ETA. Compare that form but show the original rendered line.
+  if (!line || !summary) return;
+  // A quote can leave only part of a Markdown heading marker in the
+  // excerpt. The first rendered heading is already an explicit title.
+  const clipped = quoted && (summary === 'Message' || first.classList.contains('md-heading'));
+  if (!clipped && !line.startsWith(summary)) {
+    const plain = line.replace(/[`*~]/g, '')
+      .replace(/(?<![\p{L}\p{N}_])_+|(?<!_)_+(?![\p{L}\p{N}_])/gu, '');
+    if (!plain.trim().replace(/\s+/g, ' ').startsWith(summary)) return;
+  }
+  // A plain title cannot replace a working link. If the paragraph
+  // continues, cut only at a literal newline and keep the source offsets.
+  if (!first.querySelector('a')) {
+    if (!text.includes('\n')) content.shift();
+    else {
+      const end = [...first.childNodes].find(node => node.textContent.includes('\n'));
+      const tail = end?.nodeType === 3 && sliceFormattedText(first.ownerDocument, end, end.data.indexOf('\n') + 1);
+      if (tail) {
+        while (first.firstChild !== end) first.firstChild.remove();
+        end.replaceWith(tail);
+      }
+    }
+  }
+  return line;
 }
 
 const prose = (doc, words) => formatNodes(words, { doc, interactiveHTML: true });
@@ -154,7 +197,7 @@ export async function pinContent({ doc, pin, topicId, workspaceId, session, read
     return { nodes, update, version: revision };
   }
   const nodes = [], versions = [];
-  let hasFiles = false;
+  let hasFiles = false, fullTitle;
   for (const item of items) {
     const source = item.preview ? await read('source', { kind: 'message', id: item.id }) : item;
     if (!alive()) return null;
@@ -163,12 +206,7 @@ export async function pinContent({ doc, pin, topicId, workspaceId, session, read
     const words = doc.createElement('div');
     words.className = 'pin-words';
     const content = prose(doc, source.body ?? '');
-    if (pin.kind === 'message') {
-      const first = content.findIndex(node => node.classList?.contains('md-p'));
-      // A plain pin title cannot replace a link to the full app.
-      if (first >= 0 && content[first].textContent.trim() === pin.title &&
-          ![...content[first].querySelectorAll('a')].some(fullAppLink)) content.splice(first, 1);
-    }
+    if (pin.kind === 'message') fullTitle = messageTitle(content, pin.title);
     const message = { ...item, ...source, id: item.id };
     const body = doc.createElement('div');
     body.append(...content);
@@ -182,6 +220,8 @@ export async function pinContent({ doc, pin, topicId, workspaceId, session, read
       editMark(stamp, message, show => {
         if (show) {
           formatWords(body, message.body, { struck: message.struck });
+          markTableCells(body);
+          if (pin.kind === 'message' && hasPreface([...body.childNodes])) body.firstChild.remove();
           handOffLinks(body);
         } else body.replaceChildren(...content);
       }, caption);
@@ -193,6 +233,6 @@ export async function pinContent({ doc, pin, topicId, workspaceId, session, read
     versions.push([item.id, item.revision, item.edited_ms, item.struck, message.attachments, message.unavailable_file_ids]);
     nodes.push(words);
   }
-  return { nodes, version: JSON.stringify(versions), hasFiles,
+  return { nodes, version: JSON.stringify(versions), hasFiles, fullTitle,
     update: pin.kind === 'message' && mayAskForUpdate(head, bootstrap.actor) ? head : null };
 }

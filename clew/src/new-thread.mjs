@@ -9,6 +9,7 @@ import { editorKey } from '../../web/editor.mjs';
 // Window listeners at the event target can run in registration order.
 // Flush and close each live writer before app teardown aborts their signals.
 const departure = new EventTarget();
+const reloading = () => performance.getEntriesByType('navigation')[0]?.type === 'reload';
 export function closeWriting() {
   departure.dispatchEvent(new Event('pagehide'));
 }
@@ -38,7 +39,7 @@ async function openAttempt(bootstrap, topicId, signal) {
 // A popup takes the whole writer lock, including any other draft on it.
 // Keep replies in different threads on distinct writers from the outset.
 // New thread has a topic-wide writer, opened only when used.
-export async function writingJournal({ bootstrap, windows }, topicId, root, item, signal, expected) {
+export async function writingJournal({ bootstrap, windows, windowView, transfer }, topicId, root, item, signal, expected) {
   let journal;
   // openJournal uses this argument only for the tab's return hint.
   // The editor, its persisted keys and all reads still use the real topic.
@@ -57,13 +58,27 @@ export async function writingJournal({ bootstrap, windows }, topicId, root, item
   // The generic sign-in hint can name the same writer for every new
   // thread. Seed a fresh thread hint in that case, before taking a lock.
   const hint = storage.getItem(key);
-  if (!expected && (root && bootstrap.person && !hint || windows?.reserved(hint))) {
+  const reserved = !expected && windows?.reserved(hint);
+  if (!expected && (root && bootstrap.person && !hint || reserved)) {
     storage.setItem(key, crypto.randomUUID());
   }
+  // A thread can own pictures on more than one reply. A reload or a
+  // pop-out opened from the thread list inherits the tab's writer hint.
+  // Its native close can return the same thread without a new writer ID.
+  // Let the old page drain its queue before exposing any other writer.
+  const recover = (!expected || expected === hint) && !reserved && /^[0-9a-f-]{36}$/.test(hint ?? '') &&
+    (reloading() || !expected && (windowView?.ticket.root === root || transfer?.root === root));
+  if (recover) expected = hint;
   for (let attempt = 0; ; attempt++) {
     if (expected) storage.setItem(key, expected);
     journal = await openAttempt(bootstrap, returnScope, signal);
     if (signal.aborted) return journal.close();
+    if (recover && expected === hint && journal.writerId !== hint && attempt >= 8) {
+      // Never hand off this temporary writer or replace the original
+      // pointer. The saved words can still be shown while it is locked.
+      journal.heldWriter = hint;
+      return journal;
+    }
     if (!expected || journal.writerId === expected) {
       if (!previous || previous === journal.writerId) break;
       // Do not strand an adopted draft if the tab cannot record its ID.
@@ -286,7 +301,9 @@ export function mountWriting(host, { editor, replyEditor, ...options }, { write,
     // No field exists while storage is opening (including Retry). Navigation
     // can retire that attempt, but must never skip a live field's strict save.
     handoff() {
-      if (creating || leaving || switching && keep) return null;
+      // A new window must not take a temporary ID or outrun the reload
+      // that is still waiting to find the original writer.
+      if (creating || leaving || switching && keep || journal?.heldWriter || !keep && reloading()) return null;
       return { primary: keep, target };
     },
     async answer(id, done) {

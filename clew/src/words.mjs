@@ -5,6 +5,7 @@ import { checkedView } from '../../web/freshness.mjs';
 import { lineImage } from '../../web/deck.mjs';
 import { drawPassages, formatWords } from '../../web/message-format.mjs';
 import { bindPicture, decodedPicture, showPicture, sizeFrame } from './picture.mjs';
+import { markTableCells } from './tables.mjs';
 
 // Preserve the formatter’s mapped text nodes. The original paragraph
 // whitespace still participates in source selection and quote offsets.
@@ -15,11 +16,22 @@ function spacePassages(host) {
     const glyph = marker.textContent;
     if (/^\d/.test(glyph)) marker.parentElement.style.setProperty('--marker-digits', glyph.length - 1);
   }
-  let leading = true;
+  let leading = true, table = false;
   for (const passage of host.children) {
-    if (passage.classList.contains('md-quote') || passage.classList.contains('reply-basis-mark')) continue;
+    if (passage.classList.contains('md-quote')) {
+      if (markTableCells(passage)) {
+        passage.classList.add('with-table');
+        table = true;
+      }
+      continue;
+    }
+    if (passage.classList.contains('reply-basis-mark')) continue;
     if (leading && passage.firstChild?.nodeName === 'STRONG') passage.firstChild.classList.add('message-lead');
     leading = false;
+    if (passage.classList.contains('md-table-wrap')) {
+      markTableCells(passage);
+      table = true;
+    }
     const tail = passage.lastChild;
     if (tail?.nodeType !== 3 || tail.data !== '\n\n') continue;
     const gap = host.ownerDocument.createElement('span');
@@ -27,6 +39,7 @@ function spacePassages(host) {
     tail.replaceWith(gap);
     gap.append(tail);
   }
+  host.closest('.message-card')?.classList.toggle('with-table', table);
 }
 
 // A URL in the text never fetches an image. Only the message's own live

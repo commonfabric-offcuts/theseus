@@ -792,6 +792,13 @@ loopback helper and browser settings below. The check exercises both
 browsers at 390, 1280 and 1728 px. Set `CLEW_CONTROL=1` with the previous
 checkout to reproduce the modal and missing home and read-only summaries.
 
+Run `node clew/check-tables.mjs "$FIXTURE" "$TMPDIR" "$CHECKOUT"` for
+message and pinned tables in Chromium and WebKit at 390, 1280 and 1728 px.
+The disposable board includes long code and prose beside a compact table,
+a four-column table and a word wider than the reply box. The check covers
+fold counts, focus, selection, Reader, menus, pinned edits, quoted tables,
+quote-only pins and side scrolling. Set `CLEW_PICTURES` to a directory for screenshots.
+
 Clew asks for pin hits on the private change cursor. Topic reloads also
 invalidate the summary because they can skip the rest of the window.
 A burst shares a background read. Each piece keeps its own button and

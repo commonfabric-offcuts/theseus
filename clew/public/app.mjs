@@ -17032,6 +17032,16 @@ function showPicture(frame, file, picture, place) {
   }
 }
 
+// Keep compact labels and values such as “~1–2 h” intact without
+// imposing a minimum width on a whole column. Never measure layout.
+function markTableCells(host) {
+  const cells = host.querySelectorAll('.md-cell');
+  for (const cell of cells) {
+    if (cell.textContent.length <= 12) cell.classList.add('short-cell');
+  }
+  return cells.length > 0;
+}
+
 // Preserve the formatter’s mapped text nodes. The original paragraph
 // whitespace still participates in source selection and quote offsets.
 function spacePassages(host) {
@@ -17041,11 +17051,22 @@ function spacePassages(host) {
     const glyph = marker.textContent;
     if (/^\d/.test(glyph)) marker.parentElement.style.setProperty('--marker-digits', glyph.length - 1);
   }
-  let leading = true;
+  let leading = true, table = false;
   for (const passage of host.children) {
-    if (passage.classList.contains('md-quote') || passage.classList.contains('reply-basis-mark')) continue;
+    if (passage.classList.contains('md-quote')) {
+      if (markTableCells(passage)) {
+        passage.classList.add('with-table');
+        table = true;
+      }
+      continue;
+    }
+    if (passage.classList.contains('reply-basis-mark')) continue;
     if (leading && passage.firstChild?.nodeName === 'STRONG') passage.firstChild.classList.add('message-lead');
     leading = false;
+    if (passage.classList.contains('md-table-wrap')) {
+      markTableCells(passage);
+      table = true;
+    }
     const tail = passage.lastChild;
     if (tail?.nodeType !== 3 || tail.data !== '\n\n') continue;
     const gap = host.ownerDocument.createElement('span');
@@ -17053,6 +17074,7 @@ function spacePassages(host) {
     tail.replaceWith(gap);
     gap.append(tail);
   }
+  host.closest('.message-card')?.classList.toggle('with-table', table);
 }
 
 // A URL in the text never fetches an image. Only the message's own live
@@ -17389,6 +17411,7 @@ function paintRow(entry, item, reader, nameOf, gap, session, onExpanded, handler
     words.replaceWith(entry.words);
   }
   if (item.removal || item.withheld) {
+    card.classList.remove('with-table');
     entry.words.textContent = item.withheld ? 'Message unavailable' : item.removal.kind === 'retracted'
       ? (own ? 'You' : nameOf(writer)) + ' took a message back' : 'Message removed';
   } else {
@@ -19972,7 +19995,8 @@ async function restoreReply(context, state, journal, signal) {
   const initial = { ...(remote ?? { id: crypto.randomUUID(), revision: 0, generation: crypto.randomUUID() }) };
   if (Number.isSafeInteger(page.reply_through)) initial.reply_through = page.reply_through;
   // Reader can select a different reply after the main field opens.
-  const row = await journal.own(key) ?? await recoverTopicReply(journal, key, signal)
+  const row = journal.heldWriter ? null :
+    await journal.own(key) ?? await recoverTopicReply(journal, key, signal)
     ?? await journal.resumeInterruptedSend?.(key) ?? await journal.resumeUnsaved(key, initial);
   const snapshot = row?.snapshot;
   if (row && (row.scope !== JSON.stringify([instanceId, actor]) || row.editorKey !== key ||
@@ -20384,10 +20408,11 @@ function draftNotice(session, { signal, live }, find, changed, failed, schedule)
 // A selection keeps its picture while the upload status and buttons change.
 // Restored drafts may need a media read. Queue those with the other images
 // and never install a late response into a new selection or visit.
-function replyPictures(uploads, signal) {
+function replyPictures(uploads, signal, missing, repaint) {
   const pictures = new Map();
   function discard(id) {
     const image = pictures.get(id);
+    missing.delete(id);
     pictures.delete(id);
     if (image.src) URL.revokeObjectURL(image.src);
   }
@@ -20399,6 +20424,9 @@ function replyPictures(uploads, signal) {
       const entry = uploads.find(id);
       if (!imageTypes.has(entry.file?.type ?? entry.ready_descriptor?.content_type)) continue;
       ids.add(id);
+      // A lost local preview can still have a confirmed upload. Give
+      // it a fresh preview attempt once the receipt arrives.
+      if (missing.has(id) && entry.ready_descriptor) discard(id);
       if (pictures.has(id)) continue;
       const image = document.createElement('img');
       image.alt = '';
@@ -20406,6 +20434,15 @@ function replyPictures(uploads, signal) {
       pictures.set(id, image);
       const current = () => pictures.get(id) === image;
       const unavailable = () => { image.alt = 'Preview unavailable'; };
+      const unreadable = () => {
+        if (!current()) return;
+        unavailable();
+        // A missing thumbnail alone says nothing about a confirmed upload.
+        if (!submission && !entry.ready_descriptor && entry.origin === 'file') {
+          missing.add(id);
+          repaint();
+        }
+      };
       image.onerror = unavailable;
       readInTurn(() => {
         if (!current()) return null;
@@ -20413,8 +20450,8 @@ function replyPictures(uploads, signal) {
       }).then(blob => {
         if (!current()) return;
         if (blob) image.src = URL.createObjectURL(blob);
-        else unavailable();
-      }).catch(unavailable);
+        else unreadable();
+      }).catch(unreadable);
     }
     for (const id of pictures.keys()) if (!ids.has(id)) discard(id);
     return pictures;
@@ -20489,7 +20526,7 @@ async function mountReply(host, options) {
   }
   function save() {
     cancelSave();
-    if (signal.aborted || busy || pendingReply(editor) || !(editor.dirty || session.unsettledSave()) || editor.sendConflict || session.recovery) return;
+    if (signal.aborted || journal.heldWriter || busy || pendingReply(editor) || !(editor.dirty || session.unsettledSave()) || editor.sendConflict || session.recovery) return;
     void drafts.save().catch(failed).finally(changed);
   }
   signal.addEventListener('abort', () => {
@@ -20558,6 +20595,17 @@ async function mountReply(host, options) {
   session = await openWriter({ ...options, journal, target, changed, published, schedule, cancelSave });
   if (signal.aborted) return;
   const { editor, uploads } = session;
+  let heldWarning = '';
+  if (journal.heldWriter) {
+    const id = JSON.stringify([editor.key, journal.heldWriter]);
+    const [row] = await journal.current(editor.key, [id]);
+    if (signal.aborted) return;
+    const picture = row?.id === id && (row.uploadPresent || row.snapshot?.uploadState?.entries?.some(e => e.selected));
+    heldWarning = (picture ? "The picture wasn't restored." : 'This draft is still open.') +
+      ' Close the other copy and reload.';
+  }
+  const missingPictures = new Set();
+  let pasteWarning = '';
   // Replacing a focused notice can clamp the page to a shorter layout
   // before the new field and its controls have been measured.
   const readingY = options.retrying && !newThread ? scrollY : null;
@@ -20598,7 +20646,10 @@ async function mountReply(host, options) {
     window.addEventListener('resize', fitText, { signal });
     document.fonts.ready.then(() => { if (!signal.aborted) fitText(); });
   }
-  const previews = replyPictures(uploads, signal);
+  const previews = replyPictures(uploads, signal, missingPictures, () => {
+    fileState = undefined;
+    changed();
+  });
   let fileState;
   function showFiles() {
     // Preparing a send moves the selections out of the draft. Only show
@@ -20617,13 +20668,13 @@ async function mountReply(host, options) {
     files.replaceChildren(...rows.map(({ id, text, actions, needsAttention, rejected }) => {
       const row = document.createElement('div');
       const name = rejected ? 'failed paste' : text.slice(0, text.lastIndexOf(' · '));
-      const picture = pictures.get(id);
+      const picture = !missingPictures.has(id) && pictures.get(id);
       if (picture) {
         row.className = 'reply-picture';
         row.append(picture);
       }
       const caption = document.createElement('span');
-      if (rejected) caption.textContent = text;
+      if (rejected) caption.textContent = rejectedPaste(editor).message;
       else {
         const state = document.createElement('span');
         state.className = 'reply-file-status';
@@ -20658,7 +20709,7 @@ async function mountReply(host, options) {
   }
   function changed() {
     if (signal.aborted) return;
-    const pending = pendingReply(editor), locked = Boolean(busy || pending || editor.sendConflict || session.recovery);
+    const pending = pendingReply(editor), locked = Boolean(heldWarning || busy || pending || editor.sendConflict || session.recovery);
     const disabled = locked || composing || !written(editor.draft) || Boolean(uploads.pending());
     const waiting = busy && options.api.peopleChecking;
     const hideCheck = !waiting && (busy || !pending || Boolean(session.recovery));
@@ -20671,12 +20722,15 @@ async function mountReply(host, options) {
       .map(id => id === newThread?.recipient?.id ? newThread.recipient.label : nameForId(id));
     text(recipients, names.join(', ') || (newThread ? 'everyone here' : 'this thread'));
     const recovery = drafts.paint(busy);
-    text(status, recovery ? recovery :
+    const message = recovery ? recovery :
       editor.sendConflict ? 'This draft needs review. Copy your words before opening the full editor.' :
       editor.journalError ? 'Couldn’t keep this draft on this device. Keep this page open.' :
       busy && waitingForTab ? 'Waiting for another tab to finish sending.' :
       busy ? 'Sending…' : pending ? 'Send unconfirmed. Check before trying again.' :
-      session.unsettledSave()?.error ? 'Draft saved on this device only.' : notice);
+      session.unsettledSave()?.error ? 'Draft saved on this device only.' : notice;
+    const restoreWarning = missingPictures.size && uploads.current().some(e => missingPictures.has(e.selection_id) && !e.ready_descriptor)
+        ? "The picture wasn't restored. Remove it and paste it again." : '';
+    text(status, [pasteWarning, heldWarning, restoreWarning, message].filter(Boolean).join(' '));
     if (editor.uploadState || editor.rejectedPaste || files.childElementCount) showFiles();
   }
   function showWriting() {
@@ -20784,6 +20838,7 @@ async function mountReply(host, options) {
   }, { signal });
   field.addEventListener('input', () => {
     if (signal.aborted || field.readOnly) return;
+    pasteWarning = '';
     notice = '';
     selection.remember(target?.id);
     const patch = { body: field.value, caret: { start: field.selectionStart, end: field.selectionEnd } };
@@ -20812,14 +20867,30 @@ async function mountReply(host, options) {
   });
   add.onclick = () => { mentions.cancelSubmit(); picker.click(); };
   field.addEventListener('paste', event => {
-    if (signal.aborted || field.readOnly) return;
-    pasteImages(event, images => {
-      selection.remember(target?.id);
-      if (images.length) mentions.cancelSubmit();
-      for (const image of images) {
-        void uploads.add(image && namedPastedImage(image), { pasted: true }).catch(failed);
-      }
-    });
+    if (signal.aborted) return;
+    const images = pasteImages(event, files => files);
+    // Keep native text paste, including whitespace. WebKit can offer both
+    // a picture and its string representation in a single event.
+    if (!images && event.clipboardData?.getData?.('text/plain')) return;
+    const warning = "The picture wasn't added.";
+    if (field.readOnly) {
+      pasteWarning = warning;
+      changed();
+      return;
+    }
+    pasteWarning = '';
+    if (!images || images.some(image => !image)) {
+      // Match a refused upload: keep Send blocked until the writer
+      // acknowledges the failed paste, scoped to this writing cycle.
+      editor.rejectedPaste = { id: crypto.randomUUID(), cycle: editor.clientCycleId, message: warning };
+      changed();
+    }
+    if (!images) return;
+    selection.remember(target?.id);
+    if (images.length) mentions.cancelSubmit();
+    for (const image of images) {
+      if (image) void uploads.add(namedPastedImage(image), { pasted: true }).catch(failed);
+    }
   });
   picker.onchange = () => {
     const file = picker.files[0];
@@ -20851,7 +20922,7 @@ async function mountReply(host, options) {
       notice = 'Everyone in this topic can read this message.';
     }
   }
-  setWriting(Boolean(newThread || options.retrying || pendingReply(editor) || editor.holdsReplyWriting));
+  setWriting(Boolean(newThread || options.retrying || heldWarning || pendingReply(editor) || editor.holdsReplyWriting));
   showWriting();
   host.dataset.journal = 'ready';
   if (newThread || options.retrying) field.focus({ preventScroll: !newThread });
@@ -20863,6 +20934,7 @@ async function mountReply(host, options) {
   // editor. Before retiring it, put a strict write after the last edit.
   // Navigation never waits for the network or the autosave delay.
   async function keepReply() {
+    if (heldWarning) return !signal.aborted;
     try {
       if (keepingFile()) {
         throw Error('Wait for the file to save on this device or remove it before leaving.');
@@ -20924,6 +20996,7 @@ function completeReturn(bootstrap, topic, root, writer, target) {
 // Window listeners at the event target can run in registration order.
 // Flush and close each live writer before app teardown aborts their signals.
 const departure = new EventTarget();
+const reloading = () => performance.getEntriesByType('navigation')[0]?.type === 'reload';
 function closeWriting() {
   departure.dispatchEvent(new Event('pagehide'));
 }
@@ -20953,7 +21026,7 @@ async function openAttempt(bootstrap, topicId, signal) {
 // A popup takes the whole writer lock, including any other draft on it.
 // Keep replies in different threads on distinct writers from the outset.
 // New thread has a topic-wide writer, opened only when used.
-async function writingJournal({ bootstrap, windows }, topicId, root, item, signal, expected) {
+async function writingJournal({ bootstrap, windows, windowView, transfer }, topicId, root, item, signal, expected) {
   let journal;
   // openJournal uses this argument only for the tab's return hint.
   // The editor, its persisted keys and all reads still use the real topic.
@@ -20972,13 +21045,27 @@ async function writingJournal({ bootstrap, windows }, topicId, root, item, signa
   // The generic sign-in hint can name the same writer for every new
   // thread. Seed a fresh thread hint in that case, before taking a lock.
   const hint = storage.getItem(key);
-  if (!expected && (root && bootstrap.person && !hint || windows?.reserved(hint))) {
+  const reserved = !expected && windows?.reserved(hint);
+  if (!expected && (root && bootstrap.person && !hint || reserved)) {
     storage.setItem(key, crypto.randomUUID());
   }
+  // A thread can own pictures on more than one reply. A reload or a
+  // pop-out opened from the thread list inherits the tab's writer hint.
+  // Its native close can return the same thread without a new writer ID.
+  // Let the old page drain its queue before exposing any other writer.
+  const recover = (!expected || expected === hint) && !reserved && /^[0-9a-f-]{36}$/.test(hint ?? '') &&
+    (reloading() || !expected && (windowView?.ticket.root === root || transfer?.root === root));
+  if (recover) expected = hint;
   for (let attempt = 0; ; attempt++) {
     if (expected) storage.setItem(key, expected);
     journal = await openAttempt(bootstrap, returnScope, signal);
     if (signal.aborted) return journal.close();
+    if (recover && expected === hint && journal.writerId !== hint && attempt >= 8) {
+      // Never hand off this temporary writer or replace the original
+      // pointer. The saved words can still be shown while it is locked.
+      journal.heldWriter = hint;
+      return journal;
+    }
     if (!expected || journal.writerId === expected) {
       if (!previous || previous === journal.writerId) break;
       // Do not strand an adopted draft if the tab cannot record its ID.
@@ -21201,7 +21288,9 @@ function mountWriting(host, { editor, replyEditor, ...options }, { write, publis
     // No field exists while storage is opening (including Retry). Navigation
     // can retire that attempt, but must never skip a live field's strict save.
     handoff() {
-      if (creating || leaving || switching && keep) return null;
+      // A new window must not take a temporary ID or outrun the reload
+      // that is still waiting to find the original writer.
+      if (creating || leaving || switching && keep || journal?.heldWriter || !keep && reloading()) return null;
       return { primary: keep, target };
     },
     async answer(id, done) {
@@ -22241,4 +22330,4 @@ else connect({ timing: cold, token: document.querySelector('meta[name="aim-next-
   navigate(undefined, { transfer: session.windowView?.ticket });
 }).catch(expired);
 
-export { shownTime as $, attemptOf as A, mayReact as B, reactionChips as C, label as D, rails as E, reactionsOf as F, thumbed as G, orderOf as H, arrangeItems as I, moved as J, toSave as K, same$1 as L, rememberReturn as M, openWindow as N, pendingReturn as O, hasMessageActions as P, threadId as Q, pagedThreads as R, readFailure as S, menuRouteHash as T, dossierMenuRoute as U, dayStart as V, nextDayStart as W, spokenTime as X, imageTypes as Y, fileAttachmentType as Z, fileDigest as _, askWords as a, writtenLink as a0, actorName as a1, mountMentions as a2, messagePreview as a3, watchDays as a4, initials as a5, faceTone as a6, actorChoice as a7, sourcePosition as a8, rangeOf as a9, restoreEditor as aA, Editor as aB, EditorSession as aC, Uploads as aD, WaitingWrites as aE, isBusy as aF, SharedReadTiming as aG, unconfirmed as aH, timingCall as aI, pngPicture as aJ, shownSize as aK, fileSize as aL, fileGlyph as aM, afterPaint as aN, RuntimeAuthority as aO, actorId as aP, nameForId as aQ, drawWords as aa, mountReply as ab, fenceOpen as ac, fenceEnd as ad, opaquePersonId as ae, paintActorChoice as af, appendOutside as ag, markSeatEnded as ah, sourceSpan as ai, atomicLinkSpan as aj, inlineSpanAt as ak, listIndentColumns as al, hasBlockMarker as am, parseBlocks as an, caretRangeOf as ao, cells as ap, paintEdges as aq, inheritSourceSpan as ar, markSourceDecoration as as, drawnText as at, caretPosition as au, rejectedPaste as av, WRITING_FIELDS as aw, RecoveryJournal as ax, imageBarrier as ay, editorKey as az, mountAsk as b, listLineParts as c, checkedView as d, editMark as e, formatWords as f, routeHref as g, linkNode as h, inlineWords as i, literalTextAt as j, mayAskForUpdate as k, laterMenu as l, messageDetails as m, fullAppLink as n, editCaption as o, handOffLinks as p, quoteLinePrefix as q, reloader as r, formatNodes as s, timeNode as t, literalHTMLNodes as u, pinKey as v, syncPins as w, pinHeading as x, pinUpdateButton as y, glyph as z };
+export { fileDigest as $, glyph as A, attemptOf as B, mayReact as C, reactionChips as D, label as E, rails as F, reactionsOf as G, thumbed as H, orderOf as I, arrangeItems as J, moved as K, toSave as L, same$1 as M, rememberReturn as N, openWindow as O, pendingReturn as P, hasMessageActions as Q, threadId as R, pagedThreads as S, readFailure as T, menuRouteHash as U, dossierMenuRoute as V, dayStart as W, nextDayStart as X, spokenTime as Y, imageTypes as Z, fileAttachmentType as _, askWords as a, shownTime as a0, writtenLink as a1, actorName as a2, mountMentions as a3, messagePreview as a4, watchDays as a5, initials as a6, faceTone as a7, actorChoice as a8, sourcePosition as a9, editorKey as aA, restoreEditor as aB, Editor as aC, EditorSession as aD, Uploads as aE, WaitingWrites as aF, isBusy as aG, SharedReadTiming as aH, unconfirmed as aI, timingCall as aJ, pngPicture as aK, shownSize as aL, fileSize as aM, fileGlyph as aN, afterPaint as aO, RuntimeAuthority as aP, actorId as aQ, nameForId as aR, rangeOf as aa, drawWords as ab, mountReply as ac, fenceOpen as ad, fenceEnd as ae, opaquePersonId as af, paintActorChoice as ag, appendOutside as ah, markSeatEnded as ai, sourceSpan as aj, atomicLinkSpan as ak, inlineSpanAt as al, listIndentColumns as am, hasBlockMarker as an, parseBlocks as ao, caretRangeOf as ap, cells as aq, paintEdges as ar, inheritSourceSpan as as, markSourceDecoration as at, drawnText as au, caretPosition as av, rejectedPaste as aw, WRITING_FIELDS as ax, RecoveryJournal as ay, imageBarrier as az, mountAsk as b, listLineParts as c, checkedView as d, editMark as e, formatWords as f, routeHref as g, linkNode as h, inlineWords as i, literalTextAt as j, mayAskForUpdate as k, laterMenu as l, messageDetails as m, editCaption as n, markTableCells as o, handOffLinks as p, quoteLinePrefix as q, reloader as r, formatNodes as s, timeNode as t, literalHTMLNodes as u, sliceFormattedText as v, pinKey as w, syncPins as x, pinHeading as y, pinUpdateButton as z };
