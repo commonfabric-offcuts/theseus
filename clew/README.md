@@ -75,7 +75,9 @@ phone byline and uses the shared column insets and palette.
 horizontal scrolling inside wide tables and blocks. Only picture attachments
 on that message are eligible for inline reads. Each row owns its verified
 object URLs until revision, removal, eviction or departure. Read more asks
-for one complete source at the displayed revision.
+for one complete source at the displayed revision. If a picture fails to
+load, the filename sits beside “Picture unavailable” or above it in a narrow
+frame. A long name may end in an ellipsis. Its accessible label stays complete.
 
 Click or tap a picture, or focus it and press Return, to open the viewer
 in the thread or Reader. Left and right arrows or a swipe move through
@@ -533,7 +535,9 @@ pop-out, draft, scroll and keyboard focus after dismissal. A native drag
 selects a caption before a delayed image arrives. The check compares the
 selection text and both screen coordinates in threads and Reader, including
 short messages and a right-aligned caption. Set `CLEW_PICTURES` to save
-the previews.
+the previews. Add `--unavailable-only` after the checkout path to isolate
+failed picture reads in the thread and Reader. This covers a normal frame,
+a long filename in a narrow frame and a tiny picture at all three widths.
 
 On Clew the check also switches among the three topics, follows ten posts
 elsewhere without another opening, verifies a reply in the open topic via

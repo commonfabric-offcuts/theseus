@@ -14,7 +14,9 @@ import { createHash } from 'node:crypto';
 import { crc32 } from 'node:zlib';
 import { checkWords } from './check-words.mjs';
 
-const [fixture, scratch, checkout = fileURLToPath(new URL('../', import.meta.url))] = process.argv.slice(2);
+const unavailableOnly = process.argv.includes('--unavailable-only');
+const [fixture, scratch, checkout = fileURLToPath(new URL('../', import.meta.url))] =
+  process.argv.slice(2).filter(arg => arg !== '--unavailable-only');
 const { AIM_CHROME, AIM_PLAYWRIGHT_CORE } = process.env;
 assert(fixture && scratch && AIM_PLAYWRIGHT_CORE && AIM_CHROME?.endsWith(
   '/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing'));
@@ -79,12 +81,17 @@ async function sample(page, name, width, height, retina = false) {
   return { file, bytes };
 }
 
+const longName = 'West-pier-' + 'inspection-'.repeat(8) + 'detail.png';
+
 async function board(page, origin, single = false, layout) {
   const sizes = layout === 'sizes' || layout === 'sizes-error';
   const small = sizes ? await sample(page, 'Key', 24, 16) : await sample(page, 'Key', 48, 32);
-  const map = layout === 'live-descriptor' ? await sample(page, 'Piers', 300, 900)
+  const map = layout === 'sizes-error' ? await sample(page, 'Piers', 320, 180)
+    : layout === 'live-descriptor' ? await sample(page, 'Piers', 300, 900)
     : layout === 'own' ? await sample(page, 'Piers', 48, 32) : await sample(page, 'Piers', 1200, 800);
-  const screen = sizes ? await sample(page, 'Screen', 300, 900) : await sample(page, 'Screen', 360, 180, true);
+  const screen = layout === 'sizes-error' ? await sample(page, 'Screen', 128, 72)
+    : sizes ? await sample(page, 'Screen', 300, 900) : await sample(page, 'Screen', 360, 180, true);
+  if (layout === 'sizes-error') screen.file.name = longName;
   const media = [small, map, screen];
   const gate = Promise.withResolvers();
   if (!sizes) {
@@ -153,7 +160,7 @@ async function board(page, origin, single = false, layout) {
     const { file, bytes } = media.find(m => m.file.id === args.media_id);
     assert.deepEqual(args.source_ref, { kind: 'message', id: !sizes && file === screen.file ? second.id : first.id });
     if (sizes || file === map.file) await gate.promise;
-    if (layout === 'sizes-error' && file === small.file) return route.fulfill({ status: 404 });
+    if (layout === 'sizes-error') return route.fulfill({ status: 404 });
     const { id, name, content_type, size_bytes, sha256, inline } = file;
     return route.fulfill({ body: bytes, contentType: 'image/png', headers: {
       'X-AIM-Media': JSON.stringify({ instance_id: instance, media_id: id, name, content_type, size_bytes, sha256, inline }),
@@ -334,24 +341,64 @@ async function checkSizes(page, origin, engine, width) {
   console.log(engine.name(), width, 'wide, tall and tiny frames stayed in place', before.map(({ width, height }) => [width, height]));
 }
 
-async function checkUnavailablePicture(page, origin) {
+async function checkUnavailablePicture(page, origin, engine, width) {
   const visits = watchPage(page);
   const { gate } = await board(page, origin, false, 'sizes-error');
   gate.resolve();
   await visits.goto(origin + '/clew/?topic=orchard');
-  const tiny = page.locator('button[data-picture=media-Key]');
-  const problem = tiny.getByText('Picture unavailable', { exact: true });
-  await problem.waitFor();
-  assert(await tiny.isDisabled());
-  assert.equal(await tiny.getAttribute('aria-label'), 'Key.png · Picture unavailable');
-  assert(await problem.evaluate(node => {
-    const range = document.createRange();
-    range.selectNodeContents(node);
-    const button = node.closest('button').getBoundingClientRect();
-    return Array.from(range.getClientRects()).every(ink =>
-      ink.left >= button.left && ink.right <= button.right && ink.top >= button.top && ink.bottom <= button.bottom);
-  }), 'The whole unavailable notice fits in the button');
-  assert.equal(await tiny.locator('img').count(), 0);
+  const card = page.locator('#messages > .message-card').first();
+  for (const reader of [false, true]) {
+    if (reader) {
+      await openActions(page, card);
+      await page.locator('[role=menu] [data-command=reader]').click();
+    }
+    const words = reader ? page.locator('dialog.room[open] .room-words') : card.locator('.message-words');
+    for (const [id, name] of [['Piers', 'Piers.png'], ['Screen', longName], ['Key', 'Key.png']]) {
+      const button = words.locator('button[data-picture=media-' + id + ']');
+      await button.scrollIntoViewIfNeeded();
+      await button.getByText('Picture unavailable', { exact: true }).waitFor();
+      assert(await button.isDisabled());
+      assert.equal(await button.getAttribute('aria-label'), name + ' · Picture unavailable');
+      assert.equal(await button.locator('img').count(), 0);
+      const file = button.getByText(name, { exact: true });
+      assert(await file.isVisible(), name + ' missing from failed picture');
+      const layout = await file.evaluate(async node => {
+        await document.fonts.ready;
+        const notice = node.nextElementSibling;
+        const button = node.closest('button');
+        const frame = button.getBoundingClientRect();
+        const column = button.closest('.message-words, .room-words').getBoundingClientRect();
+        const label = node.getBoundingClientRect();
+        const range = document.createRange();
+        range.selectNodeContents(notice);
+        const ink = Array.from(range.getClientRects());
+        const inside = box => box.left >= frame.left && box.right <= frame.right &&
+          box.top >= frame.top && box.bottom <= frame.bottom;
+        return {
+          fits: inside(label) && label.width > 0 && ink.length > 0 && ink.every(inside),
+          withinColumn: frame.left >= column.left && frame.right <= column.right,
+          readable: getComputedStyle(button).opacity === '1',
+          beside: ink.every(box => box.left >= label.right),
+          below: ink.every(box => box.top >= label.bottom),
+          overflow: node.scrollWidth > node.clientWidth,
+          ellipsis: getComputedStyle(node).textOverflow === 'ellipsis',
+        };
+      });
+      assert(layout.fits && layout.withinColumn, 'Filename and notice fit the failed picture and text column');
+      assert(id === 'Piers' ? layout.beside : layout.below, 'Notice beside a wide filename or below in narrow space');
+      assert(layout.readable, 'Reader must not dim the failure message');
+      assert.equal(layout.overflow, name === longName);
+      if (layout.overflow) assert(layout.ellipsis);
+    }
+    if (process.env.CLEW_PICTURES) {
+      await words.evaluate(node => node.scrollIntoView({ block: 'start' }));
+      await frames(page);
+      await page.screenshot({ path: join(process.env.CLEW_PICTURES,
+        [engine.name(), width, reader ? 'reader' : 'feed', 'unavailable.png'].join('-')) });
+    }
+  }
+  assert.deepEqual(visits.failures(), []);
+  console.log(engine.name(), width, 'unavailable pictures in thread and Reader passed');
 }
 
 async function checkZoom(page, photo, box, phone) {
@@ -684,6 +731,11 @@ for (const engine of [chromium, webkit]) {
       assert.match(instance, /^synthetic-/);
       browser = await engine.launch(engine === chromium ? { executablePath: AIM_CHROME } : {});
       const options = { viewport: { width, height }, hasTouch: width === 390, isMobile: width === 390 };
+      const unavailable = await browser.newPage(options);
+      unavailable.setDefaultTimeout(7000);
+      try { await checkUnavailablePicture(unavailable, origin, engine, width); }
+      finally { await unavailable.close(); }
+      if (unavailableOnly) continue;
       const sizes = await browser.newPage(options);
       sizes.setDefaultTimeout(7000);
       try { await checkSizes(sizes, origin, engine, width); }
@@ -692,12 +744,6 @@ for (const engine of [chromium, webkit]) {
       caption.setDefaultTimeout(7000);
       try { await checkTopOfTopic(caption, origin, engine, width); }
       finally { await caption.close(); }
-      if (width === 390) {
-        const unavailable = await browser.newPage(options);
-        unavailable.setDefaultTimeout(7000);
-        try { await checkUnavailablePicture(unavailable, origin); }
-        finally { await unavailable.close(); }
-      }
       for (const [reader, layout] of [[false, 'own'], [false, 'long'], [true, 'long'], [true, 'short']]) {
         const selection = await browser.newPage(options);
         selection.setDefaultTimeout(7000);

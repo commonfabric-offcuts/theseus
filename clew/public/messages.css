@@ -319,7 +319,11 @@ button.message-file:hover > span:first-of-type { text-decoration: underline; }
   background: transparent;
   text-align: start;
 }
-.message-picture[data-picture]:disabled { min-width: min(100%, 144px); }
+.message-picture[data-picture]:disabled {
+  min-width: min(100%, 144px);
+  /* The failure text is still reading matter inside Reader. */
+  opacity: 1;
+}
 .message-picture .picture-slot {
   display: block;
   position: relative;
@@ -327,12 +331,31 @@ button.message-file:hover > span:first-of-type { text-decoration: underline; }
   aspect-ratio: var(--picture-ratio, auto);
 }
 .message-picture[data-picture]:enabled { cursor: zoom-in; }
-.message-picture :is(img, .picture-error),
+.message-picture img,
 .message-picture.picture-sized .picture-placeholder {
   position: absolute;
   inset: 0;
 }
-.message-picture .picture-error { background: var(--room); }
+/* Share the reserved picture area, but let a two-line notice size a tiny frame. */
+.message-picture:disabled .picture-slot,
+.message-picture .picture-error { grid-area: 1 / 1; }
+.message-picture .picture-error {
+  display: flex;
+  flex-wrap: wrap;
+  align-content: start;
+  column-gap: 8px;
+  width: 100%;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  background: var(--room);
+}
+.picture-error bdi {
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .message-picture img {
   display: block;
   width: 100%;
