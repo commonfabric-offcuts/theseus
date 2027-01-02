@@ -1,4 +1,5 @@
 // Functional checks on a disposable loopback board. No timings or speed verdict.
+import { beforePreload } from './check-cold.mjs';
 import { expandPositions } from '../web/dossier-positions.mjs';
 import assert from 'node:assert/strict';
 import { watchPage } from './check-page-errors.mjs';
@@ -540,6 +541,7 @@ for (const engine of [chromium, webkit]) {
       try { await checkSingle(single, origin, engine, width); }
       finally { await single.close(); }
       const page = await browser.newPage(options);
+      await beforePreload(page);
       page.setDefaultTimeout(7000);
       try {
         await check(page, origin, engine, width);

@@ -1,3 +1,4 @@
+import { pieceFailed } from './recovery.mjs';
 // Share one request, including a close and reopen before the first response.
 let loading;
 export function loadOverview() {
@@ -13,7 +14,7 @@ export function loadOverview() {
 export function overview(doc, signal, paint) {
   const win = doc.defaultView, page = doc.getElementById('clew');
   const list = doc.getElementById('all-threads'), back = doc.getElementById('back-to-thread');
-  const close = doc.getElementById('close-thread'), history = win.history;
+  const close = doc.getElementById('close-thread'), heldClose = doc.getElementById('held-close-thread'), history = win.history;
   const startButton = doc.getElementById('new-thread'), heading = doc.getElementById('thread-heading');
   const controls = [...doc.querySelectorAll('[aria-controls=all-threads]')];
   const views = doc.getElementById('topic-views'), space = doc.createElement('div');
@@ -37,7 +38,8 @@ export function overview(doc, signal, paint) {
       if (pending !== request || signal.aborted || list.hidden) return;
       pending = null;
       list.removeAttribute('aria-busy');
-      total.textContent = 'Couldn’t load threads. Reload the page to try again.';
+      total.textContent = 'Couldn’t load threads. Try again.';
+      pieceFailed('Threads', signal);
     });
   }
   function show(open) {
@@ -127,12 +129,12 @@ export function overview(doc, signal, paint) {
   signal.addEventListener('abort', () => {
     restore = null;
     show(false);
-    close.hidden = true;
+    close.hidden = heldClose.hidden = true;
     for (const id of ['day-list','past-list','thread-total','overview-title','overview-path'])
       doc.getElementById(id).replaceChildren();
   }, { once: true });
   function sync(active) {
-    close.hidden = !active;
+    close.hidden = heldClose.hidden = !active;
     if (!available) {
       available = true;
       if (history.state?.clewThreads && !history.state?.clewSettings) show(true);

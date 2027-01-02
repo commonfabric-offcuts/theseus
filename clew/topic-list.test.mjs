@@ -102,6 +102,39 @@ test('an actor continuation keeps the workspace for projections without advancin
   assert.equal(reads(), 1);
 });
 
+test('restoring a topic menu re-reads only the pages already shown at its level', async () => {
+  const page = ({ cursor }) => cursor ? { items: [row('b')], next_cursor: 'more' } :
+    { items: [row('a')], next_cursor: 'next' };
+  const previous = setup({ page });
+  await previous.list.show('w');
+  await previous.list.more();
+  const pages = previous.list.loaded();
+  assert.equal(pages, 2);
+  const { list, paints, reads, errors } = setup({ page });
+  await list.show('w', { pages });
+  assert.equal(reads(), 2);
+  assert.deepEqual(paints, [[[row('a'), row('b')], 'w', true]]);
+  assert.deepEqual(errors, []);
+  const otherLevel = setup({ page });
+  await otherLevel.list.show('w', { pages, parentFolder: 'another' });
+  assert.equal(otherLevel.reads(), 1);
+});
+
+test('a menu restores its nested level even without tab storage, then respects a collapse', async () => {
+  const folders = [{ id: 'outer', parent_id: null, name: 'Outer' },
+    { id: 'inner', parent_id: 'outer', name: 'Inner' },
+    { id: 'other', parent_id: null, name: 'Other' }];
+  const { list, paints, reads, errors } = setup({ page: ({ folder_id }) => folder_id ?
+    { items: folder_id === 'inner' ? [row('b')] : [] } : { folders, items: [] } });
+  await list.show('w', { topic: 'b', parentFolder: 'inner' });
+  assert.equal(reads(), 3);
+  assert.deepEqual(paints.at(-1)[0].find(item => item.id === 'b'),
+    { ...row('b'), parentFolder: 'inner', depth: 2 });
+  await list.toggle('outer');
+  assert.equal(paints.at(-1)[0].some(item => item.id === 'b'), false);
+  assert.deepEqual(errors, []);
+});
+
 test('a failed next page leaves both changes and page cursor available for retry', async () => {
   const seen = [];
   let blocked = true;
@@ -189,6 +222,33 @@ test('a truncated tree uses a flat list from the first page through the last cur
     { workspace_id: 'w', limit: 20, cursor: 'older' },
   ]);
   assert.deepEqual(paints.at(-1)[0].map(row => row.id), ['a','b','c']);
+});
+
+test('discovery reads one combined baseline and reconciles only on the next refresh', async () => {
+  const calls = [], errors = [], rechecks = [];
+  const api = { async view(name, args) {
+    if (name === 'workspace_topics') return { instance_id: 'board', items: [row('a', 0, args.workspace_id)] };
+    assert.equal(name, 'changes');
+    calls.push(args.windows.map(w => [w.scope.kind, w.cursor?.after_seq]));
+    // A follow committed at 11 is already in the baseline. No key remains.
+    return { instance_id: 'board', windows: args.windows.map(w => windowPage(w, [], 11)), topics: [] };
+  } };
+  const list = topicList({ api, bootstrap, busy() {}, paint() {},
+    first() { calls.push('list'); return { id: 'w' }; },
+    lookup(id, fromFirst) { assert.equal(fromFirst, id === 'w'); return { id, title: id }; },
+    changes(keys, recheckCounts) { assert.deepEqual(keys, []); rechecks.push(recheckCounts); },
+    failed(error) { if (error) errors.push(error); },
+  });
+  await list.show();
+  assert.deepEqual(calls, ['list', [['workspace', undefined], ['actor', undefined]]]);
+  assert.deepEqual(rechecks, [false]);
+  await list.refresh();
+  assert.deepEqual(calls[2], [['workspace', 11], ['actor', 11]]);
+  await list.refresh();
+  await list.show('east');
+  await list.refresh();
+  assert.deepEqual(errors, []);
+  assert.deepEqual(rechecks, [false, true, false, false, false]);
 });
 
 test('folder presses supersede quiet retries, close immediately and ignore a late page', async () => {

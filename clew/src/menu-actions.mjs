@@ -1,3 +1,5 @@
+import { pinAttempt } from './pins-load.mjs';
+import { inlineWords } from '../../web/message-format.mjs';
 import { reactionsOf, thumbed } from '../../web/reactions.mjs';
 import { emojiKey } from '../../web/emoji-catalog.mjs';
 import { same } from '../../web/cleanup.mjs';
@@ -19,7 +21,7 @@ export function menuActions({ bootstrap, api }, signal, current, tell, refresh, 
     if (!Object.values(expected).every(revision)) throw Error('Missing revision');
     return { v: 1, instance_id, kind, target, args, operation_id: crypto.randomUUID(), expected: { ...expected, authority } };
   };
-  async function apply(key, id, prepare, topics = false, intent, topicId, restoreKey) {
+  async function apply(key, id, prepare, topics = false, intent, topicId, restoreKey, piece) {
     const scope = JSON.stringify([instance_id, actor, authority, key, id]);
     if (!current() || flights.has(scope)) return;
     flights.add(scope);
@@ -33,6 +35,7 @@ export function menuActions({ bootstrap, api }, signal, current, tell, refresh, 
       if (retry) restoreKey = retry.restoreKey;
       if (!request || !current()) return;
       attempts.set(scope, { request, intent, restoreKey });
+      const order = piece && pinAttempt(request);
       const answer = await api.command(request, { signal, whileBusy: current });
       if (answer?.operation_id !== request.operation_id || answer.instance_id !== instance_id ||
           answer.kind !== request.kind || answer.recorded !== true ||
@@ -65,8 +68,10 @@ export function menuActions({ bootstrap, api }, signal, current, tell, refresh, 
       if (topics) void list();
       void refresh();
       if (answer.status === 'committed') {
-        if (request.kind === 'topic_pin.set') {
-          window.dispatchEvent(new CustomEvent('clew:pins', { detail: request.target.topic_id }));
+        if (piece) {
+          const event = new CustomEvent('clew:pins', { detail: topicId });
+          event.pinChange = { pin: piece, pinned: answer.result.pinned, changed: answer.result.changed, order };
+          window.dispatchEvent(event);
         }
         return answer.result;
       }
@@ -86,7 +91,8 @@ export function menuActions({ bootstrap, api }, signal, current, tell, refresh, 
     if (key === 'link') return copy(link({ topic: topic_id, message: id }));
     if (key === 'text') return item.preview ? tell('Open the full message before copying.') : copy(item.body);
     const target = { message_id: id };
-    const intent = key === 'star' ? !acts?.starred : key === 'pin' ? !pinned :
+    if (key === 'pin') return pin(item, !pinned, 'dossier');
+    const intent = key === 'star' ? !acts?.starred :
       key === 'reopen' ? position?.aside_revision : undefined;
     return apply(key, id, async () => {
       switch (key) {
@@ -99,7 +105,6 @@ export function menuActions({ bootstrap, api }, signal, current, tell, refresh, 
               !page.source_available || !page.destination_available || !page.mark) throw Error('No mark');
           return command('message.mark', target, { marked: true }, { mark_revision: page.mark.mark_revision });
         }
-        case 'pin': return command('topic_pin.set', { topic_id, message_id: id }, { kind: 'dossier', pinned: !pinned });
         case 'reopen': {
           if (position?.root_id !== id || !position.below || position.aside_keep || !Number.isFinite(position.order_key))
             throw Error('No filed thread');
@@ -170,9 +175,13 @@ export function menuActions({ bootstrap, api }, signal, current, tell, refresh, 
       return command('message.react', target, { emoji: known, reacted: value }, { emoji_revision: revisions[known] ?? 0 });
     }, false, value, item.topic_id);
   }
-  function pin(item, value) {
-    return apply('pin-message', item.id, () => command('topic_pin.set',
-      { topic_id: item.topic_id, message_id: item.id }, { kind: 'message', pinned: value }), false, value, item.topic_id);
+  function pin(item, pinned, kind = 'message') {
+    const { id, topic_id, stack_position: position } = item;
+    const title = kind === 'dossier' && position?.name?.text || inlineWords(item.body || '').trim().split('\n')[0].slice(0, 90);
+    const piece = { id, kind, title, root_id: position?.root_id ?? id };
+    if (kind === 'message') Object.assign(piece, { sent_ms: item.sent_ms, edited_ms: item.edited_ms });
+    return apply(kind === 'message' ? 'pin-message' : 'pin', id, () => command('topic_pin.set',
+      { topic_id, message_id: id }, { kind, pinned }), false, pinned, topic_id, undefined, piece);
   }
   function undoThread({ message_id, topic_id, aside_revision, done, restoreKey }) {
     // Core restores Done by its operation. Archive needs the original rank explicitly.

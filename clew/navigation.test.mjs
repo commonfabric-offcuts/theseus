@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { folderState, folderTree, outlineRows } from './src/folders.mjs';
-import { byDay, shelfTotals } from './src/thread-list.mjs';
+import { byDay, shelfTotals, threadPinCounts } from './src/thread-list.mjs';
 import { listPage } from './src/thread-overview.mjs';
 
 test('folder disclosure shares the existing reader and tab key, including old marks and blocked storage', () => {
@@ -86,4 +86,12 @@ test('finished topic pages request ten rows per fold and reject overlong respons
     };
     await assert.rejects(listPage(read, 't', group, null, null, 10), /confirm/);
   }
+});
+
+test('thread marks count only live pins with a thread on this page', () => {
+  const pins = ['message', 'dossier', 'cover', 'file', 'picture'].map(kind => ({ kind, root_id: 'one' }));
+  pins.push({ root_id: 'two', kind: 'message' }, { kind: 'page' }, { root_id: 'one', gone: true },
+    { root_id: 'two', moved: true }, { root_id: 'three', trashed: true });
+  assert.deepEqual([...threadPinCounts(pins)], [['one', 5], ['two', 1]]);
+  assert.equal(threadPinCounts([]).size, 0);
 });

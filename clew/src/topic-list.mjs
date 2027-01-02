@@ -68,7 +68,7 @@ export function topicList({ api, refreshes = refreshQueue(api), bootstrap, paint
   // scopes before showing any saved rows, even when Back was immediate.
   const recent = new Map();
   let current;
-  function start(workspace) {
+  function start(workspace, returning) {
     let pass, reload, behind = false, warning = null;
     const lifetime = new AbortController(), loading = new Map(), missed = new Map();
     const owner = refreshes.owner(lifetime.signal, error => {
@@ -78,7 +78,11 @@ export function topicList({ api, refreshes = refreshQueue(api), bootstrap, paint
     });
     let { snapshot, checkpoints } = recent.get(workspace) ?? {};
     let disclosure = 0, painted = false;
+    let countsBeforeBaseline = !workspace && Boolean(first);
     const requested = new Map();
+    // On Reload a menu may belong to a row behind More topics. Restore
+    // only the pages previously shown for that one level.
+    if (returning?.pages > 1) requested.set(returning.parentFolder ?? null, returning.pages);
     if (snapshot) {
       disclosure = snapshot.disclosure + 1;
       for (const [id, page] of snapshot.levels) requested.set(id, page.loaded);
@@ -86,7 +90,7 @@ export function topicList({ api, refreshes = refreshQueue(api), bootstrap, paint
     const info = async (read, signal) => {
       // The directory already loads outcome names and conversation IDs.
       // Reuse it on opening so the pinned row costs no extra request.
-      const listed = !checkpoints && await lookup?.(workspace);
+      const listed = !checkpoints && await lookup?.(workspace, countsBeforeBaseline);
       signal.throwIfAborted();
       const found = listed || (await read('workspace', { workspace_id: workspace })).workspace;
       if (found?.id !== workspace || typeof found.title !== 'string') throw Error('Invalid outcome.');
@@ -128,6 +132,14 @@ export function topicList({ api, refreshes = refreshQueue(api), bootstrap, paint
       const [{ title, conversation }, loaded] = painted ? [await info(read, signal), await roots(read)] :
         await Promise.all([info(read, signal), roots(read)]);
       if (conversation) loaded.levels.get(null).rows.set(conversation.id, conversation);
+      // The tab may have failed to persist an expanded folder. Recover
+      // the menu's path once, using only the freshly validated tree.
+      if (!painted && returning?.topic && returning.parentFolder) {
+        signal.throwIfAborted();
+        for (let row = loaded.names.get(returning.parentFolder); row; row = loaded.names.get(row.parent_id)) {
+          if (!folders.open(row.id)) folders.set(row.id, true);
+        }
+      }
       return { ...loaded, title };
     }
     async function expand(read, next, id = null) {
@@ -209,7 +221,11 @@ export function topicList({ api, refreshes = refreshQueue(api), bootstrap, paint
       }
       signal.throwIfAborted();
       if (revision !== disclosure) return;
-      changes?.(observed);
+      // When the directory chose the workspace, a follow change between
+      // that list and the baseline has no projected key. Recheck counts
+      // on the first refresh, whether Live arrived early or late.
+      changes?.(observed, countsBeforeBaseline && painted);
+      if (painted) countsBeforeBaseline = false;
       checkpoints = saved;
       missed.clear();
       save(next);
@@ -352,6 +368,7 @@ export function topicList({ api, refreshes = refreshQueue(api), bootstrap, paint
         for (const { controller } of loading.values()) controller.abort();
       }, refresh, get id() { return workspace; },
       retry: () => missed.size ? Promise.all([...missed.values()].map(press)) : refreshes.retry(pass.signal) || refresh(),
+      loaded: id => snapshot?.levels.get(id ?? null)?.loaded,
       get names() { return painted ? snapshot.names : null; },
       ancestors,
       get locating() { return !!missingHome(snapshot, selected?.()); },
@@ -395,18 +412,19 @@ export function topicList({ api, refreshes = refreshQueue(api), bootstrap, paint
   }
   return {
     clear() { recent.clear(); retire(); },
-    show(workspace) {
+    show(workspace, returning) {
       if (current && (!workspace || current.id === workspace)) {
         if (current.locating) return current.refresh();
         return;
       }
       if (current) retire();
-      current = start(workspace);
+      current = start(workspace, returning);
       return current.refresh();
     },
     get locating() { return current?.locating; },
     ancestors: id => current?.ancestors(id) ?? [],
     path: id => current?.path(id) ?? '',
+    loaded: id => current?.loaded(id),
     refresh: () => current?.refresh(),
     retry: () => current?.retry(),
     more: (id = null) => current?.more(id),

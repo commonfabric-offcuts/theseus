@@ -14,28 +14,39 @@ export function revealSection(surface) {
 // There is one cover and one pending request, whichever way it is shown.
 // A drop-down keeps its space in the page. Changing the reading width or
 // returning different tab contents uses the same anchor as history paging.
-export function coverPosition(doc, signal, place, surface, held, name, title) {
+export function coverPosition(doc, signal, place, surface, held, name, title, info, active, paintInfo, observeTitle) {
   const main = doc.getElementById('clew');
   const home = doc.getElementById('cover-home');
   const content = doc.getElementById('cover-content');
   const questions = doc.getElementById('thread-asks');
-  const empty = () => surface.hidden && !questions.childElementCount;
   const drop = doc.getElementById('cover-drop');
   const side = doc.getElementById('cover-side');
   const back = side.querySelector('button');
   const wide = doc.defaultView.matchMedia('(min-width: 1200px) and (min-height: 640px)');
+  const mouse = doc.defaultView.matchMedia('(min-width: 761px) and (pointer: fine)');
   const listen = (node, type, handler) => node.addEventListener(type, handler, { signal });
   const focus = node => node.focus({ preventScroll: true });
+  let openAtHome, firstClick;
+  const expanded = (node, open) => {
+    const value = String(open);
+    if (node.getAttribute('aria-expanded') !== value) node.setAttribute('aria-expanded', value);
+  };
+  for (const node of [title, name]) node.setAttribute('aria-controls', 'cover-content');
 
   function describe() {
-    if (empty() && !home.contains(content)) close(doc.activeElement === doc.body);
-    if (empty() || !side.hidden) {
+    const inline = openAtHome ?? !surface.hidden;
+    const inHome = home.contains(content);
+    home.toggleAttribute('data-cover-closed', !inline);
+    const current = active();
+    info.hidden = !current || !surface.hidden || (inHome && !inline);
+    if (!current) {
+      title.removeAttribute('aria-expanded');
       name.removeAttribute('aria-expanded');
-      name.removeAttribute('aria-controls');
-    } else {
-      name.setAttribute('aria-expanded', String(!drop.hidden));
-      name.setAttribute('aria-controls', drop.id);
+      return;
     }
+    if (!info.hidden) paintInfo();
+    expanded(title, inHome && inline || !side.hidden);
+    expanded(name, !drop.hidden || !side.hidden);
   }
   function move(to) {
     if (to === drop) home.style.height = home.getBoundingClientRect().height + 'px';
@@ -60,24 +71,78 @@ export function coverPosition(doc, signal, place, surface, held, name, title) {
     const pin = held.hidden || readingCover ? null : place.visible(inset);
     place.paint(() => move(to), false, null, pin);
   }
-  function close(returnFocus = false) {
+  function close(returnFocus = false, returnInfo = false) {
     if (drop.hidden && side.hidden) return;
+    if (surface.hidden) openAtHome = returnInfo || undefined;
     change(home);
-    if (returnFocus) focus(held.hidden ? surface : name);
+    if (returnFocus) focus(held.hidden ? title : name);
   }
   function go() {
+    openAtHome = true;
     if (!drop.hidden) move(home);
     doc.defaultView.scrollTo({ top: 0, behavior: 'instant' });
+    held.hidden = true;
+    // A scroll before the next frame can skip the observer's at-top state.
+    // Start a fresh observation after making the title available for focus.
+    observeTitle();
     focus(title);
   }
   const changes = new doc.defaultView.MutationObserver(describe);
   changes.observe(questions, { childList: true });
   signal.addEventListener('abort', () => changes.disconnect(), { once: true });
-  listen(name, 'click', () => {
-    if (empty()) go();
-    else if (!side.hidden) focus(back);
-    else if (drop.hidden) move(drop);
+  function toggle(button) {
+    if (!active() || main.hasAttribute('data-thread-renaming')) return;
+    if (!side.hidden) focus(back);
+    else if (button === title) {
+      openAtHome = (openAtHome ?? !surface.hidden) ? (surface.hidden ? undefined : false) : true;
+      describe();
+    } else if (drop.hidden) move(drop);
     else close(true);
+  }
+  for (const node of [title, name]) {
+    let spaceDown;
+    const selecting = event => {
+      const selection = doc.getSelection();
+      return event.detail > 0 && selection && !selection.isCollapsed &&
+        (node.contains(selection.anchorNode) || node.contains(selection.focusNode));
+    };
+    listen(node, 'click', event => {
+      const rename = node === title && event.detail > 0 && mouse.matches && main.hasAttribute('data-inline-rename') &&
+        !event.shiftKey && !event.ctrlKey && !event.altKey && !event.metaKey;
+      if (rename && event.detail > 1) return;
+      firstClick = undefined;
+      if (event.defaultPrevented || selecting(event)) return;
+      if (rename && side.hidden) firstClick = { openAtHome };
+      toggle(node);
+    });
+    listen(node, 'keydown', event => {
+      if (event.defaultPrevented || event.isComposing || event.keyCode === 229 ||
+          event.metaKey || event.ctrlKey || event.altKey ||
+          (event.key !== ' ' && event.key !== 'Enter')) return;
+      event.preventDefault();
+      if (event.repeat) return;
+      if (event.key === ' ') spaceDown = true;
+      else {
+        firstClick = undefined;
+        toggle(node);
+      }
+    });
+    // WebKit will not select the words of a native button. Give the
+    // selectable title the same Enter and Space behavior as a button.
+    listen(node, 'keyup', event => {
+      if (event.defaultPrevented || event.isComposing || event.key !== ' ' || !spaceDown) return;
+      spaceDown = false;
+      event.preventDefault();
+      firstClick = undefined;
+      toggle(node);
+    });
+    listen(node, 'blur', () => { spaceDown = false; });
+  }
+  listen(title, 'dblclick', event => {
+    if (!firstClick || event.shiftKey || event.ctrlKey || event.altKey || event.metaKey) return;
+    openAtHome = firstClick.openAtHome;
+    firstClick = undefined;
+    describe();
   });
   listen(drop.querySelector('[data-go]'), 'click', go);
   listen(drop.querySelector('[data-dismiss]'), 'click', () => close(true));
@@ -91,18 +156,41 @@ export function coverPosition(doc, signal, place, surface, held, name, title) {
     if (!side.hidden && !wide.matches) close(side.contains(doc.activeElement));
   });
   listen(doc, 'keydown', event => {
-    if (event.key !== 'Escape' || event.defaultPrevented || drop.hidden || doc.querySelector('.clew-ask-later[open]')) return;
+    if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing || content.closest('[inert]') ||
+        doc.querySelector('dialog[open], .clew-menu')) return;
+    firstClick = undefined;
+    if (drop.hidden && info.hidden) return;
+    const focused = doc.activeElement;
+    const fromInfo = info.contains(focused) || focused === title || focused === name;
+    if (!info.hidden && !fromInfo && focused?.matches('textarea,input,[contenteditable]')) {
+      dismissInfo(false);
+      return;
+    }
     event.preventDefault();
-    close(true);
+    if (!info.hidden) dismissInfo(fromInfo);
+    else close(true);
   });
+  function dismissInfo(returnFocus) {
+    if (!drop.hidden || !side.hidden) close(returnFocus);
+    else {
+      openAtHome = undefined;
+      describe();
+      if (returnFocus) focus(title);
+    }
+  }
   function outside(event) {
-    if (!drop.hidden && !held.contains(event.target) && !event.target.closest('.clew-ask-later')) close();
+    if (!title.contains(event.target)) firstClick = undefined;
+    if (info.hidden && !drop.hidden && !held.contains(event.target) && !event.target.closest('.clew-ask-later')) close();
   }
   listen(doc, 'click', outside);
   listen(doc, 'focusin', outside);
   return {
     describe,
-    inline() { if (!drop.hidden || !side.hidden) move(home); },
-    atTitle() { if (!drop.hidden) close(); },
+    inline() {
+      firstClick = undefined;
+      openAtHome = undefined;
+      if (!drop.hidden || !side.hidden) move(home);
+    },
+    atTitle() { if (!drop.hidden) close(false, !info.hidden); },
   };
 }
